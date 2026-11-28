@@ -21,6 +21,11 @@ namespace Installer
         private string info = "";        // 竖版才用：「标签\t值」若干行（\n 分隔，没有标签的行当说明文字）
         private string chips = "";       // 竖版才用：标题下那排胶囊，\t 分隔（替换层 / 大小 / 状态）
         private bool owned;                 // img 是不是自己 new 出来的（要自己释放）
+        private int contentHeight;
+        private int scrollOffset;
+        private bool tall;
+
+        public bool CanScroll { get { return tall && contentHeight > Height + 1; } }
 
         public CoverPeek()
         {
@@ -54,6 +59,7 @@ namespace Installer
             hint = hintText ?? "";
             info = infoText ?? "";
             chips = "";
+            ResetScroll();
             Invalidate();
         }
 
@@ -79,10 +85,27 @@ namespace Installer
             src = srcText ?? "";
             hint = hintText ?? "";
             info = infoText ?? "";
+            chips = "";
+            ResetScroll();
             Invalidate();
         }
 
-        /// <summary>没有选中行时用：只给一句提示。</summary>
+        private void ResetScroll()
+        {
+            contentHeight = 0;
+            scrollOffset = 0;
+        }
+
+        private int MaxScroll { get { return Math.Max(0, contentHeight - Height); } }
+
+        private void ClampScroll()
+        {
+            int max = MaxScroll;
+            int next = Math.Max(0, Math.Min(max, scrollOffset));
+            if (next == scrollOffset) return;
+            scrollOffset = next;
+            Invalidate();
+        }
         public void Clear(string hintText)
         {
             Detach();
@@ -92,6 +115,7 @@ namespace Installer
             hint = hintText ?? "";
             info = "";
             chips = "";
+            ResetScroll();
             Invalidate();
         }
 
@@ -117,7 +141,9 @@ namespace Installer
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
             // 竖着用（右侧详情栏）：图在上、字在下；横着用（候选区顶上那条）：图在左、字在右
-            if (Height > Width * 8 / 10) { PaintTall(g); return; }
+            tall = Height > Width * 8 / 10;
+            if (tall) { PaintTall(g); return; }
+            ResetScroll();
 
             Rectangle full = new Rectangle(0, 0, Width, Height);
             using (GraphicsPath bg = Round(full, Dpi.S(8)))
@@ -220,72 +246,114 @@ namespace Installer
         /// </summary>
         private void PaintTall(Graphics g)
         {
-            // 详情栏是「面板」不是卡片：整块铺满、不描边不圆角（契约：卡片不加圆角）
             using (SolidBrush b = new SolidBrush(Theme.Surface))
                 g.FillRectangle(b, new Rectangle(0, 0, Width, Height));
 
+            GraphicsState state = g.Save();
+            g.SetClip(new Rectangle(0, 0, Width, Height));
+            g.TranslateTransform(0, -scrollOffset);
+
+            int pad = Dpi.S(12);
             int iw = Math.Max(Dpi.S(40), Width);
-            int ih = iw * 9 / 16;
-            // 图跟详情栏齐宽（2026-11-24 用户）：以前左右各留 10px、高度再卡 212，
-            // 于是「栏比图宽、图比栏矮」，两边都留白。现在栏多宽图就多宽，
-            // 只有栏特别矮的时候才按高度收窄（那会儿宽度优先会让正文没地方）。
-            int maxH = Math.Min(Dpi.S(300), Math.Max(Dpi.S(60), Height * 45 / 100));
-            if (ih > maxH) { ih = maxH; iw = ih * 16 / 9; }
+            int ih;
+            if (img != null)
+            {
+                ih = iw * 9 / 16;
+                int maxH = Math.Min(Dpi.S(280), Math.Max(Dpi.S(80), Height * 42 / 100));
+                if (ih > maxH) { ih = maxH; iw = ih * 16 / 9; }
+            }
+            else
+            {
+                ih = Math.Min(Dpi.S(88), Math.Max(Dpi.S(56), Height * 18 / 100));
+            }
             Rectangle thumb = new Rectangle((Width - iw) / 2, 0, iw, ih);
 
-            // 封面贴边：不裁圆角、不描边（预览稿是满幅图）
             if (img != null)
             {
                 float s = Math.Max((float)thumb.Width / img.Width, (float)thumb.Height / img.Height);
                 int dw = (int)Math.Ceiling(img.Width * s), dh = (int)Math.Ceiling(img.Height * s);
-                // 顶部对齐：和候选区横条、网格缩略图一个口径，别把人物头切掉
                 g.DrawImage(img, new Rectangle(thumb.X + (thumb.Width - dw) / 2, thumb.Y, dw, dh));
             }
-            else
+            else if (title.Length > 0)
             {
-                // 占位也用面板色，别比周围亮一档（以前是一块明显发灰的砖）
-                using (SolidBrush b = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(b, thumb);
-                // 没有标题 = 空位/没有可预览的东西：提示语下面只说一次，缩略图里不再重复
-                string tag = title.Length == 0 ? "" : (hint.Length > 0 ? hint : "包内无图");
-                if (tag.Length > 0)
+                using (SolidBrush b2 = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(b2, thumb);
+                string tag = hint.Length > 0 ? hint : "包内无图";
+                using (Font f = new Font(Theme.UISmall.FontFamily, 8.5f))
+                using (SolidBrush b2 = new SolidBrush(Theme.Ink3))
                 {
-                    using (Font f = new Font(Theme.UISmall.FontFamily, 8.5f))
-                    using (SolidBrush b = new SolidBrush(Theme.Ink3))
-                    {
-                        SizeF sz = g.MeasureString(tag, f);
-                        g.DrawString(tag, f, b, thumb.X + (thumb.Width - sz.Width) / 2,
-                                     thumb.Y + (thumb.Height - sz.Height) / 2);
-                    }
+                    SizeF sz = g.MeasureString(tag, f);
+                    g.DrawString(tag, f, b2, thumb.X + (thumb.Width - sz.Width) / 2,
+                                 thumb.Y + (thumb.Height - sz.Height) / 2);
                 }
             }
 
-            // 文字块也跟图对齐（以前文字内缩 10px、图内缩 10px，现在两个都贴栏边）
-            int tx = 0;
-            int tw = Width;
+            int tx = pad;
+            int tw = Math.Max(Dpi.S(40), Width - pad * 2);
             int y = thumb.Bottom + Dpi.S(12);
             if (title.Length == 0)
             {
-                TextRenderer.DrawText(g, hint, Theme.UI, new Rectangle(tx, y, tw, Height - y),
+                TextRenderer.DrawText(g, hint, Theme.UI, new Rectangle(tx, y, tw, Math.Max(Dpi.S(40), Height - y)),
                     Theme.Ink3, TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                contentHeight = Height;
+                g.Restore(state);
+                ClampScroll();
                 return;
             }
 
-            // 标题：17px（12.75pt）/ 600
             using (Font tf = new Font(Theme.UIBold.FontFamily, 12.75f, FontStyle.Bold))
-                TextRenderer.DrawText(g, title, tf, new Rectangle(tx, y, tw, Dpi.S(26)),
-                    Theme.Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter
-                    | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            y += Dpi.S(26) + Dpi.S(8);
+            {
+                Size need = TextRenderer.MeasureText(g, title, tf, new Size(tw, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                int titleH = Math.Max(Dpi.S(26), need.Height);
+                TextRenderer.DrawText(g, title, tf, new Rectangle(tx, y, tw, titleH),
+                    Theme.Ink, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak
+                    | TextFormatFlags.NoPrefix);
+                y += titleH + Dpi.S(8);
+            }
 
-            // 胶囊标签：替换层（位置名）/ 大小 / 状态，高 20、圆角 4、间距 6，一行放不下就省略
-            if (chips.Length > 0) y = PaintChips(g, y, tw) + Dpi.S(12);
+            if (chips.Length > 0) y = PaintChips(g, y, tw, tx) + Dpi.S(12);
+            if (info.Length > 0) y = PaintInfo(g, y, tx, tw);
 
-            // 键值两列 + 末尾无标签说明（预览稿里没有 meta 行和来源胶囊，按图去掉）
-            if (info.Length > 0) PaintInfo(g, y, tx, tw);
+            contentHeight = y + Dpi.S(8);
+            g.Restore(state);
+            ClampScroll();
+            PaintScrollBar(g);
+        }
+
+        private void PaintScrollBar(Graphics g)
+        {
+            int max = MaxScroll;
+            if (max <= 0) return;
+            int trackTop = Dpi.S(6), trackH = Math.Max(Dpi.S(20), Height - trackTop * 2);
+            int thumbH = Math.Max(Dpi.S(28), trackH * Height / Math.Max(Height, contentHeight));
+            thumbH = Math.Min(trackH, thumbH);
+            int y = trackTop + (trackH - thumbH) * scrollOffset / max;
+            int x = Width - Dpi.S(5);
+            using (SolidBrush track = new SolidBrush(Theme.LineSoft))
+                g.FillRectangle(track, x, trackTop, Dpi.S(2), trackH);
+            using (SolidBrush thumb = new SolidBrush(Theme.Ink3))
+                g.FillRectangle(thumb, x, y, Dpi.S(2), thumbH);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (CanScroll)
+            {
+                int step = Math.Max(Dpi.S(24), Math.Abs(e.Delta) / 120 * Dpi.S(56));
+                scrollOffset += e.Delta > 0 ? -step : step;
+                ClampScroll();
+            }
+            base.OnMouseWheel(e);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ClampScroll();
         }
 
         /// <summary>一排胶囊标签：chips 用 "\t" 分隔，每个一条；一行放不下就把后面的省略掉。</summary>
-        private int PaintChips(Graphics g, int y, int maxW)
+        private int PaintChips(Graphics g, int y, int maxW, int tx)
         {
             int h = Dpi.S(20);
             int gap = Dpi.S(6);
@@ -296,9 +364,9 @@ namespace Installer
                 string t = (parts[i] == null ? "" : parts[i]).Trim();
                 if (t.Length == 0) continue;
                 Size sz = TextRenderer.MeasureText(g, t, Theme.UISmall, Size.Empty, TextFormatFlags.NoPadding);
-                int w = sz.Width + Dpi.S(16);
-                if (x + w > maxW) break;
-                Rectangle r = new Rectangle(x, y, w, h);
+                int w = Math.Min(maxW, sz.Width + Dpi.S(16));
+                if (x > 0 && x + w > maxW) { y += h + gap; x = 0; }
+                Rectangle r = new Rectangle(tx + x, y, w, h);
                 using (GraphicsPath p = Round(r, Dpi.S(4)))
                 using (SolidBrush b = new SolidBrush(Theme.SurfaceAlt)) g.FillPath(b, p);
                 TextRenderer.DrawText(g, t, Theme.UISmall, r, Theme.Ink3,
@@ -313,7 +381,7 @@ namespace Installer
         /// 「标签 / 值」两列：标签列 64px、右对齐、11.5px 辅助色；值列从 72px 起、13.5px 正文色，行高 22。
         /// info 用 "\t" 分标签和值、"\n" 分条；没有 "\t" 的行当说明文字，通栏换行排在最后。
         /// </summary>
-        private void PaintInfo(Graphics g, int y, int tx, int tw)
+        private int PaintInfo(Graphics g, int y, int tx, int tw)
         {
             int labelW = Dpi.S(64);
             int gap = Dpi.S(8);
@@ -328,24 +396,29 @@ namespace Installer
                 if (tab < 0)
                 {
                     if (!noteStarted) { noteStarted = true; y += Dpi.S(6); }   // 说明文字和键值对之间留一口气
-                    Size need = TextRenderer.MeasureText(g, line, Theme.UISmall, new Size(tw, int.MaxValue),
+                    Size noteNeed = TextRenderer.MeasureText(g, line, Theme.UISmall, new Size(tw, int.MaxValue),
                         TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-                    TextRenderer.DrawText(g, line, Theme.UISmall, new Rectangle(tx, y, tw, need.Height),
+                    TextRenderer.DrawText(g, line, Theme.UISmall, new Rectangle(tx, y, tw, noteNeed.Height),
                         Theme.Ink3, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak
                         | TextFormatFlags.NoPrefix);
-                    y += need.Height + Dpi.S(4);
+                    y += noteNeed.Height + Dpi.S(4);
                     continue;
                 }
                 string label = line.Substring(0, tab).Trim();
                 string value = line.Substring(tab + 1).Trim();
-                TextRenderer.DrawText(g, label, Theme.UISmall, new Rectangle(tx, y, labelW, rowH), Theme.Ink3,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 int vx = tx + labelW + gap;
-                TextRenderer.DrawText(g, value, Theme.UI, new Rectangle(vx, y, Math.Max(0, tw - labelW - gap), rowH),
-                    Theme.Ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter
-                    | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                y += rowH;
+                int valueW = Math.Max(Dpi.S(24), tw - labelW - gap);
+                Size need = TextRenderer.MeasureText(g, value, Theme.UI, new Size(valueW, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                int height = Math.Max(rowH, need.Height);
+                TextRenderer.DrawText(g, label, Theme.UISmall, new Rectangle(tx, y, labelW, height), Theme.Ink3,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, value, Theme.UI, new Rectangle(vx, y, valueW, height),
+                    Theme.Ink, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak
+                    | TextFormatFlags.NoPrefix);
+                y += height;
             }
+            return y;
         }
 
         private static GraphicsPath Round(Rectangle r, int rad)

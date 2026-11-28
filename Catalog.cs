@@ -1052,6 +1052,7 @@ namespace Installer
             it.IdStatus = ir.Status.ToString();
             it.MultiSubject = ir.MultiSubject;
             it.SubjectsCsv = SubjectsCsv(ir);
+            it.EvidCsv = EvidenceCodec.ToText(ir.Evidence);
                 it.AssetPaths = ir.Assets;
                 it.AddonTitle = ir.Title;
                 it.AddonAuthor = ir.Author;
@@ -1122,6 +1123,7 @@ namespace Installer
             it.IdStatus = ir.Status.ToString();
             it.MultiSubject = ir.MultiSubject;
             it.SubjectsCsv = SubjectsCsv(ir);
+            it.EvidCsv = EvidenceCodec.ToText(ir.Evidence);
                     it.AssetPaths = ir.Assets;
                     it.AddonTitle = ir.Title;
                     it.AddonAuthor = ir.Author;
@@ -1226,6 +1228,7 @@ namespace Installer
             it.IdStatus = ir.Status.ToString();
             it.MultiSubject = ir.MultiSubject;
             it.SubjectsCsv = SubjectsCsv(ir);
+            it.EvidCsv = EvidenceCodec.ToText(ir.Evidence);
             RefineBySubject(it);
             ApplyEffectsVeto(it, f);   // C1.6 类型否决：默认关；关闭时不进入任何扫描
             it.AssetKind = AssetType.KindName(f);   // 第 3 刀：只写字段，分类不读

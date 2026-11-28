@@ -217,6 +217,21 @@ namespace Installer
             Shot(overviewWindow, "overview-window");
             if (!overviewWindow.Visible) { Core.Log("FAIL", "OVSELF 独立总览窗没有显示"); bad++; }
 
+            Size overviewSize = overviewWindow.ClientSize;
+            int[] widths = new int[] { Dpi.S(880), Dpi.S(1120), Dpi.S(1440) };
+            foreach (int width in widths)
+            {
+                overviewWindow.ClientSize = new Size(width, Dpi.S(560));
+                Pump(80);
+                string hitProblem = overviewWindow.ResizeHitProblem();
+                if (hitProblem != null) { Core.Log("FAIL", "OVSELF " + hitProblem + "（宽 " + width + "）"); bad++; }
+                string captionProblem = overviewWindow.CaptionHitProblem();
+                if (captionProblem != null) { Core.Log("FAIL", "OVSELF " + captionProblem + "（宽 " + width + "）"); bad++; }
+                else Core.Log("INFO", "OVSELF 滚动后标题区不命中内容（宽 " + width + "）");
+            }
+            overviewWindow.ClientSize = overviewSize;
+            Pump(80);
+
             // 独立窗口开着时，主界面的内嵌画布可能还没创建（map == null）。
             // 用户就是这样点的：SyncPicks 以前直接摸 map，空引用。
             OverviewCanvas savedMap = map;

@@ -349,6 +349,8 @@ namespace Installer
                     float[] scales = new float[] { 1f, 1.25f, 1.5f, 2f };
                     foreach (float k in scales) bad += lf.LayoutSelfTest(k, 1440, 940);
                     foreach (float k in scales) bad += lf.LayoutSelfTest(k, 1120, 740);
+                    foreach (float k in scales) bad += lf.LayoutSelfTest(k, 880, 740);
+                    foreach (float k in scales) bad += lf.LayoutSelfTest(k, 800, 740);
                     bad += lf.TriPaneSelfTest();          // 右半并排：树 / 候选 / 扩展 三栏
                     bad += lf.WorkshopSmoke();            // 工坊窗口：构造 + 填样例 + 换尺寸
                     // 主窗口要真的显示过才算「可见」，否则子控件 Visible 全是 false，审计等于空跑
@@ -356,10 +358,19 @@ namespace Installer
                     lf.Location = new System.Drawing.Point(-4000, -4000);
                     lf.Show();
                     System.Windows.Forms.Application.DoEvents();
+                    lf.ShowTree();
+                    if (lf.Tree != null && Core.ModList.Count == 0)
+                    {
+                        Core.ScanMods();
+                        lf.Tree.Rebuild();
+                        System.Windows.Forms.Application.DoEvents();
+                    }
                     bad += lf.AuditLayout(lf, "主窗口 1440x940");
                     lf.ClientSize = new System.Drawing.Size(Dpi.S(1120), Dpi.S(740));
                     System.Windows.Forms.Application.DoEvents();
                     bad += lf.AuditLayout(lf, "主窗口 1120x740");
+                    string emptyProblem = lf.Tree == null ? null : lf.Tree.EmptyStateProblem();
+                    if (emptyProblem != null) { Core.Log("FAIL", "LAYOUT " + emptyProblem); bad++; }
                     lf.ClientSize = new System.Drawing.Size(Dpi.S(1440), Dpi.S(940));
                     System.Windows.Forms.Application.DoEvents();
                     lf.Hide();
@@ -371,6 +382,14 @@ namespace Installer
                         sf.Show();
                         System.Windows.Forms.Application.DoEvents();
                         bad += lf.AuditLayout(sf, "设置");
+                        System.Drawing.Size settingsSize = sf.ClientSize;
+                        sf.ClientSize = Dpi.Sz(620, 520);
+                        System.Windows.Forms.Application.DoEvents();
+                        bad += lf.AuditLayout(sf, "设置 矮屏");
+                        string settingsProblem = sf.LayoutProblem();
+                        if (settingsProblem != null) { Core.Log("FAIL", "LAYOUT " + settingsProblem); bad++; }
+                        else Core.Log("INFO", "LAYOUT 设置矮屏：正文可滚动，保存/取消固定可见");
+                        sf.ClientSize = settingsSize;
                         sf.Close();
                     }
                     Console.WriteLine("layoutself failures = " + bad);

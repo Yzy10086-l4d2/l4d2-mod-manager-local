@@ -327,6 +327,15 @@ namespace Installer
             Add(d, "正在搜工坊…", "Searching the Workshop…");
             Add(d, "正在加载…", "Loading…");
             Add(d, "下载管理", "Downloads");
+        Add(d, "去工坊找更多", "Find more on Workshop");
+        Add(d, "刷新推荐", "Refresh suggestions");
+        Add(d, "没有找到匹配的 MOD", "No matching mods");
+        Add(d, "换个关键词再试试，或清空搜索回到方案树。", "Try another keyword, or clear the search to return to the set tree.");
+        Add(d, "没有未归类的 MOD", "No unsorted mods");
+        Add(d, "所有 MOD 都已经归入方案树。", "All mods are already assigned in the set tree.");
+        Add(d, "这个位置还没有 MOD", "No mods in this slot yet");
+        Add(d, "游戏里会使用原版内容。可以去工坊找同类 MOD，或刷新推荐。", "The game will use the original content. Find similar mods on the Workshop or refresh suggestions.");
+        Add(d, "下面这些就是全部候选；想找更多，可以去工坊看看。", "These are all the candidates. Visit the Workshop to find more.");
                         Add(d, "下载", "Download");
             Add(d, "已下载", "Downloaded");
             Add(d, "失败", "Failed");
@@ -361,6 +370,27 @@ namespace Installer
         Add(d, "MOD 名称", "MOD name");
         Add(d, "文件名", "File name");
         Add(d, "标题", "Title");
+
+            // ---------- 详情栏：证据链 ----------
+            Add(d, "依据", "Basis");
+            Add(d, "涉及", "Involves");
+            Add(d, "没有可用证据（读不出包，或是旧缓存）", "No usable evidence (unreadable package or old cache)");
+            Add(d, "模型", "Model");
+            Add(d, "材质", "Material");
+            Add(d, "音效", "Sound");
+            Add(d, "HUD图标", "HUD icon");
+            Add(d, "幸存者", "Survivor");
+            Add(d, "整套", "Set");
+            Add(d, "未注明", "Unspecified");
+            Add(d, "强", "strong");
+            Add(d, "中", "medium");
+            Add(d, "弱", "weak");
+            Add(d, "不确定", "unsure");
+            Add(d, "（{0}）", " ({0})");
+            Add(d, "、", ", ");
+            Add(d, "另有 {0} 条", "{0} more");
+            Add(d, " 等 {0} 个", " (+{0} total)");
+            Add(d, "其中 {0} 个主体待确认", "{0} subject(s) to verify");
         Add(d, "文件名 = vpk 原名；标题 = 包内 addoninfo 的名字", "File name = the vpk name; Title = the name inside addoninfo");
             Add(d, "工作模式", "Mode");
             Add(d, "本地模式", "Local mode");

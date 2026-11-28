@@ -35,6 +35,7 @@ namespace Installer
         public string IdStatus = "";     // Identified / Review / Unknown / Mixed
         public bool MultiSubject;        // 一个包含多个不同主体
         public string SubjectsCsv = "";  // 第 4 刀：主体数组投影（object|tier|status;…），仅供展示/导出
+        public string EvidCsv = "";      // 证据链文本（见 EvidenceCodec），只供详情栏展示；走缓存时由缓存列还原
         public bool Only1P;               // 模型全是第一人称 v_，世界模型 w_ 一个没动（能和模型叠加）
         public bool AnimOnly;             // 模型全是 anim_/gestures_ 表情骨架（KSEP 这类陪套，能和模型叠加）
         public bool FromGame;             // 这个 vpk 本来就在游戏 addons 里（库外·已装），装的时候不用复制
@@ -90,7 +91,6 @@ namespace Installer
         // 里「真的在用」的那批回填，而不是让人对着 63 个空行自己猜上次装了哪些。
         public bool AutoSync = true;
         public bool UpdateCheck = true;     // 启动时检查程序新版本（只查，不装）
-        public string UpdateDay = "";       // 上次自动检查的日期（yyyy-MM-dd）：同一天只在首次启动查一次
         public string WorkshopDir = "";     // 工坊下载位置；空 = 跟随主库（U 盘库/_创意工坊 或 游戏 addons/_创意工坊）
         public string Lang = "zh";          // 界面语言：zh / en（只影响显示，日志与自检保持中文）
         public List<string> ModDirs = new List<string>();   // 额外的 MOD 库文件夹（任意电脑上的任意目录）
@@ -575,7 +575,6 @@ namespace Installer
                     else if (k == "DetailW") { int n; if (int.TryParse(v, out n)) Cfg.DetailW = n; }
                     else if (k == "AutoSync") Cfg.AutoSync = (v != "0");
                     else if (k == "UpdateCheck") Cfg.UpdateCheck = (v != "0");
-                    else if (k == "UpdateDay") Cfg.UpdateDay = v;
                     else if (k == "WorkshopDir") Cfg.WorkshopDir = v;
                     else if (k == "Lang") Cfg.Lang = (string.Equals(v, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh");
                     else if (k == "ModDir") Cfg.ModDirs.Add(v);
@@ -613,7 +612,7 @@ namespace Installer
                 sb.AppendLine("DetailW=" + Cfg.DetailW);
                 sb.AppendLine("AutoSync=" + (Cfg.AutoSync ? "1" : "0"));
         sb.AppendLine("UpdateCheck=" + (Cfg.UpdateCheck ? "1" : "0"));
-        sb.AppendLine("UpdateDay=" + (Cfg.UpdateDay ?? ""));
+
                 sb.AppendLine("Lang=" + Cfg.Lang);
                 sb.AppendLine("WorkshopDir=" + Cfg.WorkshopDir);
                 foreach (string d in Cfg.ModDirs) sb.AppendLine("ModDir=" + d);

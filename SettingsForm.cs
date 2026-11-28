@@ -17,6 +17,7 @@ namespace Installer
     internal sealed class SettingsForm : Form
     {
         private readonly MainForm owner;
+        private Panel content, footer;
         private Segmented segSkin, segLang, segName;
         private Toggle tglMotion;
         private ComboBox cboGame;
@@ -67,7 +68,6 @@ namespace Installer
             int maxH = Dpi.Un(Screen.PrimaryScreen.WorkingArea.Height - Dpi.S(72));
             int h = Math.Min(wantH, Math.Max(520, maxH));
             ClientSize = Dpi.Sz(620, h);
-            AutoScroll = h < wantH;
             Font = Theme.UI;
             BackColor = Theme.Bg;
             ForeColor = Theme.Ink;
@@ -78,6 +78,13 @@ namespace Installer
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
             DoubleBuffered = true;
+
+            content = new Panel();
+            content.SetBounds(0, 48, ClientSize.Width, Math.Max(120, ClientSize.Height - 128));
+            content.AutoScroll = true;
+            content.BackColor = Theme.Bg;
+            content.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            Controls.Add(content);
 
             Label title = new Label();
             title.Text = Lang.S("设置");
@@ -94,6 +101,11 @@ namespace Installer
             capClose.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             Controls.Add(capClose);
             capClose.BringToFront();
+            Resize += delegate
+            {
+                capClose.Left = ClientSize.Width - capClose.Width;
+                title.Width = Math.Max(120, ClientSize.Width - title.Left - capClose.Width);
+            };
             title.MouseDown += delegate(object s2, MouseEventArgs e2)
             {
                 if (e2.Button == MouseButtons.Left) Native.DragMove(Handle);
@@ -118,22 +130,38 @@ namespace Installer
             Shown += delegate { Theme.ApplyChrome(this); Theme.DeepNative(this); };
         }
 
+        internal string LayoutProblem()
+        {
+            if (content == null || footer == null || AcceptButton == null || CancelButton == null) return "设置页容器未初始化";
+            Control accept = AcceptButton as Control, cancel = CancelButton as Control;
+            if (accept == null || cancel == null) return "保存/取消控件无效";
+            if (!content.AutoScroll) return "设置正文没有独立滚动区";
+            if (content.Bottom > footer.Top) return "设置正文被固定页脚遮住";
+            if (footer.Bottom > ClientSize.Height) return "设置页脚跑出窗口";
+            if (accept.Parent != footer || cancel.Parent != footer) return "保存/取消没有固定在页脚";
+            if (accept.Bottom > footer.ClientSize.Height || cancel.Bottom > footer.ClientSize.Height)
+                return "保存/取消超出页脚";
+            if (!content.VerticalScroll.Visible) return "矮屏设置正文没有出现滚动条";
+            return null;
+        }
+
         // ---------------------------------------------------------- 版式零件
 
         /// <summary>分组标题 + 圆角卡片。标题在卡片外，是 iOS 分组列表的固定写法。</summary>
         private Card AddGroup(string caption, int top, int height)
         {
+            top -= 48;
             Label head = new Label();
             head.Text = caption;
             head.SetBounds(24, top, 400, 16);
             head.Font = Theme.UI;
             head.ForeColor = Theme.Ink3;
             head.BackColor = Color.Transparent;
-            Controls.Add(head);
+            content.Controls.Add(head);
 
             Card card = new Card();
             card.SetBounds(20, top + 18, ClientSize.Width - 40, height);
-            Controls.Add(card);
+            content.Controls.Add(card);
             return card;
         }
 
@@ -506,29 +534,39 @@ namespace Installer
 
         private void BuildFooter()
         {
+            footer = new Panel();
+            footer.SetBounds(0, ClientSize.Height - 80, ClientSize.Width, 80);
+            footer.BackColor = Theme.Bg;
+            footer.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            Controls.Add(footer);
+
             Panel rule = new Panel();
-            rule.SetBounds(20, 966, 580, 0);
+            rule.SetBounds(20, 0, ClientSize.Width - 40, 1);
             rule.BackColor = Theme.Line;
-            Controls.Add(rule);
+            rule.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            footer.Controls.Add(rule);
 
             Label note = new Label();
             note.Text = Lang.S("保存后立即生效，不改已经装进游戏的文件。");
-            note.SetBounds(20, 970, 360, 20);
+            note.SetBounds(20, 14, Math.Max(120, ClientSize.Width - 260), 20);
             note.Font = Theme.UISmall;
             note.ForeColor = Theme.Ink3;
             note.BackColor = Color.Transparent;
-            Controls.Add(note);
+            note.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            footer.Controls.Add(note);
 
             FlatButton cancel = new FlatButton();
             cancel.Text = Lang.S("取消");
             cancel.Plain = true;
-            cancel.SetBounds(408, 998, 88, 32);
+            cancel.SetBounds(ClientSize.Width - 212, 34, 88, 32);
+            cancel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             cancel.DialogResult = DialogResult.Cancel;
-            Controls.Add(cancel);
+            footer.Controls.Add(cancel);
 
             btnSave = new FlatButton();
             btnSave.Text = Lang.S("保存设置");
-            btnSave.SetBounds(504, 998, 96, 32);
+            btnSave.SetBounds(ClientSize.Width - 116, 34, 96, 32);
+            btnSave.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnSave.Primary = true;
             btnSave.DialogResult = DialogResult.OK;
             // 校验放进点击里：以前是「先关窗、再在 ShowSettings 里发现路径不对」，
@@ -540,7 +578,7 @@ namespace Installer
                 MessageBox.Show(this, err, "设置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;      // 关键：不让窗口关掉
             };
-            Controls.Add(btnSave);
+            footer.Controls.Add(btnSave);
 
             AcceptButton = btnSave;
             CancelButton = cancel;

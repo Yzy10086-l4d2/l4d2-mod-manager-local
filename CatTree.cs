@@ -1102,8 +1102,10 @@ namespace Installer
         private readonly ListView lv;
         private readonly ListView lvExtra;                 // 下半：可叠加的扩展
         private readonly Label lblTitle, lblCur, lblFoot;
-        // 候选只有两三条时，列表底下会剩一大片黑 —— 那块别留白，换成"就这些 + 去工坊找更多"
-        private Label lblCandVoid;
+        // 候选为空或很少时，把列表空白变成可操作的空状态，而不是留一片纯黑
+        private Panel candEmpty;
+        private Label candEmptyTitle, candEmptyHint;
+        private FlatButton candEmptyShop, candEmptyRetry;
         // 详情栏底部两颗操作（2026-11-24 设计稿 v1）：只对「划过/选中的那条」生效
         private FlatButton btnDOpen, btnDShop;
         private ModGroup peekGroup;                 // 预览/详情当前指向的那一组
@@ -1237,21 +1239,45 @@ namespace Installer
             Controls.Add(splitA);
             Controls.Add(splitB);
 
-            lblCandVoid = new Label();
-            lblCandVoid.Font = Theme.UISmall;
-            lblCandVoid.ForeColor = Theme.Ink3;
-            lblCandVoid.BackColor = Color.Transparent;
-            lblCandVoid.AutoSize = false;
-            lblCandVoid.TextAlign = ContentAlignment.MiddleCenter;
-            lblCandVoid.AutoEllipsis = true;
-            lblCandVoid.Cursor = Cursors.Hand;
-            lblCandVoid.Visible = false;
-            lblCandVoid.Click += delegate
+            candEmpty = new Panel();
+            candEmpty.BackColor = Theme.Surface;
+            candEmpty.Visible = false;
+            Controls.Add(candEmpty);
+
+            candEmptyTitle = new Label();
+            candEmptyTitle.Font = Theme.H2;
+            candEmptyTitle.ForeColor = Theme.Ink;
+            candEmptyTitle.BackColor = Color.Transparent;
+            candEmptyTitle.TextAlign = ContentAlignment.MiddleCenter;
+            candEmptyTitle.AutoEllipsis = true;
+            candEmpty.Controls.Add(candEmptyTitle);
+
+            candEmptyHint = new Label();
+            candEmptyHint.Font = Theme.UISmall;
+            candEmptyHint.ForeColor = Theme.Ink3;
+            candEmptyHint.BackColor = Color.Transparent;
+            candEmptyHint.TextAlign = ContentAlignment.TopCenter;
+            candEmptyHint.AutoEllipsis = true;
+            candEmpty.Controls.Add(candEmptyHint);
+
+            candEmptyShop = new FlatButton();
+            candEmptyShop.Text = Lang.S("去工坊找更多");
+            candEmptyShop.Soft = true;
+            candEmptyShop.Font = Theme.UISmall;
+            candEmptyShop.Click += delegate
             {
                 if (Current == null || mf == null) return;
                 mf.OpenWorkshopFor(Current.Name);
             };
-            Controls.Add(lblCandVoid);
+            candEmpty.Controls.Add(candEmptyShop);
+
+            candEmptyRetry = new FlatButton();
+            candEmptyRetry.Text = Lang.S("刷新推荐");
+            candEmptyRetry.Font = Theme.UISmall;
+            candEmptyRetry.Click += delegate { RefreshRecommend(); };
+            candEmpty.Controls.Add(candEmptyRetry);
+
+            LayoutCandEmpty();
 
             peek = new CoverPeek();
             Controls.Add(peek);
@@ -3850,6 +3876,7 @@ namespace Installer
                 if (!string.IsNullOrEmpty(lead.AddonAuthor)) info += Lang.S("作者") + "\t" + lead.AddonAuthor + "\n";
                 string file = System.IO.Path.GetFileName(lead.Name ?? "");
                 if (file.Length > 0) info += Lang.S("文件") + "\t" + file + "\n";
+                info += EvidenceLines(lead);
                 if (lead.FromWorkshop) info += Lang.S("这是 Steam 创意工坊订阅的内容，程序不删也不搬；去掉它请在创意工坊取消订阅");
                 else if (lead.FromGame) info += Lang.S("这份就在游戏目录里，删文件得自己去资源管理器");
             }
@@ -3857,6 +3884,105 @@ namespace Installer
             string meta = KindsOf(g) + " · " + Core.Human(g.Size);
             if (g.Parts.Count > 1) meta += " · " + g.Parts.Count + " 件";
             peek.Show(g.Show, meta, src, imgPath, null, info, chips);
+        }
+
+        /// <summary>
+        /// 详情栏的「为什么认成这个」：依据一行（最强证据的类别 + 命中的东西）、
+        /// 多于一个主体时加「涉及」一行、再接最多 3 条证据小字。认不出时明说没有证据，不留空白。
+        /// </summary>
+        private string EvidenceLines(ModItem m)
+        {
+            if (m == null) return "";
+            List<Evidence> evs = EvidenceCodec.Parse(m.EvidCsv);
+            StringBuilder sb = new StringBuilder();
+
+            Evidence top = null;
+            foreach (Evidence e in evs) if (top == null || e.Tier > top.Tier) top = e;
+            if (top != null)
+            {
+                string hit = string.IsNullOrEmpty(top.Hit) ? ShortAsset(top.Asset) : ShortAsset(top.Hit);
+                sb.Append(Lang.S("依据")).Append('\t').Append(LevelName(top.Level));
+                if (hit.Length > 0) sb.Append(" · ").Append(hit);
+                sb.Append(Lang.F("（{0}）", StrengthName(top.Tier))).Append('\n');
+            }
+            else
+            {
+                sb.Append(Lang.S("依据")).Append('\t').Append(Lang.S("没有可用证据（读不出包，或是旧缓存）")).Append('\n');
+            }
+
+            string subs;
+            int subReview;
+            subs = SubjectSummary(m, out subReview);
+            if (subs.Length > 0) sb.Append(Lang.S("涉及")).Append('\t').Append(subs).Append('\n');
+            if (subReview > 0) sb.Append("· ").Append(Lang.F("其中 {0} 个主体待确认", subReview)).Append('\n');
+
+            // 除最强那条外的证据小字，最多 3 条；其余只报条数
+            int shown = 0, more = 0;
+            foreach (Evidence e in evs)
+            {
+                if (e == top) continue;
+                if (shown >= 3) { more++; continue; }
+                string hit = ShortAsset(string.IsNullOrEmpty(e.Hit) ? e.Asset : e.Hit);
+                sb.Append("· ").Append(LevelName(e.Level));
+                if (hit.Length > 0) sb.Append(' ').Append(hit);
+                sb.Append(Lang.F("（{0}）", StrengthName(e.Tier))).Append('\n');
+                shown++;
+            }
+            if (more > 0) sb.Append("· ").Append(Lang.F("另有 {0} 条", more)).Append('\n');
+            return sb.ToString();
+        }
+
+        /// <summary>主体数组多于一个时才列（单个主体已经在「改了什么」里）；最多列 3 个，其余写总数。</summary>
+        private static string SubjectSummary(ModItem m, out int review)
+        {
+            review = 0;
+            if (string.IsNullOrEmpty(m.SubjectsCsv)) return "";
+            StringBuilder sb = new StringBuilder();
+            int n = 0;
+            foreach (string rec in m.SubjectsCsv.Split(';'))
+            {
+                string[] p = rec.Split('|');
+                if (p.Length < 3 || p[0].Length == 0) continue;
+                n++;
+                if (n <= 3)
+                {
+                    if (n > 1) sb.Append(Lang.S("、"));
+                    sb.Append(p[0]);
+                }
+                if (p[2] != "Identified") review++;
+            }
+            if (n <= 1) return "";
+            if (n > 3) sb.Append(Lang.F(" 等 {0} 个", n));
+            return sb.ToString();
+        }
+
+        private static string LevelName(string level)
+        {
+            return string.IsNullOrEmpty(level) ? Lang.S("未注明") : Lang.S(level);
+        }
+
+        private static string StrengthName(ConfTier t)
+        {
+            if (t == ConfTier.High) return Lang.S("强");
+            if (t == ConfTier.Medium) return Lang.S("中");
+            if (t == ConfTier.Low) return Lang.S("弱");
+            return Lang.S("不确定");
+        }
+
+        /// <summary>证据里的命中常是包内完整路径，详情栏只留最后一段（通配符串原样保留）。</summary>
+        private static string ShortAsset(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            int sl = s.LastIndexOfAny(new char[] { '/', '\\' });
+            if (sl >= 0 && sl < s.Length - 1)
+            {
+                string tail = s.Substring(sl + 1);
+                if (!tail.StartsWith("*.", StringComparison.Ordinal)) s = tail;
+            }
+            if (s.IndexOf('*') >= 0) return s;
+            int dot = s.LastIndexOf('.');
+            if (dot > 0) s = s.Substring(0, dot);
+            return s.Length > 48 ? s.Substring(0, 48) + "…" : s;
         }
 
         /// <summary>
@@ -4310,9 +4436,8 @@ namespace Installer
             int peekH = Dpi.S(100);
             int peekTop = 60;
             if (detailW == 0) top = peekTop + peekH + Theme.S;
-            // 列表/推荐区一直铺到窗口底边内 8px：底部动作行早在 v0.6.37 就搬进详情栏了，
-            // 这里再让出 40px，候选区底下会空出一条黑带（2026-11-26 用户指出的「推荐页没贴到底」）
-            int bottom = H - Theme.S;
+            // 候选与推荐铺到脚注上方；底部只留一条状态说明，不再让内容盖住它。
+            int bottom = by - Dpi.S(4);                       // 底部脚注单独占一行，候选和推荐都不压它
             const int headH = 0;      // 契约 v1：候选区不要表头，靠行内两行字说清哪列是什么
 
             // 右半分栏：够宽时「候选」和「可叠加的扩展」并排。
@@ -4500,22 +4625,53 @@ namespace Installer
                 }
             }
 
-            // 列表只有几条时，底下那一大片换成一句说明 + 工坊入口，别留纯黑
-            if (lblCandVoid != null)
+            // 列表没铺满时，把剩余空间收成一块空状态；列表本身按内容收高，二者不重叠
+            if (candEmpty != null)
             {
                 int rows = lv == null ? 0 : lv.Items.Count;
                 int rowH = Dpi.S(57);
                 if (rows > 0 && lv.Visible) { try { rowH = lv.GetItemRect(0).Height; } catch { } }
                 int usedH = rows * rowH;
-                int freeH = (lv == null ? 0 : lv.Height) - usedH;
-                bool showVoid = lv != null && lv.Visible && rows > 0 && Current != null && freeH > Dpi.S(64);
-                lblCandVoid.Visible = showVoid;
-                if (showVoid)
+                int areaBottom = lv == null ? 0 : lv.Bottom;
+                if (recPanel != null && recPanel.Visible) areaBottom = Math.Min(areaBottom, recPanel.Top - Dpi.S(6));
+                areaBottom = Math.Min(areaBottom, by - Dpi.S(4));
+                int freeH = areaBottom - (lv == null ? 0 : lv.Top) - usedH;
+                bool show = lv != null && lv.Visible && freeH >= Dpi.S(148);
+                candEmpty.Visible = show;
+                if (show)
                 {
-                    lblCandVoid.Text = Lang.F("这个位置只有 {0} 个 MOD", rows)
-                        + Lang.S("　·　去工坊找更多 →");
-                    lblCandVoid.SetBounds(lv.Left + Dpi.S(8), lv.Top + usedH + Dpi.S(10),
-                        Math.Max(Dpi.S(160), lv.Width - Dpi.S(16)), Dpi.S(22));
+                    if (rows == 0)
+                    {
+                        if (selKey == "#search")
+                        {
+                            candEmptyTitle.Text = Lang.S("没有找到匹配的 MOD");
+                            candEmptyHint.Text = Lang.S("换个关键词再试试，或清空搜索回到方案树。");
+                        }
+                        else if (selKey == "#unmatched")
+                        {
+                            candEmptyTitle.Text = Lang.S("没有未归类的 MOD");
+                            candEmptyHint.Text = Lang.S("所有 MOD 都已经归入方案树。");
+                        }
+                        else
+                        {
+                            candEmptyTitle.Text = Lang.S("这个位置还没有 MOD");
+                            candEmptyHint.Text = Lang.S("游戏里会使用原版内容。可以去工坊找同类 MOD，或刷新推荐。");
+                        }
+                    }
+                    else
+                    {
+                        candEmptyTitle.Text = Lang.F("这个位置只有 {0} 个 MOD", rows);
+                        candEmptyHint.Text = Lang.S("下面这些就是全部候选；想找更多，可以去工坊看看。");
+                    }
+                    bool actions = Current != null && selKey != "#search" && selKey != "#unmatched";
+                    candEmptyShop.Visible = actions;
+                    candEmptyRetry.Visible = actions;
+                    lv.Height = Math.Max(1, usedH);
+                    candEmpty.SetBounds(lv.Left + Dpi.S(8), lv.Bottom + Dpi.S(8),
+                        Math.Max(Dpi.S(160), lv.Width - Dpi.S(16)),
+                        Math.Max(Dpi.S(120), areaBottom - lv.Bottom - Dpi.S(16)));
+                    LayoutCandEmpty();
+                    candEmpty.BringToFront();
                 }
             }
 
@@ -4525,6 +4681,27 @@ namespace Installer
             if (lblFoot != null)
                 lblFoot.SetBounds(x + pad, by + (actH - 18) / 2, Math.Max(60, candW - 2 * pad - used), 18);
             LayoutCols();
+        }
+
+        private void LayoutCandEmpty()
+        {
+            if (candEmpty == null || candEmptyTitle == null) return;
+            int w = candEmpty.ClientSize.Width, h = candEmpty.ClientSize.Height;
+            int pad = Dpi.S(12);
+            bool actions = candEmptyShop.Visible || candEmptyRetry.Visible;
+            int titleH = Dpi.S(28), hintH = Dpi.S(40), actionH = Dpi.S(32);
+            int total = titleH + hintH + (actions ? actionH + Dpi.S(14) : 0);
+            int y = Math.Max(Dpi.S(8), (h - total) / 2);
+            candEmptyTitle.SetBounds(pad, y, Math.Max(Dpi.S(80), w - pad * 2), titleH);
+            candEmptyHint.SetBounds(pad, y + titleH, Math.Max(Dpi.S(80), w - pad * 2), hintH);
+            if (actions)
+            {
+                int gap = Dpi.S(8);
+                int shopW = Dpi.S(132), retryW = Dpi.S(104);
+                int x = (w - shopW - retryW - gap) / 2;
+                candEmptyShop.SetBounds(x, y + titleH + hintH + Dpi.S(14), shopW, actionH);
+                candEmptyRetry.SetBounds(x + shopW + gap, y + titleH + hintH + Dpi.S(14), retryW, actionH);
+            }
         }
 
         // ---------------- 工坊推荐（候选列下半截） ----------------
@@ -4968,10 +5145,36 @@ namespace Installer
             if (slack > 0) v.Columns[v.Columns.Count - 1].Width += slack;
         }
 
-        /// <summary>
-        /// 自检用：给定客户区宽度算一遍列宽，返回 [改了什么, 大小, 已装, 开关] 四个定宽列。
-        /// 走的就是真实的 <see cref="Cols"/>，不另写一份算法 —— 否则测的和用的又是两套。
-        /// </summary>
+        /// <summary>自检：空位状态、脚注和推荐区不能互相遮挡。</summary>
+        internal string EmptyStateProblem()
+        {
+            if (slots == null || lv == null || candEmpty == null || lblFoot == null) return null;
+            Slot target = null;
+            foreach (Slot s in slots) if (s != null && s.Items.Count == 0) { target = s; break; }
+            if (target == null) return null;
+
+            string saved = selKey;
+            try
+            {
+                selKey = target.Key;
+                FillDetail();
+                LayoutSelf();
+                if (!candEmpty.Visible) return "空位没有显示可操作空状态";
+                if (candEmpty.Bottom > lblFoot.Top - Dpi.S(4)) return "空状态压住底部脚注";
+                if (recPanel != null && recPanel.Visible && candEmpty.Bottom > recPanel.Top - Dpi.S(6))
+                    return "空状态压住工坊推荐";
+                if (candEmptyShop.Visible && (candEmptyShop.Left < 0 || candEmptyShop.Right > candEmpty.ClientSize.Width
+                    || candEmptyRetry.Left < 0 || candEmptyRetry.Right > candEmpty.ClientSize.Width))
+                    return "空状态按钮超出面板";
+                Core.Log("INFO", "LAYOUT 空位状态：不压脚注/推荐，按钮在面板内");
+                return null;
+            }
+            finally
+            {
+                if (saved != selKey) { selKey = saved; FillDetail(); LayoutSelf(); }
+            }
+        }
+
         /// <summary>
         /// 自检：拿一个带扩展的位置跑一遍真实布局，回报右半是并排还是堆叠、两栏几何对不对。
         /// 走的是 LayoutSelf 本身，不是另写一份算法；测完把选中恢复成原样。
@@ -5005,6 +5208,10 @@ namespace Installer
             return r;
         }
 
+        /// <summary>
+        /// 自检用：给定客户区宽度算一遍列宽，返回 [改了什么, 大小, 已装, 开关] 四个定宽列。
+        /// 走的就是真实的 <see cref="Cols"/>，不另写一份算法 —— 否则测的和用的又是两套。
+        /// </summary>
         internal static int[] ColsForTest(int clientWidth)
         {
             ListView v = new ListView();

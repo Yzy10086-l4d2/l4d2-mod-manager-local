@@ -157,9 +157,10 @@ namespace Installer
         // 启动时查到的新版本（设置页直接读它，不用再查一次）
         private UpdateInfo pendingUpdate;
         private Label lblNotice;                    // 状态行右段：常驻提示（新版 / 离线 / 未识别数），不被临时消息覆盖
-        private Label lblSchemeDiff;
-        private Label lblSearchCap;
-        private Label lblSearchHint;   // 搜索框占位提示（覆盖层）                 // 顶栏搜索框左边那两个字                // 方案行右侧：这套方案和当前勾选差几处（套用前先看得到）
+        private Label lblSchemeDiff;                // 方案行右侧：这套方案和当前勾选差几处
+        private Label lblSearchCap;                 // 顶栏搜索框左边那两个字
+        private Label lblSearchHint;                // 搜索框占位提示（覆盖层）
+        private bool searchUiVisible, searchCapVisible;
         private OverviewForm overviewWindow;        // 方案总览的独立窗口
         private FlatButton btnScheme;               // 方案按钮（替代系统下拉）
         private Panel pnlScheme;                    // 方案弹层：每套一行，带覆盖数 / 正在用 / 有改动
@@ -661,9 +662,9 @@ namespace Installer
             lblSearchHint.Click += delegate { txtSearch.Focus(); };
             Controls.Add(lblSearchHint);
             lblSearchHint.BringToFront();
-            txtSearch.TextChanged += delegate { if (lblSearchHint != null) lblSearchHint.Visible = txtSearch.Text.Length == 0; };
+            txtSearch.TextChanged += delegate { if (lblSearchHint != null) lblSearchHint.Visible = txtSearch.Visible && !txtSearch.Focused && txtSearch.Text.Length == 0; };
             txtSearch.Enter += delegate { if (lblSearchHint != null) lblSearchHint.Visible = false; };
-            txtSearch.Leave += delegate { if (lblSearchHint != null) lblSearchHint.Visible = txtSearch.Text.Length == 0; }; Theme.Dress(txtSearch); txtSearch.TextChanged += delegate { searchTimer.Stop(); searchTimer.Start(); }; Controls.Add(txtSearch);
+            txtSearch.Leave += delegate { if (lblSearchHint != null) lblSearchHint.Visible = txtSearch.Visible && !txtSearch.Focused && txtSearch.Text.Length == 0; }; Theme.Dress(txtSearch); txtSearch.TextChanged += delegate { searchTimer.Stop(); searchTimer.Start(); }; Controls.Add(txtSearch);
             tips.SetToolTip(txtSearch, Lang.S("搜名字 / 替换了什么 / 位置名。Ctrl+F 快速聚焦，Esc 清空并返回方案树。\r\n停止输入 250 ms 自动筛；点搜索结果可跳回它在树里的位置。"));
             btnClearSearch = new FlatButton(); btnClearSearch.Text = Lang.S("清空"); btnClearSearch.SetBounds(rightW - 68, 34, 56, 24);
             btnClearSearch.AccessibleName = "清空搜索并返回方案树";
@@ -803,8 +804,7 @@ namespace Installer
             // 随窗口缩放：左右拉伸的跟着走，底部按钮贴右下
             gMod = gm;
             // 最小尺寸也守着屏幕：网吧小屏上不能出现「窗口比桌面还宽」
-            Rectangle wmin = Screen.PrimaryScreen.WorkingArea;
-            MinimumSize = new Size(Math.Min(1120, wmin.Width - 20), Math.Min(740, wmin.Height - 20));
+            ApplyMinimumSize();
             btnLaunch.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             gm.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             lblConflict.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -822,6 +822,14 @@ namespace Installer
             Resize += delegate { ApplyResponsive(); };
             ApplyResponsive();
             UpdateBrandLine();
+        }
+
+        private void ApplyMinimumSize()
+        {
+            Rectangle screen = Screen.PrimaryScreen.WorkingArea;
+            int designW = Math.Min(1120, Math.Max(1, Dpi.Un(screen.Width) - 20));
+            int designH = Math.Min(740, Math.Max(1, Dpi.Un(screen.Height) - 20));
+            MinimumSize = Dpi.Sz(designW, designH);
         }
 
         /// <summary>请求重算校验条（防抖 220ms）。勾选、路径、模式变了都走这里。</summary>
@@ -2041,7 +2049,25 @@ namespace Installer
                     lc.Show();
                     Application.DoEvents();
                     bad += AuditLayout(lc, "启动项组合");
+                    lc.ClientSize = new Size(Dpi.S(760), Dpi.S(560));
+                    Application.DoEvents();
+                    bad += AuditLayout(lc, "启动项组合 窄");
+                    lc.ClientSize = new Size(Dpi.S(1200), Dpi.S(800));
+                    Application.DoEvents();
+                    bad += AuditLayout(lc, "启动项组合 宽");
                     DumpForm(lc, "launch");
+                }
+                using (UpdateForm uf = new UpdateForm(new List<Workshop.UpdateInfo>()))
+                {
+                    uf.StartPosition = FormStartPosition.Manual;
+                    uf.Location = new Point(-4000, -4000);
+                    uf.Show();
+                    Application.DoEvents();
+                    bad += AuditLayout(uf, "更新选择");
+                    uf.ClientSize = new Size(Dpi.S(620), Dpi.S(400));
+                    Application.DoEvents();
+                    bad += AuditLayout(uf, "更新选择 最小");
+                    DumpForm(uf, "update");
                 }
                 try
                 {
@@ -2448,12 +2474,9 @@ namespace Installer
         internal void StartUpdateCheck()
         {
             if (!Core.Cfg.UpdateCheck) return;
-            // 同一天只在第一次启动查一次：一天开好几次不该反复去连 GitHub。
-            // 日期先落盘再查 —— 查失败了今天也不再重试，省得每次开窗都卡 4 秒。
-            string today = DateTime.Now.ToString("yyyy-MM-dd");
-            if (string.Equals(Core.Cfg.UpdateDay ?? "", today, StringComparison.Ordinal)) return;
-            Core.Cfg.UpdateDay = today;
-            try { Core.SaveConfig(); } catch { }
+            // 2026-11-29 按用户要求改：每次开程序都查一次（原逻辑是「同一天只在首次启动查」）。
+            // StartUpdateCheck 只在启动流程里调一次，所以不需要再按日期去重；
+            // 查失败也不重试 —— 检查更新只该在后台待着，不能变成卡 4 秒的拦路虎。
             System.Threading.Thread t = new System.Threading.Thread(delegate()
             {
                 UpdateInfo u = AppUpdate.Check(4000);
@@ -3596,6 +3619,7 @@ namespace Installer
             if (lblBrandMark != null) lblBrandMark.SetBounds(Dpi.S(Theme.M), Dpi.S(12), badge, badge);
             lblBrand.SetBounds(textX, Dpi.S(8), w, Dpi.S(20));
             lblBrandSub.SetBounds(textX, Dpi.S(29), w, Dpi.S(16));
+            lblBrand.Visible = w >= Dpi.S(64);
             lblBrandSub.Visible = w >= Dpi.S(120);
         }
 
@@ -3815,51 +3839,72 @@ namespace Installer
                 // 状态行位置由 PinBottomRow 统一给（它按物理像素算，换算不会漂）
             }
 
-            // 方案行 / 搜索行并成一行后，这几处左边界必须跟着响应式一起算，
-            // 否则窗口一缩放，搜索框就横穿「未识别」和「清空」（2026-11-24 截图实锤）。
-            txtSearch.Left = Dpi.S(510);
-            txtSearch.Width = Dpi.S(Math.Max(160, rightW - 12 - 56 - 8 - 510));
-            btnClearSearch.Left = Dpi.S(rightW - 68);
-            if (lblSchemeDiff != null) lblSchemeDiff.Left = Dpi.S(rightW - 376);
-
             // 顶部：品牌区（标题 + 当前游戏目录）· 工具 · 主操作
             const int findW = 32;
             const int settingsW = 32;
-            const int viewW = 32;       // 总览（图标 + 文字）
-            const int wsW = 32;         // 工坊导入
+            const int viewW = 32;
+            const int wsW = 32;
             const int topGap = 8;
             const int groupGap = 10;
             const int installW = 124;
             const int refreshW = 32;
-            int installX = CapStartX(W) - 18 - installW;      // 让开右上角三颗窗口键
+            int installX = CapStartX(W) - 18 - installW;
             int refreshX = installX - groupGap - refreshW;
             int settingsX = refreshX - groupGap - settingsW;
             int viewX = settingsX - groupGap - viewW;
             int wsX = viewX - groupGap - wsW;
             int findX = wsX - topGap - findW;
-            // 标题区吃掉按钮组左边剩下的全部宽度；有重复提示时再让出它那 232px
-            // 方案选择器 + 搜索上顶栏：卡片那行只留 另存 / 套用 / 未识别，层级从三层降到两层
+
+            // 顶栏按可用宽度分配：窄窗先保徽标、方案和搜索，品牌说明自动收起
             {
-                int clearW2 = Dpi.S(52);
+                bool compactTop = W < 920;
+                int clearW2 = Dpi.S(compactTop ? 32 : (W < 1240 ? 40 : (W < 1360 ? 44 : 52)));
+                int schemeW2 = Dpi.S(compactTop ? 96 : (W < 1240 ? 112 : (W < 1360 ? 128 : 150)));
+                int schemeGap = Dpi.S(compactTop ? 8 : 14);
+                int searchMin = Dpi.S(W < 1240 ? 150 : 170);
+                int searchMax = Dpi.S(W < 1360 ? 260 : 360);
                 int searchRight = Dpi.S(findX) - Dpi.S(14);
-                int schemeW2 = Dpi.S(150);
-                // 以前搜索框写死 W/4：1440 下正好，1120 下把品牌区挤成 46px，标题压在「方案 ▾」上。
-                // 改成从右边倒推，先给品牌区留 136（徽标 + 一行标题），剩下的才是搜索框。
-                int brandMin = Dpi.S(136);
-                int searchW2 = searchRight - clearW2 - Dpi.S(6) - Dpi.S(14) - schemeW2 - Dpi.S(14)
-                             - (Dpi.S(Theme.M) + Dpi.S(32) + Dpi.S(10) + brandMin);
-                searchW2 = Math.Max(Dpi.S(150), Math.Min(Dpi.S(300), searchW2));
+                int brandMin = Dpi.S(W < 1240 ? 0 : (W < 1360 ? 110 : 190));
+                int brandW = brandMin;
+                int textX = Dpi.S(Theme.M) + Dpi.S(32) + Dpi.S(10);
+                int schemeLeft = textX + brandW + schemeGap;
+                int searchW2 = searchRight - clearW2 - Dpi.S(6) - (schemeLeft + schemeW2 + schemeGap);
+                if (searchW2 < searchMin)
+                {
+                    brandW = Math.Max(0, brandW - (searchMin - searchW2));
+                    schemeLeft = textX + brandW + schemeGap;
+                    searchW2 = searchRight - clearW2 - Dpi.S(6) - (schemeLeft + schemeW2 + schemeGap);
+                }
+                int schemeRight = schemeLeft + schemeW2 + schemeGap;
+                int searchRoom = searchRight - clearW2 - Dpi.S(6) - schemeRight;
+                int searchUsableMin = Dpi.S(64);
+                bool showSearch = searchRoom >= searchUsableMin;
+                searchUiVisible = showSearch;
+                searchW2 = showSearch ? Math.Max(searchUsableMin, Math.Min(searchMax, searchRoom)) : 0;
                 int searchLeft = searchRight - clearW2 - Dpi.S(6) - searchW2;
-                // 方案按钮宽 150，这里只退 44 的话会压进搜索框（实测「当前选择」和输入框重叠 100+px）；
-                // 改成退整个按钮宽 + 14px 间距
-                int schemeLeft = searchLeft - schemeW2 - Dpi.S(14);
+                searchCapVisible = showSearch && searchLeft - Dpi.S(40) >= schemeRight + Dpi.S(8);
                 lastSchemeLeft = schemeLeft;
                 if (btnScheme != null) btnScheme.SetBounds(schemeLeft, Dpi.S(16), schemeW2, Theme.H);
-                if (lblSearchCap != null) lblSearchCap.SetBounds(searchLeft - Dpi.S(40), Dpi.S(22), Dpi.S(34), Dpi.S(18));
-                if (txtSearch != null) txtSearch.SetBounds(searchLeft, Dpi.S(18), searchW2, Dpi.S(26));
-            if (lblSearchHint != null && txtSearch != null)
-                lblSearchHint.SetBounds(searchLeft + Dpi.S(6), Dpi.S(21), Math.Max(Dpi.S(40), searchW2 - Dpi.S(12)), Dpi.S(20));
-                if (btnClearSearch != null) btnClearSearch.SetBounds(searchRight - clearW2, Dpi.S(19), clearW2, Dpi.S(24));
+                if (lblSearchCap != null)
+                {
+                    lblSearchCap.SetBounds(searchLeft - Dpi.S(40), Dpi.S(22), Dpi.S(34), Dpi.S(18));
+                    lblSearchCap.Visible = searchCapVisible;
+                }
+                if (txtSearch != null)
+                {
+                    txtSearch.SetBounds(searchLeft, Dpi.S(18), searchW2, Dpi.S(26));
+                    txtSearch.Visible = showSearch;
+                }
+                if (lblSearchHint != null && txtSearch != null)
+                {
+                    lblSearchHint.SetBounds(searchLeft + Dpi.S(6), Dpi.S(21), Math.Max(Dpi.S(12), searchW2 - clearW2 - Dpi.S(12)), Dpi.S(20));
+                    lblSearchHint.Visible = showSearch && !txtSearch.Focused && txtSearch.Text.Length == 0;
+                }
+                if (btnClearSearch != null)
+                {
+                    btnClearSearch.SetBounds(searchRight - clearW2, Dpi.S(19), clearW2, Dpi.S(24));
+                    btnClearSearch.Visible = showSearch;
+                }
                 if (pnlScheme != null) pnlScheme.SetBounds(schemeLeft, Dpi.S(52), Math.Max(Dpi.S(260), schemeW2), Dpi.S(200));
             }
             lastFindX = findX;
@@ -3991,10 +4036,21 @@ namespace Installer
             int bad = 0;
             float savedFactor = Dpi.Factor;
             Size savedSize = ClientSize;
+            Size savedMinimum = MinimumSize;
             try
             {
                 Dpi.Factor = factor;
+                ApplyMinimumSize();
+                Rectangle screen = Screen.PrimaryScreen.WorkingArea;
+                int wantMinW = Dpi.S(Math.Min(1120, Math.Max(1, Dpi.Un(screen.Width) - 20)));
+                int wantMinH = Dpi.S(Math.Min(740, Math.Max(1, Dpi.Un(screen.Height) - 20)));
+                if (MinimumSize.Width != wantMinW || MinimumSize.Height != wantMinH)
+                {
+                    bad++;
+                    Core.Log("FAIL", "LAYOUT 最小尺寸未随 DPI 换算：" + MinimumSize + "，应为 " + new Size(wantMinW, wantMinH));
+                }
                 int W = Dpi.S(designW);
+                if (W < wantMinW || Dpi.S(designH) < wantMinH) MinimumSize = new Size(1, 1);
                 ClientSize = new Size(W, Dpi.S(designH));
                 lastRespW = lastRespH = -1;
                 ApplyResponsive();
@@ -4032,6 +4088,19 @@ namespace Installer
                     Core.Log("FAIL", tag + "品牌标题压住「方案 ▾」：标题右 " + (lblBrand.Left + lblBrand.Width)
                         + "px / 方案左 " + btnScheme.Left + "px");
                 }
+
+                if (searchUiVisible && txtSearch.Left < btnScheme.Right)
+                { bad++; Core.Log("FAIL", tag + "搜索框压住方案选择器"); }
+                if (searchCapVisible && lblSearchCap.Left < btnScheme.Right)
+                { bad++; Core.Log("FAIL", tag + "搜索标题压住方案选择器"); }
+                if (searchUiVisible && txtSearch.Width < Dpi.S(64))
+                { bad++; Core.Log("FAIL", tag + "搜索框窄于可用下限"); }
+                if (designW >= 800 && designW < 920 && !searchUiVisible)
+                { bad++; Core.Log("FAIL", tag + "窄窗搜索不应被隐藏"); }
+                if (designW >= 800 && designW < 920 && txtSearch.Width < Dpi.S(80))
+                { bad++; Core.Log("FAIL", tag + "窄窗搜索没有留下足够输入宽度"); }
+                if (searchUiVisible && lblSearchHint.Right > btnClearSearch.Left)
+                { bad++; Core.Log("FAIL", tag + "搜索提示压住清空按钮"); }
 
                 // 两栏：右栏整体落在窗口里，且不压到左栏
                 if (gMod.Left < m) { bad++; Core.Log("FAIL", tag + "右栏左边距算成负数"); }
@@ -4087,6 +4156,7 @@ namespace Installer
             finally
             {
                 Dpi.Factor = savedFactor;
+                MinimumSize = savedMinimum;
                 ClientSize = savedSize;
                 lastRespW = lastRespH = -1;
                 ApplyResponsive();

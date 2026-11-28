@@ -175,6 +175,7 @@ namespace Installer
             e.Match = match ?? "";
             e.Subject = subject ?? "";
             e.Tier = EvidenceUtil.TierOfLevel(level);
+            e.Level = level;
             r.Evidence.Add(e);
         }
 
@@ -902,7 +903,8 @@ namespace Installer
             StringBuilder sb = new StringBuilder();
             // 改了"识别逻辑"（不是规则表）就改这个串：否则表没变、指纹不变，旧缓存会继续用旧结论。
             // 2026-11-21a：模型证据 v_ 优先 + 裸 shotgun=铁喷 + 材质级霰弹枪按文件名校正（SPAS=二代连喷）
-            sb.Append("rules:2026-11-27a;");
+            // 2026-11-28a：缓存新增「证据 / 主体」两列，旧缓存行没有这两列，升一版整体重识别一次
+            sb.Append("rules:2026-11-28a;");
             AppendTable(sb, RuleTable.Dict);
             AppendTable(sb, RuleTable.AliasKeys);
             AppendTable(sb, RuleTable.OfficialModelPairs);
@@ -966,6 +968,11 @@ namespace Installer
             if (c.Length >= 12) { r.Title = c[10]; r.Author = c[11]; }
             if (c.Length >= 13) r.Trace = c[12];
             if (c.Length >= 14) r.AmbiguousMaterial = c[13] == "1";
+            if (c.Length >= 16)
+            {
+                r.Evidence.AddRange(EvidenceCodec.Parse(EvidenceCodec.FromBase64(c[14])));
+                r.Subjects.AddRange(EvidenceCodec.SubjectsFromText(EvidenceCodec.FromBase64(c[15])));
+            }
             r.Ok = entries > 0;
             return r;
         }
@@ -976,7 +983,9 @@ namespace Installer
                  + "\t" + (r.Only1P ? "1" : "0") + "\t" + r.Entries + "\t" + PackAssets(r.Assets)
                  + "\t" + (r.AnimOnly ? "1" : "0")
                  + "\t" + (r.Title ?? "") + "\t" + (r.Author ?? "") + "\t" + (r.Trace ?? "")
-                 + "\t" + (r.AmbiguousMaterial ? "1" : "0");
+                 + "\t" + (r.AmbiguousMaterial ? "1" : "0")
+                 + "\t" + EvidenceCodec.ToBase64(EvidenceCodec.ToText(r.Evidence))
+                 + "\t" + EvidenceCodec.ToBase64(EvidenceCodec.SubjectsToText(r.Subjects));
         }
 
         internal static bool CacheRoundTrip(Result r)
@@ -984,7 +993,16 @@ namespace Installer
             if (r == null) return false;
             Result copy = ReadResult(CacheLine("selftest.vpk", "stamp", r).Split('\t'));
             return copy != null && copy.Subject == r.Subject && copy.Key == r.Key && copy.Level == r.Level
-                && copy.Kinds == r.Kinds && copy.AmbiguousMaterial == r.AmbiguousMaterial;
+                && copy.Kinds == r.Kinds && copy.AmbiguousMaterial == r.AmbiguousMaterial
+                && copy.Evidence.Count == r.Evidence.Count
+                && (r.Evidence.Count == 0
+                    || (copy.Evidence[0].Subject == r.Evidence[0].Subject
+                        && copy.Evidence[0].Tier == r.Evidence[0].Tier
+                        && copy.Evidence[0].Level == r.Evidence[0].Level))
+                && copy.Subjects.Count == r.Subjects.Count
+                && (r.Subjects.Count == 0
+                    || (copy.Subjects[0].Object == r.Subjects[0].Object
+                        && copy.Subjects[0].Status == r.Subjects[0].Status));
         }
 
         internal static void ResetCacheForSelfTest()

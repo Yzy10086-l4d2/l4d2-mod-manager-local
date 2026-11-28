@@ -248,7 +248,7 @@ namespace Installer
 
         private static string Decide(List<Pkg> ps, List<Rel>[] rels, int i)
         {
-            bool a = false, aSameDir = false, bComp = false, bSame = false, c = false;
+            bool a = false, aSameDir = false, bComp = false, bSame = false;
             foreach (Rel r in rels[i])
             {
                 if (r.Strength == "A")
@@ -258,7 +258,7 @@ namespace Installer
                 }
                 else if (r.Strength == "B" && r.Type == "possible-component") bComp = true;
                 else if (r.Strength == "B") bSame = true;
-                else c = true;
+                // C / C- 只用于展示，不参与结论
             }
             if (!string.IsNullOrEmpty(ps[i].Error)) return "unknown";
             if (a && aSameDir) return "component";

@@ -16,6 +16,7 @@ namespace Installer
     internal sealed class OverviewCanvas : Control
     {
         private readonly MainForm mf;
+        private readonly OvLayout layout = new OvLayout();
         private OvModel model;
         private int selCat;
         private float scrollList, scrollDetail;
@@ -132,8 +133,17 @@ namespace Installer
         private void Relayout()
         {
             if (model == null) return;
-            OvLayout.Arrange(model, selCat, ClientSize, scrollList, scrollDetail);
+            layout.Arrange(model, selCat, ClientSize, scrollList, scrollDetail);
+            scrollList = Math.Max(0f, Math.Min(layout.MaxScrollList, scrollList));
+            scrollDetail = Math.Max(0f, Math.Min(layout.MaxScrollDetail, scrollDetail));
+            layout.Arrange(model, selCat, ClientSize, scrollList, scrollDetail);
             Invalidate();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Relayout();
         }
 
         /// <summary>截图 / 自检用：选中某个大类。</summary>
@@ -170,10 +180,12 @@ namespace Installer
             }
 
             Header(g);
+            Captions(g);
 
             GraphicsState save = g.Save();
-            g.SetClip(new RectangleF(0f, OvLayout.ListY, ClientSize.Width,
-                                     Math.Max(1f, OvLayout.ListBottom - OvLayout.ListY)));
+            float contentTop = layout.ListY + layout.CapH;
+            g.SetClip(new RectangleF(0f, contentTop, ClientSize.Width,
+                                     Math.Max(1f, layout.ListBottom - contentTop)));
             LeftList(g);
             Detail(g);
             DragOverlay(g);
@@ -217,7 +229,7 @@ namespace Installer
 
         private void Header(Graphics g)
         {
-            float x = OvLayout.SidePad;
+            float x = layout.SidePad;
             string title = model.Profile.Length == 0 ? "当前勾选" : "「" + model.Profile + "」";
 
             using (SolidBrush b = new SolidBrush(Ink1))
@@ -239,7 +251,7 @@ namespace Installer
             }
 
             // 右侧：覆盖率
-            float bw = 200f, bx = ClientSize.Width - OvLayout.SidePad - bw;
+            float bw = 200f, bx = ClientSize.Width - layout.SidePad - bw;
             using (StringFormat sf = new StringFormat())
             {
                 sf.Alignment = StringAlignment.Far;
@@ -258,18 +270,30 @@ namespace Installer
                     g.FillPath(b, p);
         }
 
-        private void LeftList(Graphics g)
+        private void Captions(Graphics g)
         {
             using (SolidBrush cap = new SolidBrush(Ink3))
-                g.DrawString("大类 · " + model.Cats.Count, fSmall, cap, OvLayout.ListX + 2f, OvLayout.ListY + 3f);
+            {
+                g.DrawString("大类 · " + model.Cats.Count, fSmall, cap, layout.ListX + 2f, layout.ListY + 3f);
+                OvCat cat = layout.CatAt(model, selCat);
+                if (cat != null)
+                {
+                    string t = cat.Title + " · " + cat.Slots.Count + " 个位置 · 装了 " + cat.On;
+                    g.DrawString(t, fSmall, cap, layout.DetailX + 2f, layout.DetailY + 3f);
+                }
+            }
+        }
 
+        private void LeftList(Graphics g)
+        {
+            float contentTop = layout.ListY + layout.CapH;
             for (int i = 0; i < model.Cats.Count; i++)
             {
                 OvCat c = model.Cats[i];
                 if (dragging && i == dragCat) continue;      // 被拖着的那张卡由 DragOverlay 画
-                if (c.Y + c.H < OvLayout.ListY - 2f || c.Y > OvLayout.ListBottom + 2f) continue;
+                if (c.Y + c.H < contentTop - 2f || c.Y > layout.ListBottom + 2f) continue;
 
-                RectangleF r = new RectangleF(OvLayout.ListX, c.Y, OvLayout.ListW, c.H);
+                RectangleF r = new RectangleF(layout.ListX, c.Y, layout.ListW, c.H);
                 bool sel = i == selCat;
                 bool hot = i == hoverCat;
 
@@ -319,33 +343,28 @@ namespace Installer
 
         private void Detail(Graphics g)
         {
-            OvCat cat = OvLayout.CatAt(model, selCat);
+            OvCat cat = layout.CatAt(model, selCat);
             if (cat == null) return;
-
-            using (SolidBrush cap = new SolidBrush(Ink3))
-            {
-                string t = cat.Title + " · " + cat.Slots.Count + " 个位置 · 装了 " + cat.On;
-                g.DrawString(t, fSmall, cap, OvLayout.DetailX + 2f, OvLayout.DetailY + 3f);
-            }
+            float contentTop = layout.DetailY + layout.CapH;
 
             // 小分类标题
             foreach (OvHead hd in model.Heads)
             {
-                if (hd.Y + 18f < OvLayout.DetailY - 2f || hd.Y > OvLayout.DetailBottom) continue;
+                if (hd.Y + 18f < contentTop - 2f || hd.Y > layout.DetailBottom) continue;
                 using (SolidBrush b = new SolidBrush(Ink3))
                 {
                     SizeF sz = g.MeasureString(hd.Text, fSmall);
-                    g.DrawString(hd.Text, fSmall, b, OvLayout.DetailX + 2f, hd.Y + 3f);
-                    float lx = OvLayout.DetailX + 2f + sz.Width + 10f;
+                    g.DrawString(hd.Text, fSmall, b, layout.DetailX + 2f, hd.Y + 3f);
+                    float lx = layout.DetailX + 2f + sz.Width + 10f;
                     using (Pen pen = new Pen(Wash(16), 1f))
-                        g.DrawLine(pen, lx, hd.Y + 11f, OvLayout.DetailX + OvLayout.DetailW, hd.Y + 11f);
+                        g.DrawLine(pen, lx, hd.Y + 11f, layout.DetailX + layout.DetailW, hd.Y + 11f);
                 }
             }
 
             OvSlot foc = (rowFocus >= 0 && rowFocus < cat.Slots.Count) ? cat.Slots[rowFocus] : null;
             foreach (OvSlot s in cat.Slots)
             {
-                if (s.Y + s.H < OvLayout.DetailY - 2f || s.Y > OvLayout.DetailBottom) continue;
+                if (s.Y + s.H < contentTop - 2f || s.Y > layout.DetailBottom) continue;
                 Row(g, s, s == hover, s == foc);
             }
         }
@@ -360,11 +379,11 @@ namespace Installer
                 OvCat t = model.Cats[dropAt];
                 float y = dropAfter ? t.Y + t.H + 3f : t.Y - 3f;
                 using (Pen p = new Pen(Color.FromArgb(220, Accent), 2f))
-                    g.DrawLine(p, OvLayout.ListX, y, OvLayout.ListX + OvLayout.ListW, y);
+                    g.DrawLine(p, layout.ListX, y, layout.ListX + layout.ListW, y);
             }
 
             OvCat src = model.Cats[dragCat];
-            RectangleF r = new RectangleF(OvLayout.ListX, dragPos.Y - src.H * 0.5f, OvLayout.ListW, src.H);
+            RectangleF r = new RectangleF(layout.ListX, dragPos.Y - src.H * 0.5f, layout.ListW, src.H);
             using (GraphicsPath p = Round(r, 8f))
             {
                 using (SolidBrush b = new SolidBrush(Theme.SurfaceAlt))
@@ -385,7 +404,7 @@ namespace Installer
 
         private void Row(Graphics g, OvSlot s, bool hot, bool foc)
         {
-            RectangleF r = new RectangleF(OvLayout.DetailX, s.Y, OvLayout.DetailW, s.H);
+            RectangleF r = new RectangleF(layout.DetailX, s.Y, layout.DetailW, s.H);
 
             if (foc)
                 using (GraphicsPath p = Round(new RectangleF(r.X - 1f, r.Y - 1f, r.Width + 2f, r.Height + 2f), 8f))
@@ -416,7 +435,7 @@ namespace Installer
                     g.FillEllipse(b, dx - 2.2f, dy - 2.2f, 4.4f, 4.4f);
             }
 
-            float nameW = OvLayout.DetailW >= 460f ? 168f : 128f;
+            float nameW = layout.DetailW >= 460f ? 168f : 128f;
             float sizeW = 84f;
             float swW = 46f;
 
@@ -486,14 +505,14 @@ namespace Installer
 
         private void DetailBar(Graphics g)
         {
-            float max = OvLayout.MaxScrollDetail(ClientSize);
+            float max = layout.MaxScrollDetail;
             if (max <= 1f) return;
-            float viewH = OvLayout.DetailViewH;
+            float viewH = layout.DetailViewH;
             float h = Math.Max(24f, viewH * viewH / (viewH + max));
             float t = scrollDetail / max;
-            float y = OvLayout.DetailY + (viewH - h) * t;
-            float x = OvLayout.DetailX + OvLayout.DetailW + 10f;
-            using (GraphicsPath p = Round(new RectangleF(x, OvLayout.DetailY, 3.5f, viewH), 1.75f))
+            float y = layout.DetailY + layout.CapH + (viewH - h) * t;
+            float x = layout.DetailX + layout.DetailW + 10f;
+            using (GraphicsPath p = Round(new RectangleF(x, layout.DetailY + layout.CapH, 3.5f, viewH), 1.75f))
             using (SolidBrush b = new SolidBrush(Wash(14)))
                 g.FillPath(b, p);
             using (GraphicsPath p = Round(new RectangleF(x, y, 3.5f, h), 1.75f))
@@ -503,13 +522,13 @@ namespace Installer
 
         private void ListBar(Graphics g)
         {
-            float max = OvLayout.MaxScrollList(ClientSize);
+            float max = layout.MaxScrollList;
             if (max <= 1f) return;
-            float viewH = OvLayout.ListViewH;
+            float viewH = layout.ListViewH;
             float h = Math.Max(24f, viewH * viewH / (viewH + max));
             float t = scrollList / max;
-            float y = OvLayout.ListY + (viewH - h) * t;
-            float x = OvLayout.ListX + OvLayout.ListW + 6f;
+            float y = layout.ListY + layout.CapH + (viewH - h) * t;
+            float x = layout.ListX + layout.ListW + 6f;
             using (GraphicsPath p = Round(new RectangleF(x, y, 3.5f, h), 1.75f))
             using (SolidBrush b = new SolidBrush(Wash(60)))
                 g.FillPath(b, p);
@@ -520,8 +539,8 @@ namespace Installer
             string s = "开关＝装 / 不装（装回上一次那个）　·　点名字＝换一个　·　拖或右键大类＝换顺序　·　←→ 进出明细，空格开关";
             using (SolidBrush b = new SolidBrush(Wash(96)))
                 g.DrawString(s, fSmall, b,
-                    new RectangleF(OvLayout.SidePad, ClientSize.Height - 26f,
-                                   ClientSize.Width - OvLayout.SidePad * 2f, 18f));
+                    new RectangleF(layout.SidePad, ClientSize.Height - 26f,
+                                   ClientSize.Width - layout.SidePad * 2f, 18f));
         }
 
         private static GraphicsPath Round(RectangleF r, float rad)
@@ -541,7 +560,8 @@ namespace Installer
 
         private int HitCat(Point p)
         {
-            if (model == null || p.X < OvLayout.ListX || p.X > OvLayout.ListX + OvLayout.ListW) return -1;
+            if (model == null || p.X < layout.ListX || p.X > layout.ListX + layout.ListW
+                || p.Y < layout.ListY + layout.CapH || p.Y > layout.ListBottom) return -1;
             for (int i = 0; i < model.Cats.Count; i++)
             {
                 OvCat c = model.Cats[i];
@@ -552,8 +572,9 @@ namespace Installer
 
         private OvSlot HitSlot(Point p)
         {
-            if (model == null || p.X < OvLayout.DetailX || p.X > OvLayout.DetailX + OvLayout.DetailW) return null;
-            OvCat cat = OvLayout.CatAt(model, selCat);
+            if (model == null || p.X < layout.DetailX || p.X > layout.DetailX + layout.DetailW
+                || p.Y < layout.DetailY + layout.CapH || p.Y > layout.DetailBottom) return null;
+            OvCat cat = layout.CatAt(model, selCat);
             if (cat == null) return null;
             foreach (OvSlot s in cat.Slots)
                 if (p.Y >= s.Y && p.Y <= s.Y + s.H) return s;
@@ -641,7 +662,7 @@ namespace Installer
             OvSlot s = HitSlot(e.Location);
             if (s == null) return;
 
-            OvCat cat = OvLayout.CatAt(model, selCat);
+            OvCat cat = layout.CatAt(model, selCat);
             rowFocus = cat == null ? -1 : cat.Slots.IndexOf(s);
 
             if (OnSwitch(s, e.Location)) Toggle(s, e.Location);
@@ -688,10 +709,10 @@ namespace Installer
         }
 
         /// <summary>点的是不是行尾那个开关（整块 46×行高都算）。库里没候选的位置没有开关。</summary>
-        private static bool OnSwitch(OvSlot s, Point p)
+        private bool OnSwitch(OvSlot s, Point p)
         {
             if (s.Empty) return false;
-            return p.X >= OvLayout.DetailX + OvLayout.DetailW - 46f
+            return p.X >= layout.DetailX + layout.DetailW - 46f
                 && p.Y >= s.Y && p.Y <= s.Y + s.H;
         }
 
@@ -759,7 +780,7 @@ namespace Installer
             int y = (int)(s.Y + s.H);
             if (y > ClientSize.Height - 40) y = (int)Math.Max(0, s.Y - 8);
             DisposeLater(menu);
-            menu.Show(this, new Point((int)OvLayout.DetailX + 24, y));
+            menu.Show(this, new Point((int)layout.DetailX + 24, y));
         }
 
         /// <summary>选一个候选（null = 留原版）。成堆的位置（地图 / 分支）是开一个不关别的。</summary>
@@ -791,17 +812,17 @@ namespace Installer
         {
             base.OnMouseWheel(e);
             int delta = e.Delta;
-            if (e.X < OvLayout.ListX + OvLayout.ListW + 10f)
+            if (e.X < layout.ListX + layout.ListW + 10f)
             {
                 scrollList -= delta;
-                float mx = OvLayout.MaxScrollList(ClientSize);
+                float mx = layout.MaxScrollList;
                 if (scrollList < 0f) scrollList = 0f;
                 if (scrollList > mx) scrollList = mx;
             }
             else
             {
                 scrollDetail -= delta;
-                float mx = OvLayout.MaxScrollDetail(ClientSize);
+                float mx = layout.MaxScrollDetail;
                 if (scrollDetail < 0f) scrollDetail = 0f;
                 if (scrollDetail > mx) scrollDetail = mx;
             }
@@ -819,7 +840,7 @@ namespace Installer
         {
             base.OnKeyDown(e);
             if (model == null || model.Cats.Count == 0) return;
-            OvCat cat = OvLayout.CatAt(model, selCat);
+            OvCat cat = layout.CatAt(model, selCat);
             int rows = cat == null ? 0 : cat.Slots.Count;
 
             // 第二层：已经在右栏的行里走
@@ -847,14 +868,14 @@ namespace Installer
             else if (e.KeyCode == Keys.Escape) { mf.HideOverview(); return; }   // Esc 回方案树
             else if (e.KeyCode == Keys.PageUp || e.KeyCode == Keys.PageDown)
             {
-                scrollDetail += (e.KeyCode == Keys.PageUp ? -1 : 1) * OvLayout.DetailViewH * 0.8f;
-                float mx = OvLayout.MaxScrollDetail(ClientSize);
+                scrollDetail += (e.KeyCode == Keys.PageUp ? -1 : 1) * layout.DetailViewH * 0.8f;
+                float mx = layout.MaxScrollDetail;
                 if (scrollDetail < 0f) scrollDetail = 0f;
                 if (scrollDetail > mx) scrollDetail = mx;
                 moved = true;
             }
             else if (e.KeyCode == Keys.Home) { scrollDetail = 0f; moved = true; }
-            else if (e.KeyCode == Keys.End) { scrollDetail = OvLayout.MaxScrollDetail(ClientSize); moved = true; }
+            else if (e.KeyCode == Keys.End) { scrollDetail = layout.MaxScrollDetail; moved = true; }
             else if (e.KeyCode == Keys.Enter) { if (rows > 0) { rowFocus = 0; RevealRow(); } return; }
             if (moved) Relayout();
         }
@@ -862,14 +883,14 @@ namespace Installer
         /// <summary>键盘走到某一行时，把它滚进视野。</summary>
         private void RevealRow()
         {
-            OvCat c = OvLayout.CatAt(model, selCat);
+            OvCat c = layout.CatAt(model, selCat);
             if (c == null || rowFocus < 0 || rowFocus >= c.Slots.Count) { Invalidate(); return; }
             OvSlot s = c.Slots[rowFocus];
-            float top = OvLayout.DetailY + OvLayout.CapH;
+            float top = layout.DetailY + layout.CapH;
             if (s.Y < top) scrollDetail -= (top - s.Y);
-            else if (s.Y + s.H > OvLayout.DetailBottom) scrollDetail += (s.Y + s.H - OvLayout.DetailBottom);
+            else if (s.Y + s.H > layout.DetailBottom) scrollDetail += (s.Y + s.H - layout.DetailBottom);
             if (scrollDetail < 0f) scrollDetail = 0f;
-            float mx = OvLayout.MaxScrollDetail(ClientSize);
+            float mx = layout.MaxScrollDetail;
             if (scrollDetail > mx) scrollDetail = mx;
             Relayout();
         }
@@ -877,12 +898,12 @@ namespace Installer
         /// <summary>菜单弹在那一行下面用。</summary>
         private Point RowPoint(int n)
         {
-            OvCat c = OvLayout.CatAt(model, selCat);
-            if (c == null || n < 0 || n >= c.Slots.Count) return new Point((int)OvLayout.DetailX + 24, 60);
+            OvCat c = layout.CatAt(model, selCat);
+            if (c == null || n < 0 || n >= c.Slots.Count) return new Point((int)layout.DetailX + 24, 60);
             OvSlot s = c.Slots[n];
             int y = (int)(s.Y + s.H);
             if (y > ClientSize.Height - 40) y = (int)Math.Max(0, s.Y - 8);
-            return new Point((int)OvLayout.DetailX + 24, y);
+            return new Point((int)layout.DetailX + 24, y);
         }
 
         private string TipFor(OvSlot s)
@@ -952,11 +973,11 @@ namespace Installer
         internal string LayoutProblem(string catTitle)
         {
             SelectCatForShot(catTitle);
-            OvCat c = OvLayout.CatAt(model, selCat);
+            OvCat c = layout.CatAt(model, selCat);
             if (c == null) return "找不到大类「" + catTitle + "」";
 
-            float viewH = OvLayout.DetailViewH;
-            float maxScroll = OvLayout.MaxScrollDetail(ClientSize);
+            float viewH = layout.DetailViewH;
+            float maxScroll = layout.MaxScrollDetail;
 
             // 内容高度必须等于最后一行的底边（都相对内容起点算）。
             // 算小了就意味着「其实还有内容、但滚动量已经到底了」，最后一行永远滚不出来 ——
@@ -964,7 +985,7 @@ namespace Installer
             float lastBottom = 0f;
             foreach (OvSlot s0 in c.Slots)
                 if (s0.Y + s0.H > lastBottom) lastBottom = s0.Y + s0.H;
-            float contentBottom = OvLayout.DetailY + OvLayout.CapH + OvLayout.DetailContentH;
+            float contentBottom = layout.DetailY + layout.CapH + layout.DetailContentH;
             if (c.Slots.Count > 0 && Math.Abs(lastBottom - contentBottom) > 1.5f)
                 return catTitle + " 内容高度算错（最后一行底 " + lastBottom.ToString("0")
                      + " / 记录的内容底 " + contentBottom.ToString("0") + "），会滚不到底";
@@ -974,25 +995,51 @@ namespace Installer
             if (c.Slots.Count > 0)
             {
                 OvSlot tail = c.Slots[c.Slots.Count - 1];
-                OvLayout.Arrange(model, selCat, ClientSize, scrollList, maxScroll);
-                bool shown = tail.Y + tail.H <= OvLayout.DetailBottom + 1f;
-                OvLayout.Arrange(model, selCat, ClientSize, scrollList, scrollDetail);   // 还原现场
+                layout.Arrange(model, selCat, ClientSize, scrollList, maxScroll);
+                bool shown = tail.Y + tail.H <= layout.DetailBottom + 1f;
+                layout.Arrange(model, selCat, ClientSize, scrollList, scrollDetail);   // 还原现场
                 if (!shown)
-                    return catTitle + " / " + tail.Name + " 滚到底还有 " + ((tail.Y + tail.H) - OvLayout.DetailBottom).ToString("0")
+                    return catTitle + " / " + tail.Name + " 滚到底还有 " + ((tail.Y + tail.H) - layout.DetailBottom).ToString("0")
                          + "px 露不出来（滚动量算成 " + maxScroll.ToString("0") + "）";
             }
 
+            foreach (OvHead hd in model.Heads)
+                if (hd.Y < layout.DetailY + layout.CapH - 1f) return catTitle + " 小分类标题压住明细标题";
             foreach (OvSlot s in c.Slots)
             {
+                if (s.Y < layout.DetailY + layout.CapH - 1f) return catTitle + " / " + s.Name + " 压住明细标题";
                 if (s.H < 20f) return catTitle + " / " + s.Name + " 行高压到 " + s.H.ToString("0.0") + "，字放不下";
-                if (OvLayout.DetailX + OvLayout.DetailW > ClientSize.Width + 1f)
+                if (layout.DetailX + layout.DetailW > ClientSize.Width + 1f)
                     return catTitle + " / 明细列横向出界";
                 // 放得下却还滚（或者内容比视口矮却算出了滚动量）说明算错了
-                if (maxScroll <= 0.5f && s.Y + s.H > OvLayout.DetailBottom + 1f)
+                if (maxScroll <= 0.5f && s.Y + s.H > layout.DetailBottom + 1f)
                     return catTitle + " / " + s.Name + " 被底边切掉（内容 "
-                         + OvLayout.DetailContentH.ToString("0") + " / 视口 " + viewH.ToString("0") + "）";
+                         + layout.DetailContentH.ToString("0") + " / 视口 " + viewH.ToString("0") + "）";
             }
             return null;
+        }
+
+        internal string CaptionHitProblem()
+        {
+            if (model == null) return null;
+            float savedList = scrollList, savedDetail = scrollDetail;
+            try
+            {
+                scrollList = layout.MaxScrollList;
+                scrollDetail = layout.MaxScrollDetail;
+                Relayout();
+                int listY = (int)(layout.ListY + layout.CapH * 0.5f);
+                int detailY = (int)(layout.DetailY + layout.CapH * 0.5f);
+                bool listHit = HitCat(new Point((int)(layout.ListX + layout.ListW * 0.5f), listY)) >= 0;
+                bool detailHit = HitSlot(new Point((int)(layout.DetailX + layout.DetailW * 0.5f), detailY)) != null;
+                return listHit || detailHit ? "滚动后标题区仍命中内容" : null;
+            }
+            finally
+            {
+                scrollList = savedList;
+                scrollDetail = savedDetail;
+                Relayout();
+            }
         }
 
         /// <summary>自检：按坐标点一行，返回它会跳到哪个位置（不真的切界面）。</summary>
@@ -1005,16 +1052,16 @@ namespace Installer
         /// <summary>自检用：把当前大类的第 n 行拿出来的坐标。</summary>
         internal RectangleF RowRect(int n)
         {
-            OvCat c = OvLayout.CatAt(model, selCat);
+            OvCat c = layout.CatAt(model, selCat);
             if (c == null || n < 0 || n >= c.Slots.Count) return RectangleF.Empty;
             OvSlot s = c.Slots[n];
-            return new RectangleF(OvLayout.DetailX, s.Y, OvLayout.DetailW, s.H);
+            return new RectangleF(layout.DetailX, s.Y, layout.DetailW, s.H);
         }
 
         /// <summary>自检用：当前大类第 n 行是哪个位置。</summary>
         internal Slot RowSlot(int n)
         {
-            OvCat c = OvLayout.CatAt(model, selCat);
+            OvCat c = layout.CatAt(model, selCat);
             if (c == null || n < 0 || n >= c.Slots.Count) return null;
             return c.Slots[n].Slot;
         }
@@ -1040,7 +1087,7 @@ namespace Installer
         /// </summary>
         internal string TestToggleRoundTrip()
         {
-            OvCat c = OvLayout.CatAt(model, selCat);
+            OvCat c = layout.CatAt(model, selCat);
             if (c == null) return null;
             foreach (OvSlot s in c.Slots)
             {
@@ -1053,7 +1100,7 @@ namespace Installer
                 int off = mf.CountChecked(g);
 
                 OvSlot again = null;                          // 重建后按位置键找回同一行
-                OvCat c2 = OvLayout.CatAt(model, selCat);
+                OvCat c2 = layout.CatAt(model, selCat);
                 if (c2 != null) foreach (OvSlot x in c2.Slots) if (x.Slot.Key == key) { again = x; break; }
                 if (again != null) Toggle(again, Point.Empty);  // 再打开（走"装回上一次那个"这条路）
 

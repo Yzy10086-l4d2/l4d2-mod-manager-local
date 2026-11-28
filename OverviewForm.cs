@@ -37,6 +37,20 @@ namespace Installer
             try { canvas.RefreshPicks(); } catch { }
         }
 
+        internal string ResizeHitProblem()
+        {
+            canvas.SelectCatForShot(canvas.CatTitles.Length > 0 ? canvas.CatTitles[0] : "");
+            RectangleF r = canvas.RowRect(0);
+            Slot want = canvas.RowSlot(0);
+            Slot got = r.IsEmpty ? null : canvas.SlotAtPoint(r.X + r.Width * 0.5f, r.Y + r.Height * 0.5f);
+            return want != null && want != got ? "缩放后第一行命中错位" : null;
+        }
+
+        internal string CaptionHitProblem()
+        {
+            return canvas.CaptionHitProblem();
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Escape)

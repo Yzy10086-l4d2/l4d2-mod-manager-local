@@ -2026,7 +2026,11 @@ namespace Installer
     internal sealed class UpdateForm : Form
     {
         private readonly CheckedListBox lb = new CheckedListBox();
+        private readonly Label hint = new Label();
+        private readonly FlatButton allOn = new FlatButton(), allOff = new FlatButton();
+        private readonly FlatButton go = new FlatButton(), no = new FlatButton();
         private readonly List<Workshop.UpdateInfo> all;
+        private static int S(int v) { return Dpi.S(v); }
         public readonly List<Workshop.UpdateInfo> Selected = new List<Workshop.UpdateInfo>();
 
         public UpdateForm(List<Workshop.UpdateInfo> items)
@@ -2035,6 +2039,7 @@ namespace Installer
             Text = Lang.S("检查更新");
             Theme.UseDpi(this);
             ClientSize = Dpi.Sz(760, 480);
+            MinimumSize = Dpi.Sz(620, 400);
             Font = Theme.UI;
             BackColor = Theme.Bg;
             StartPosition = FormStartPosition.CenterParent;
@@ -2042,15 +2047,15 @@ namespace Installer
             MaximizeBox = false;
             ShowInTaskbar = false;
             Theme.DressForm(this);
+            Theme.BorderlessChrome(this, true);
 
-            Label hint = new Label();
             hint.Text = Lang.S("勾选要更新的 MOD，然后点「开始更新」。更新会覆盖原文件，分类和档位不变。");
             hint.Font = Theme.UISmall;
             hint.ForeColor = Theme.Ink3;
-            hint.SetBounds(12, 10, ClientSize.Width - 24, 20);
+            hint.AutoEllipsis = true;
             Controls.Add(hint);
 
-            lb.SetBounds(12, 34, ClientSize.Width - 24, ClientSize.Height - 96);
+            lb.SetBounds(S(16), S(48), ClientSize.Width - S(32), ClientSize.Height - S(112));
             lb.CheckOnClick = true;
             lb.BorderStyle = BorderStyle.FixedSingle;
             lb.BackColor = Theme.Surface;
@@ -2063,32 +2068,55 @@ namespace Installer
             }
             Controls.Add(lb);
 
-            FlatButton allOn = new FlatButton();
             allOn.Text = Lang.S("全选");
-            allOn.SetBounds(12, ClientSize.Height - 52, 72, Theme.H);
+            allOn.SetBounds(S(16), ClientSize.Height - S(52), S(72), S(Theme.H));
             allOn.Click += delegate { for (int i = 0; i < lb.Items.Count; i++) lb.SetItemChecked(i, true); };
             Controls.Add(allOn);
 
-            FlatButton allOff = new FlatButton();
             allOff.Text = Lang.S("全不选");
-            allOff.SetBounds(92, ClientSize.Height - 52, 84, Theme.H);
+            allOff.SetBounds(S(96), ClientSize.Height - S(52), S(84), S(Theme.H));
             allOff.Click += delegate { for (int i = 0; i < lb.Items.Count; i++) lb.SetItemChecked(i, false); };
             Controls.Add(allOff);
 
-            FlatButton go = new FlatButton();
             go.Text = Lang.S("开始更新");
             go.Primary = true;
-            go.SetBounds(ClientSize.Width - 224, ClientSize.Height - 52, 112, Theme.H);
+            go.SetBounds(ClientSize.Width - S(224), ClientSize.Height - S(52), S(112), S(Theme.H));
             go.Click += delegate { Accept(); };
             Controls.Add(go);
 
-            FlatButton no = new FlatButton();
             no.Text = Lang.S("取消");
-            no.SetBounds(ClientSize.Width - 104, ClientSize.Height - 52, 92, Theme.H);
+            no.SetBounds(ClientSize.Width - S(104), ClientSize.Height - S(52), S(92), S(Theme.H));
             no.DialogResult = DialogResult.Cancel;
             Controls.Add(no);
             CancelButton = no;
             AcceptButton = go;
+            Resize += delegate { ApplyLayout(); };
+            ApplyLayout();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ApplyLayout();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (Theme.ResizeHit(this, ref m)) return;
+            base.WndProc(ref m);
+        }
+
+        private void ApplyLayout()
+        {
+            if (lb == null || go == null) return;
+            int W = ClientSize.Width, H = ClientSize.Height;
+            int m = S(16), by = H - S(52);
+            hint.SetBounds(m, S(42), Math.Max(S(120), W - 2 * m - S(44)), S(20));
+            lb.SetBounds(m, S(68), Math.Max(S(200), W - 2 * m), Math.Max(S(120), H - S(132)));
+            allOn.SetBounds(m, by, S(72), S(Theme.H));
+            allOff.SetBounds(m + S(80), by, S(84), S(Theme.H));
+            no.SetBounds(W - m - S(92), by, S(92), S(Theme.H));
+            go.SetBounds(W - m - S(112) - S(12) - S(112), by, S(112), S(Theme.H));
         }
 
         private void Accept()

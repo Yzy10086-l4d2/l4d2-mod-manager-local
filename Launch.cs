@@ -139,10 +139,10 @@ namespace Installer
         /// <summary>建议标签的颜色：推荐绿、可选蓝、多余橙、别加红。</summary>
         public static Color ColorOf(string verdict)
         {
-            if (verdict == "推荐") return Color.FromArgb(0, 132, 82);
-            if (verdict == "可选") return Color.FromArgb(38, 92, 224);
-            if (verdict == "多余") return Color.FromArgb(170, 105, 10);
-            return Color.FromArgb(176, 62, 62);
+            if (verdict == "推荐") return Theme.Ok;
+            if (verdict == "可选") return Theme.Info;
+            if (verdict == "多余") return Theme.Warn;
+            return Theme.Accent;
         }
     }
 
@@ -153,16 +153,19 @@ namespace Installer
     public class LaunchCatalogForm : Form
     {
         private ListView lv;
+        private Panel right;
         private Label lblFlag, lblVerdict, lblWhat, lblWhere, lblCount, lblHint;
         private TextBox txtCombo;
         private FlatButton btnCopy, btnReset;
         private int hoverIdx = -1;     // 鼠标停在列表哪一行（右侧讲解跟着走）
+        private static int S(int v) { return Dpi.S(v); }
 
         public LaunchCatalogForm()
         {
             Text = Lang.S("启动项组合");
             Theme.UseDpi(this);
             ClientSize = Dpi.Sz(900, 644);
+            MinimumSize = Dpi.Sz(760, 560);
             Font = Theme.UI;
             BackColor = Theme.Bg;
             StartPosition = FormStartPosition.CenterParent;
@@ -173,14 +176,14 @@ namespace Installer
             ShowInTaskbar = false;
 
             lblHint = new Label();
-            lblHint.SetBounds(16, 12, 820, 20);   // 右边让出关闭键的位置
+            lblHint.SetBounds(S(16), S(12), ClientSize.Width - S(32) - S(44), S(20));   // 右边让出关闭键的位置
             lblHint.Font = Theme.UISmall;
             lblHint.ForeColor = Theme.Ink2;
             lblHint.Text = Lang.S("勾上要用的开关（默认勾好推荐那几条）；右边是选中那条的说明，底下一行是拼出来的组合。");
             Controls.Add(lblHint);
 
             lv = new ListView();
-            lv.SetBounds(16, 36, 420, 496);
+            lv.SetBounds(S(16), S(36), S(420), S(496));
             lv.View = View.Details;
             lv.CheckBoxes = true;
             lv.FullRowSelect = true;
@@ -230,62 +233,105 @@ namespace Installer
             if (lv.Items.Count > 0) lv.Items[0].Selected = true;
 
             btnReset = new FlatButton();
-            btnReset.SetBounds(14, 540, 118, Theme.H);
+            btnReset.SetBounds(S(14), S(540), S(118), S(Theme.H));
             btnReset.Text = Lang.S("恢复推荐勾选");
             btnReset.Click += delegate { ResetChecks(); };
             Controls.Add(btnReset);
 
-            Panel right = new Panel();
-            right.SetBounds(448, 36, 440, 496);
+            right = new Panel();
+            right.SetBounds(S(448), S(36), S(440), S(496));
             right.BackColor = Theme.Surface;
             right.BorderStyle = BorderStyle.FixedSingle;
             Controls.Add(right);
 
             lblFlag = new Label();
-            lblFlag.SetBounds(16, 12, 412, 28);
+            lblFlag.SetBounds(S(16), S(12), S(412), S(28));
             lblFlag.Font = Theme.Mono;
             lblFlag.ForeColor = Theme.Ink;
             right.Controls.Add(lblFlag);
 
             lblVerdict = new Label();
-            lblVerdict.SetBounds(16, 44, 412, 20);
+            lblVerdict.SetBounds(S(16), S(44), S(412), S(20));
             lblVerdict.Font = Theme.UIBold;
             right.Controls.Add(lblVerdict);
 
             lblWhat = new Label();
-            lblWhat.SetBounds(16, 76, 412, 152);
+            lblWhat.SetBounds(S(16), S(76), S(412), S(152));
             lblWhat.Font = Theme.UI;
             lblWhat.ForeColor = Theme.Ink2;
             right.Controls.Add(lblWhat);
 
             lblWhere = new Label();
-            lblWhere.SetBounds(16, 176, 412, 60);
+            lblWhere.SetBounds(S(16), S(176), S(412), S(60));
             lblWhere.Font = Theme.UISmall;
             lblWhere.ForeColor = Theme.Ink3;
             right.Controls.Add(lblWhere);
 
             lblCount = new Label();
-            lblCount.SetBounds(144, 544, 560, 20);
+            lblCount.SetBounds(S(144), S(544), S(560), S(20));
             lblCount.Font = Theme.UISmall;
             lblCount.ForeColor = Theme.Ink3;
             Controls.Add(lblCount);
 
             txtCombo = new TextBox();
-            txtCombo.SetBounds(16, 576, 700, 24);
+            txtCombo.SetBounds(S(16), S(576), S(700), S(24));
             txtCombo.ReadOnly = true;
             Theme.Dress(txtCombo);
             txtCombo.BackColor = Theme.Surface;
             Controls.Add(txtCombo);
 
             btnCopy = new FlatButton();
-            btnCopy.SetBounds(722, 574, 164, Theme.H);
+            btnCopy.SetBounds(S(722), S(574), S(164), S(Theme.H));
             btnCopy.Text = Lang.S("一键复制组合");
             btnCopy.Click += delegate { CopyCombo(); };
             Controls.Add(btnCopy);
 
             AcceptButton = btnCopy;
+            Resize += delegate { ApplyLayout(); };
+            ApplyLayout();
             ShowDetail();
             RefreshCombo();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ApplyLayout();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (Theme.ResizeHit(this, ref m)) return;
+            base.WndProc(ref m);
+        }
+
+        private void ApplyLayout()
+        {
+            if (lv == null || right == null || txtCombo == null) return;
+            int W = ClientSize.Width, H = ClientSize.Height;
+            int m = S(16), gap = S(12);
+            int footerH = S(112);
+            int bodyTop = S(48), bodyBottom = Math.Max(bodyTop + S(120), H - footerH);
+            int leftW = Math.Max(S(300), Math.Min(S(440), (W - 2 * m - gap) * 46 / 100));
+            int rightX = m + leftW + gap;
+            int rightW = Math.Max(S(240), W - m - rightX);
+            int bodyH = bodyBottom - bodyTop;
+
+            lblHint.SetBounds(m, S(12), Math.Max(S(120), W - 2 * m - S(44)), S(20));
+            lv.SetBounds(m, bodyTop, leftW, bodyH - S(44));
+            btnReset.SetBounds(m, bodyBottom - S(32), S(132), S(Theme.H));
+            right.SetBounds(rightX, bodyTop, rightW, bodyH);
+
+            int pad = S(16), innerW = Math.Max(S(120), rightW - 2 * pad);
+            lblFlag.SetBounds(pad, S(12), innerW, S(28));
+            lblVerdict.SetBounds(pad, S(44), innerW, S(20));
+            lblWhat.SetBounds(pad, S(76), innerW, Math.Max(S(80), bodyH - S(156)));
+            lblWhere.SetBounds(pad, Math.Max(S(168), bodyH - S(72)), innerW, S(56));
+            lblCount.SetBounds(m + S(146), bodyBottom - S(28), Math.Max(S(120), W - 2 * m - S(146)), S(20));
+
+            int copyW = S(164);
+            txtCombo.SetBounds(m, H - S(50), Math.Max(S(160), W - 2 * m - copyW - S(12)), S(28));
+            btnCopy.SetBounds(W - m - copyW, H - S(52), copyW, S(Theme.H));
         }
 
         private static int VerdictIndex(string verdict)
