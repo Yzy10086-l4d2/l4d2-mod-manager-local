@@ -380,6 +380,25 @@ namespace Installer
                 lblStatus.Text = Lang.F("增强包未附带：{0}（只装 MOD 不受影响，缺的已自动取消勾选）", string.Join("、", packMiss.ToArray()));
                 return;
             }
+            // 空闲时顺带报一句状态跟踪的结论：几个缺件、几个有更新（2026-11-30）
+            int bad = 0, upd = 0;
+            try
+            {
+                foreach (ModItem m in Core.ModList)
+                {
+                    if (m == null || string.IsNullOrEmpty(m.WorkshopId)) continue;
+                    WsState.Info st = WsState.Of(m.WorkshopId);
+                    if (st.State == WsState.Broken) bad++;
+                    else if (st.State == WsState.UpToDate) upd++;
+                }
+            }
+            catch { }
+            if (bad > 0 || upd > 0)
+            {
+                lblStatus.Text = Lang.F("⚠ 缺件 {0} · 有更新 {1}", bad, upd);
+                lblStatus.ForeColor = bad > 0 ? Theme.Accent : Theme.Warn;
+                return;
+            }
             lblStatus.Text = "";
             lblStatus.ForeColor = Theme.Ink2;
         }
