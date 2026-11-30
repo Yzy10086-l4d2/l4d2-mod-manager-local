@@ -987,6 +987,17 @@ namespace Installer
             catch (Exception ex) { saveTo = ex.Message; }
             lblState.Text = where + saveTo + WorkshopDownloads.ParentText(it.Id);
             btnFav.Text = Favorites.Has(it.Id) ? Lang.S("已收藏") : Lang.S("收藏");
+            // 主按钮跟着状态走：已下载→重新下载、有更新→更新到新版、缺件→重新下载（2026-11-30）
+            try
+            {
+                WsState.Info bst = WsState.Of(it.Id);
+                if (bst.State == WsState.Downloading) { btnGet.Text = Lang.F("下载中 {0}%", bst.Pct); btnGet.Enabled = false; }
+                else if (bst.State == WsState.UpToDate) { btnGet.Text = Lang.S("更新到新版"); btnGet.Enabled = it.Url.Length > 0; }
+                else if (bst.State == WsState.Broken || bst.State == WsState.Missing) { btnGet.Text = Lang.S("重新下载"); btnGet.Enabled = it.Url.Length > 0; }
+                else if (bst.State == WsState.Complete) { btnGet.Text = Lang.S("重新下载"); btnGet.Enabled = it.Url.Length > 0; }
+                else { btnGet.Text = Lang.S("下载这个 MOD"); btnGet.Enabled = it.Url.Length > 0 && !it.IsCollection; }
+            }
+            catch { }
             // 材质包单独下没有意义：提示它得配本体（2026-11-30 用户实测：只下了 Materials 那一件）
             try
             {
