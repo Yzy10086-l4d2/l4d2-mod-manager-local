@@ -128,6 +128,14 @@ namespace Installer
             FormClosing += delegate(object s, FormClosingEventArgs e)
             {
                 if (forceClose) return;   // 已经问过一次了（装机停下后自动关），别再拦
+                // 外部关闭（任务管理器 / 关机 / 别处发 WM_CLOSE）：不弹确认框，直接退。
+                // 以前这里会弹一个"正在 X，要停下来退出吗"，没人点就一直挂着，进程退不掉（用户实测过）。
+                if (e.CloseReason != CloseReason.UserClosing)
+                {
+                    Work.CancelRequested = true;
+                    forceClose = true;
+                    return;
+                }
                 // 长操作（装机/还原/导入）在跑时关窗口：后台线程随进程一起没，
                 // 文件留在半路上，manifest 也没写，下次启动判断不出该不该重装。
                 string busy = OpGuard.Current;
@@ -363,8 +371,30 @@ namespace Installer
         /// 状态栏那句「现在是什么状态」。优先级：空库（最该说的是 MOD 从哪来）＞ 缺增强包 ＞ 就绪。
         /// 空库优先，是因为新人第一次打开时这两件事同时成立，而「缺 5 个增强包」只会让他以为软件坏了。
         /// </summary>
+        private static bool updateCheckedOnce;
+
+        /// <summary>启动后后台查一次工坊更新（失败静默）；状态栏那句"有更新 N"靠它刷新。</summary>
+        private void KickUpdateCheck()
+        {
+            if (updateCheckedOnce) return;
+            updateCheckedOnce = true;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    System.Threading.Thread.Sleep(3000);          // 先把启动那条路跑完
+                    List<Workshop.UpdateInfo> list = Workshop.CheckUpdates(null);
+                    if (list == null || list.Count == 0) return;
+                    Core.Log("INFO", "后台更新检查：" + list.Count + " 个 MOD 有新版");
+                    try { BeginInvoke(new Action(delegate { try { SetPackIdleStatus(); } catch { } })); } catch { }
+                }
+                catch (Exception ex) { try { Core.Log("WARN", "后台更新检查失败（不影响使用）: " + ex.Message); } catch { } }
+            });
+        }
+
         private void SetPackIdleStatus()
         {
+            KickUpdateCheck();
             if (Core.ModList.Count == 0)
             {
                 lblStatus.ForeColor = Theme.Ink3;
