@@ -7863,6 +7863,17 @@ namespace Installer
                 if (t.Length > fit) t = t.Substring(0, Math.Max(1, fit - 1)) + "…";
                 using (SolidBrush tb = new SolidBrush(Theme.Ink2))
                     g.DrawString(t, Theme.UISmall, tb, new RectangleF(r.X, r.Bottom + 1, r.Width, TH));
+                // 收藏过的卡片：左上角一颗星（2026-11-30）
+                try
+                {
+                    if (Favorites.Has(items[i].Id))
+                    {
+                        using (SolidBrush sb = new SolidBrush(Color.FromArgb(235, Theme.Warn)))
+                            g.DrawString("★", Theme.UISmall, sb, r.X + Dpi.S(3), r.Y + Dpi.S(1));
+                    }
+                }
+                catch { }
+
                 // 状态角标：判定只走 WsState，卡片只负责画（2026-11-30）
                 try
                 {
