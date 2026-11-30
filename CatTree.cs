@@ -7863,18 +7863,30 @@ namespace Installer
                 if (t.Length > fit) t = t.Substring(0, Math.Max(1, fit - 1)) + "…";
                 using (SolidBrush tb = new SolidBrush(Theme.Ink2))
                     g.DrawString(t, Theme.UISmall, tb, new RectangleF(r.X, r.Bottom + 1, r.Width, TH));
-                // 已下载：卡片右上角盖一个小角标，不然用户看不出这个推荐其实已经在库里了
-                if (DownloadedIds.Contains(items[i].Id))
+                // 状态角标：判定只走 WsState，卡片只负责画（2026-11-30）
+                try
                 {
-                    string tag = Lang.S("已下载");
-                    SizeF ss = g.MeasureString(tag, Theme.UISmall);
-                    int bw = (int)ss.Width + Dpi.S(6);
-                    int bh = Math.Max(Dpi.S(14), (int)ss.Height - Dpi.S(2));
-                    Rectangle br = new Rectangle(r.Right - bw - Dpi.S(2), r.Top + Dpi.S(2), bw, bh);
-                    using (SolidBrush bb = new SolidBrush(Color.FromArgb(200, Theme.Info))) g.FillRectangle(bb, br);
-                    using (SolidBrush fb = new SolidBrush(Color.White))
-                        g.DrawString(tag, Theme.UISmall, fb, br.X + Dpi.S(3), br.Y + (bh - ss.Height) / 2f);
+                    WsState.Info st = WsState.Of(items[i].Id);
+                    string tag = "";
+                    Color bg = Theme.Info;
+                    if (st.State == WsState.Downloading) { tag = Lang.S("下载中") + " " + st.Pct + "%"; bg = Theme.Info; }
+                    else if (st.State == WsState.UpToDate) { tag = Lang.S("有更新"); bg = Theme.Warn; }
+                    else if (st.State == WsState.Broken) { tag = Lang.S("⚠ 缺件"); bg = Theme.Accent; }
+                    else if (st.State == WsState.Missing) { tag = Lang.S("已删除"); bg = Theme.Ink3; }
+                    else if (st.State == WsState.Failed) { tag = Lang.S("失败"); bg = Theme.Accent; }
+                    else if (st.State == WsState.Complete || DownloadedIds.Contains(items[i].Id)) { tag = Lang.S("已下载"); bg = Theme.Ok; }
+                    if (tag.Length > 0)
+                    {
+                        SizeF ss = g.MeasureString(tag, Theme.UISmall);
+                        int bw = (int)ss.Width + Dpi.S(6);
+                        int bh = Math.Max(Dpi.S(14), (int)ss.Height - Dpi.S(2));
+                        Rectangle br = new Rectangle(r.Right - bw - Dpi.S(2), r.Top + Dpi.S(2), bw, bh);
+                        using (SolidBrush bb = new SolidBrush(Color.FromArgb(210, bg))) g.FillRectangle(bb, br);
+                        using (SolidBrush fb = new SolidBrush(Color.White))
+                            g.DrawString(tag, Theme.UISmall, fb, br.X + Dpi.S(3), br.Y + (bh - ss.Height) / 2f);
+                    }
                 }
+                catch { }
             }
         }
 
