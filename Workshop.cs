@@ -39,6 +39,69 @@ namespace Installer
     }
 
     /// <summary>
+    /// 收藏（2026-11-30）：用户自己挑的"想留着/常用"的工坊物品。
+    /// 只存 id + 标题 + 时间，纯文本，追加式，末行为准（取消收藏写 0）。
+    /// </summary>
+    internal static class Favorites
+    {
+        internal static string StorePath { get { return Path.Combine(Core.LogDir, "workshop-favorites.txt"); } }
+
+        internal sealed class Rec { public string Id = ""; public string Title = ""; public long At; public bool On; }
+
+        internal static Dictionary<string, Rec> Load()
+        {
+            Dictionary<string, Rec> map = new Dictionary<string, Rec>(StringComparer.Ordinal);
+            try
+            {
+                if (!File.Exists(StorePath)) return map;
+                foreach (string line in File.ReadAllLines(StorePath, Encoding.UTF8))
+                {
+                    string[] f = line.Split('\t');
+                    if (f.Length < 2) continue;
+                    Rec r = new Rec();
+                    r.Id = f[0].Trim();
+                    r.Title = f[1];
+                    long at;
+                    if (f.Length > 2 && long.TryParse(f[2], out at)) r.At = at;
+                    r.On = !(f.Length > 3 && f[3].Trim() == "0");
+                    if (r.Id.Length > 0) map[r.Id] = r;
+                }
+            }
+            catch { }
+            return map;
+        }
+
+        internal static bool Has(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            Rec r;
+            return Load().TryGetValue(id, out r) && r.On;
+        }
+
+        internal static int Count()
+        {
+            int n = 0;
+            foreach (Rec r in Load().Values) if (r.On) n++;
+            return n;
+        }
+
+        /// <summary>切换收藏，返回切换后的状态。</summary>
+        internal static bool Toggle(string id, string title)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            bool on = !Has(id);
+            try
+            {
+                Directory.CreateDirectory(Core.LogDir);
+                File.AppendAllText(StorePath, id.Trim() + "\t" + (title ?? "").Replace("\t", " ").Replace("\r", " ").Replace("\n", " ")
+                    + "\t" + (DateTime.Now.Ticks / TimeSpan.TicksPerSecond) + "\t" + (on ? "1" : "0") + "\r\n", Encoding.UTF8);
+            }
+            catch { }
+            return on;
+        }
+    }
+
+    /// <summary>
     /// 创意工坊：查元数据 + 直链下载。
     ///
     /// L4D2 的物品都是单个 vpk，GetPublishedFileDetails 会给出 file_url，可以直接下，
@@ -3304,46 +3367,66 @@ namespace Installer
             savedPath = "";
             note = "";
             string part = dest + ".part";
-            // part 是断点续传的凭据，不能一来就删。只有它已经 >= 目标大小（旧垃圾/换过文件）才清掉。
-            try
+            string kind = "";
+            // 2026-11-30（用户要求）：坏包不再直接判死，程序自己救一次 ——
+            // 下不全的接着续下（.part 留着），结构坏的整包重下（删 .part 从头来）；两次都不行才报失败。
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                if (File.Exists(part) && it.Size > 0 && new FileInfo(part).Length >= it.Size) File.Delete(part);
-            }
-            catch { }
+                // part 是断点续传的凭据，不能一来就删。只有它已经 >= 目标大小（旧垃圾/换过文件）才清掉。
+                try
+                {
+                    if (File.Exists(part) && it.Size > 0 && new FileInfo(part).Length >= it.Size) File.Delete(part);
+                }
+                catch { }
 
-            // 走联网层：优选 IP（CDN 大多命中 cdn.steamusercontent），失败自动退回域名重下
-            long gotBytes = WsNet.DownloadTo(it.Url, Ua, 30000, part, it.Size, progress, ctl);
-            if (gotBytes <= 0) throw new IOException("下载失败（连不上 steamusercontent，已重试一次）");
+                // 走联网层：优选 IP（CDN 大多命中 cdn.steamusercontent），失败自动退回域名重下
+                long gotBytes = WsNet.DownloadTo(it.Url, Ua, 30000, part, it.Size, progress, ctl);
+                if (gotBytes <= 0) throw new IOException("下载失败（连不上 steamusercontent，已重试一次）");
 
-            long real = 0;
-            try { real = new FileInfo(part).Length; } catch { }
-            if (it.Size > 0 && real != it.Size)
-            {
-                try { File.Delete(part); } catch { }
-                throw new IOException("大小不一致：收到 " + real + " 字节，应为 " + it.Size);
+                long real = 0;
+                try { real = new FileInfo(part).Length; } catch { }
+                if (it.Size > 0 && real != it.Size)
+                {
+                    string sizeWhy = "只下到 " + real + " 字节，应为 " + it.Size;
+                    try { Core.Log(attempt == 0 ? "WARN" : "FAIL", "工坊：大小不一致「" + it.Title + "」：" + sizeWhy); } catch { }
+                    if (attempt == 0) continue;                     // .part 留着，下一轮接着续下
+                    try { File.Delete(part); } catch { }
+                    throw new IOException("这个包下不完整（" + sizeWhy + "），续下了一次还是不行，网络或文件源有问题，过一会儿再试。");
+                }
+                if (real == 0)
+                {
+                    try { File.Delete(part); } catch { }
+                    throw new IOException("下载到 0 字节");
+                }
+                // 认真实容器（不看扩展名）：作者可能用 zip/rar/7z 传播，甚至把压缩包命名成 .vpk。
+                // 只有"网页/图片"才是真的下错了；其余一律保存下来并提示，不能替作者判"失败"（用户 2026-11-21 要求）。
+                kind = ContainerKind(part);
+                if (kind == "html" || kind == "image")
+                {
+                    try { File.Delete(part); } catch { }
+                    throw new IOException("下到的是网页/图片，不是 MOD（多半是合集封面或链接失效）");
+                }
+                if (kind == "vpk")
+                {
+                    string why;
+                    if (!Vpk.VerifyComplete(part, out why))
+                    {
+                        // 结构不完整 = 进游戏缺模型/缺贴图（用户反馈「下的模组全是贴图，本体不见了」）。
+                        bool truncated = why.Contains("不完整") || why.Contains("超出文件末尾") || why.Contains("读不全");
+                        if (truncated)
+                        {
+                            try { Core.Log(attempt == 0 ? "WARN" : "FAIL", "工坊：包结构不完整「" + it.Title + "」：" + why); } catch { }
+                            if (attempt == 0) { try { File.Delete(part); } catch { } continue; }   // 整包重下一次
+                            try { File.Delete(part); } catch { }
+                            throw new IOException("这个包本身是坏的（" + why + "），程序重下了一次还是这样：作者上传时就不完整，进游戏会缺模型、缺贴图。换一个吧。");
+                        }
+                        // 不像截断的原因（可能只是格式特殊）：保留并提示，避免误伤能用的包
+                        note = "这个 vpk 结构不完整（" + why + "），先留着，进游戏可能缺件";
+                    }
+                }
+                break;
             }
-            if (real == 0)
-            {
-                try { File.Delete(part); } catch { }
-                throw new IOException("下载到 0 字节");
-            }
-            // 认真实容器（不看扩展名）：作者可能用 zip/rar/7z 传播，甚至把压缩包命名成 .vpk。
-            // 只有"网页/图片"才是真的下错了；其余一律保存下来并提示，不能替作者判"失败"（用户 2026-11-21 要求）。
-            note = "";
-            savedPath = "";
-            string kind = ContainerKind(part);
-            if (kind == "html" || kind == "image")
-            {
-                try { File.Delete(part); } catch { }
-                throw new IOException("下到的是网页/图片，不是 MOD（多半是合集封面或链接失效）");
-            }
-            if (kind == "vpk")
-            {
-                string why;
-                if (!Vpk.VerifyComplete(part, out why))
-                    note = "这个 vpk 结构不完整（" + why + "），先留着，进游戏可能缺件";
-            }
-            else if (kind == "zip" || kind == "rar" || kind == "7z")
+            if (kind == "zip" || kind == "rar" || kind == "7z")
             {
                 // 按真实容器改扩展名：库和游戏都按扩展名认压缩包，名字叫 .vpk 会被当坏包
                 string ext = "." + kind;
@@ -3358,7 +3441,7 @@ namespace Installer
                 }
                 note = "这是 " + kind + " 压缩包（不是单个 vpk）：已按压缩包存好，解压/装配由库处理";
             }
-            else
+            else if (kind != "vpk")
             {
                 note = "下到的文件不是标准 vpk/压缩包（未知格式），先原样留着";
             }
@@ -3607,6 +3690,8 @@ namespace Installer
             public string File = "";
             public long Updated;          // 下载时接口给的 time_updated（0 = 老记录没存）
             public long Size;             // 下载时接口给的 file_size
+            public long Latest;           // 检查更新时回填的「服务器最新版本」时间（0 = 没查过）
+            public long DeletedAt;        // >0 = 用户删过（墓碑），用来区分「没下过」和「下过又删了」
         }
 
         internal sealed class UpdateInfo
@@ -3616,21 +3701,54 @@ namespace Installer
             public string Why = "";
         }
 
-        internal static void RememberDownload(string id, string fileName)
+        /// <summary>
+        /// 记一条下载记录：id|文件名|接口更新时间|接口大小|服务器最新时间|删除时间。
+        /// 只增不改、末行为准：改了版本或删了文件都追加一行，历史仍在（墓碑见 ForgetDownloaded）。
+        /// </summary>
+        internal static void RememberDownload(string id, string fileName, long updated, long size)
         {
-            RememberDownload(id, fileName, 0, 0);
+            Append(id, fileName, updated, size, updated, 0);
         }
 
-        /// <summary>记一条下载记录：id|文件名|接口更新时间|接口大小（后两项 0 = 老格式没有）。</summary>
-        internal static void RememberDownload(string id, string fileName, long updated, long size)
+        /// <summary>检查更新拿到新版本时间后回填 latest（不改 updated，那是"本机是哪版"的凭据）。</summary>
+        internal static void TouchLatest(string id, long latest)
+        {
+            DownloadRec r = FindRec(id);
+            if (r == null || latest <= 0) return;
+            if (latest == r.Latest) return;
+            Append(r.Id, r.File, r.Updated, r.Size, latest, r.DeletedAt);
+        }
+
+        private static void Append(string id, string fileName, long updated, long size, long latest, long deletedAt)
         {
             try
             {
                 Directory.CreateDirectory(Core.LogDir);
                 File.AppendAllText(IdMapPath, (id ?? "").Trim() + "|" + (fileName ?? "").Trim()
-                    + "|" + updated + "|" + size + "\r\n", Encoding.UTF8);
+                    + "|" + updated + "|" + size + "|" + latest + "|" + deletedAt + "\r\n", Encoding.UTF8);
             }
             catch { }
+        }
+
+        /// <summary>
+        /// 改名后校准下载史：下载后会按包内 addoninfo 改名（产品设计），但老记录里存的是改名前文件名，
+        /// 状态就会被误判成"文件不在"。这里把真实文件名写回去，下次直接按名字命中（2026-11-30）。
+        /// </summary>
+        internal static void RememberRename(string id, string fileName)
+        {
+            DownloadRec r = FindRec(id);
+            if (r == null || string.IsNullOrEmpty(fileName)) return;
+            if (string.Equals(r.File, fileName, StringComparison.OrdinalIgnoreCase)) return;
+            Append(r.Id, fileName, r.Updated, r.Size, r.Latest, r.DeletedAt);
+        }
+
+        /// <summary>按 ID 取最后一条记录（末行为准）。</summary>
+        internal static DownloadRec FindRec(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            foreach (DownloadRec r in LoadIndex())
+                if (r != null && string.Equals(r.Id, id, StringComparison.Ordinal)) return r;
+            return null;
         }
 
         /// <summary>读下载记录：同一个 id 以最后一行为准；旧格式（只有两列）时间/大小按 0 处理。</summary>
@@ -3652,6 +3770,9 @@ namespace Installer
                     long v;
                     if (p.Length > 2 && long.TryParse(p[2].Trim(), out v)) r.Updated = v;
                     if (p.Length > 3 && long.TryParse(p[3].Trim(), out v)) r.Size = v;
+                    if (p.Length > 4 && long.TryParse(p[4].Trim(), out v)) r.Latest = v;
+                    if (p.Length > 5 && long.TryParse(p[5].Trim(), out v)) r.DeletedAt = v;
+                    if (r.Latest <= 0) r.Latest = r.Updated;      // 老记录只有一戳：当成"没查到新版"
                     map[id] = r;
                 }
             }
@@ -3693,6 +3814,7 @@ namespace Installer
                     int ix = alive.FindIndex(delegate(DownloadRec r) { return r.Id == it.Id; });
                     if (ix < 0) continue;
                     DownloadRec rec = alive[ix];
+                    TouchLatest(rec.Id, it.Updated);      // 回填"服务器最新版本"，状态判定靠它算有没有新版
                     string why = "";
                     if (rec.Updated > 0 && it.Updated > rec.Updated)
                         why = Lang.F("更新于 {0}", WsText.Ago(it.Updated));
@@ -3711,23 +3833,17 @@ namespace Installer
             return list;
         }
 
-        /// <summary>删掉某个工坊物品的「已下载」标记（文件都删了，记录留着会一直显示已下载）。</summary>
+        /// <summary>
+        /// 文件删掉后写墓碑（2026-11-30 改）：**不再把记录抹掉**，而是追加一行 deletedAt。
+        /// 这样才分得清「从没下过」和「下过又删了」；工坊卡片也不会再谎报"已下载"。
+        /// </summary>
         internal static void ForgetDownloaded(string id)
         {
             if (string.IsNullOrEmpty(id)) return;
-            try
-            {
-                if (!File.Exists(IdMapPath)) return;
-                List<string> keep = new List<string>();
-                foreach (string line in File.ReadAllLines(IdMapPath, Encoding.UTF8))
-                {
-                    int bar = line.IndexOf('|');
-                    if (bar > 0 && string.Equals(line.Substring(0, bar).Trim(), id, StringComparison.Ordinal)) continue;
-                    keep.Add(line);
-                }
-                File.WriteAllLines(IdMapPath, keep.ToArray(), Encoding.UTF8);
-            }
-            catch { }
+            DownloadRec r = FindRec(id);
+            if (r == null) return;
+            if (r.DeletedAt > 0) return;
+            Append(r.Id, r.File, r.Updated, r.Size, r.Latest, DateTime.Now.Ticks / TimeSpan.TicksPerSecond);
         }
 
         /// <summary>
@@ -3774,12 +3890,8 @@ namespace Installer
             HashSet<string> set = new HashSet<string>(StringComparer.Ordinal);
             try
             {
-                if (!File.Exists(IdMapPath)) return set;
-                foreach (string line in File.ReadAllLines(IdMapPath, Encoding.UTF8))
-                {
-                    int bar = line.IndexOf('|');
-                    if (bar > 0) set.Add(line.Substring(0, bar).Trim());
-                }
+                foreach (DownloadRec r in LoadIndex())
+                    if (r != null && r.DeletedAt == 0) set.Add(r.Id);
             }
             catch { }
             return set;

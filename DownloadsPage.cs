@@ -1,0 +1,685 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace Installer
+{
+    /// <summary>
+    /// 「我的下载」页（2026-11-30）：从独立窗口并进工坊窗口，整页切换。
+    /// 左边列表整块自绘（原生 ListView 的行高/可视区跟自绘打架，3 条只画出 2 条），
+    /// 右边大封面 + 进度 + 操作。状态只有一个来源：WsState。
+    /// </summary>
+    internal sealed class DownloadsPage : Panel
+    {
+        private sealed class RowCanvas : Panel
+        {
+            private readonly DownloadsPage page;
+            public RowCanvas(DownloadsPage p)
+            {
+                page = p;
+                DoubleBuffered = true;
+                BackColor = Theme.Bg;
+                SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+            }
+            protected override void OnPaint(PaintEventArgs e) { page.PaintRows(e.Graphics); }
+            protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); page.ClickRows(e.Y); }
+            protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); page.WheelRows(e.Delta); }
+        }
+
+        private readonly MainForm owner;
+        private readonly RowCanvas rows = null;
+        private readonly List<WsDownload> data = new List<WsDownload>();
+        private readonly List<int> levelOf = new List<int>();   // 每行的缩进级别 / 行高 / 顶部 y
+        private readonly List<int> hOf = new List<int>();
+        private readonly List<int> yOf = new List<int>();
+        private readonly Dictionary<string, Image> covers = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+        private int selIndex = -1;
+        private int scroll;
+
+        private readonly FlatButton btnFAll = new FlatButton();
+        private readonly FlatButton btnFDown = new FlatButton();
+        private readonly FlatButton btnFDone = new FlatButton();
+        private readonly FlatButton btnFBad = new FlatButton();
+        private readonly FlatButton btnFFav = new FlatButton();
+        private string filter = "all";
+        private readonly ComboBox cboSort = new ComboBox();
+        private Image placeholder;                     // "无预览图"占位
+
+        private readonly Panel right = new Panel();
+        private readonly PictureBox hero = new PictureBox();
+        private readonly Label lblTitle = new Label();
+        private readonly Label lblMeta = new Label();
+        private readonly Label lblState = new Label();
+        private readonly Label lblPath = new Label();
+        private readonly Label lblProgLeft = new Label();
+        private readonly Label lblProgRight = new Label();
+        private readonly ProgressBar bar = new ProgressBar();
+        private readonly FlatButton btnAgain = new FlatButton();
+        private readonly FlatButton btnPause = new FlatButton();
+        private readonly FlatButton btnCancel = new FlatButton();
+        private readonly FlatButton btnLocate = new FlatButton();
+        private readonly FlatButton btnDelete = new FlatButton();
+        private readonly FlatButton btnOpenDir = new FlatButton();
+        private readonly Label lblStatus = new Label();
+        private readonly Label lblEmpty = new Label();
+
+        private static int S(int v) { return Dpi.S(v); }
+
+        public DownloadsPage(MainForm o)
+        {
+            owner = o;
+            BackColor = Theme.Bg;
+            Theme.DeepNative(this);
+
+            SetupChip(btnFAll, "全部", "all");
+            SetupChip(btnFDown, "下载中", "down");
+            SetupChip(btnFDone, "已下载", "done");
+            SetupChip(btnFBad, "异常", "bad");
+            SetupChip(btnFFav, "收藏", "fav");
+            Controls.AddRange(new Control[] { btnFAll, btnFDown, btnFDone, btnFBad, btnFFav });
+
+            cboSort.DropDownStyle = ComboBoxStyle.DropDownList;
+            Theme.Dress(cboSort);
+            cboSort.Items.Add(Lang.S("最近更新"));
+            cboSort.Items.Add(Lang.S("大小"));
+            cboSort.Items.Add(Lang.S("名称"));
+            cboSort.Items.Add(Lang.S("状态"));
+            cboSort.SelectedIndex = 0;
+            cboSort.SelectedIndexChanged += delegate { RefreshPage(); };
+            Controls.Add(cboSort);
+
+            btnOpenDir.Text = Lang.S("打开下载文件夹");
+            btnOpenDir.Soft = true;
+            btnOpenDir.Click += delegate { OpenFolder(Workshop.DestDir()); };
+            Controls.Add(btnOpenDir);
+
+            rows = new RowCanvas(this);
+            Controls.Add(rows);
+
+            lblEmpty.Text = Lang.S("还没有下载记录。去「创意工坊」挑一个点下载。");
+            lblEmpty.ForeColor = Theme.Ink3;
+            lblEmpty.TextAlign = ContentAlignment.MiddleCenter;
+            lblEmpty.Visible = false;
+            Controls.Add(lblEmpty);
+
+            right.BackColor = Theme.SurfaceAlt;
+            hero.SizeMode = PictureBoxSizeMode.Zoom;
+            hero.BackColor = Theme.Bg;
+            right.Controls.Add(hero);
+            lblTitle.Font = Theme.UIBold; lblTitle.ForeColor = Theme.Ink; lblTitle.AutoEllipsis = true;
+            lblMeta.ForeColor = Theme.Ink3; lblMeta.Font = Theme.UISmall;
+            lblState.Font = Theme.UIBold;
+            lblPath.ForeColor = Theme.Ink3; lblPath.Font = Theme.UISmall; lblPath.AutoEllipsis = true;
+            lblProgLeft.ForeColor = Theme.Ink2; lblProgLeft.Font = Theme.UISmall;
+            lblProgRight.ForeColor = Theme.Ink3; lblProgRight.Font = Theme.UISmall;
+            lblProgRight.TextAlign = ContentAlignment.MiddleRight;
+            btnAgain.Text = Lang.S("重新下载"); btnAgain.Click += delegate { Redownload(); };
+            btnPause.Text = Lang.S("暂停"); btnPause.Soft = true; btnPause.Click += delegate { PauseOrResume(); };
+            btnCancel.Text = Lang.S("取消下载"); btnCancel.Soft = true; btnCancel.Click += delegate { CancelTask(); };
+            btnLocate.Text = Lang.S("打开文件位置"); btnLocate.Soft = true; btnLocate.Click += delegate { Locate(); };
+            btnDelete.Text = Lang.S("从磁盘删除"); btnDelete.Soft = true; btnDelete.Click += delegate { DeleteFile(); };
+            right.Controls.AddRange(new Control[] { lblTitle, lblMeta, lblState, lblPath, bar, lblProgLeft, lblProgRight, btnAgain, btnPause, btnCancel, btnLocate, btnDelete });
+            Controls.Add(right);
+
+            lblStatus.ForeColor = Theme.Ink3;
+            lblStatus.Font = Theme.UISmall;
+            Controls.Add(lblStatus);
+
+            WorkshopDownloads.Changed += OnChanged;
+            Disposed += delegate { WorkshopDownloads.Changed -= OnChanged; };
+            RefreshPage();
+        }
+
+        private void SetupChip(FlatButton b, string text, string key)
+        {
+            b.Text = Lang.S(text);
+            b.Soft = true;
+            b.Click += delegate { filter = key; scroll = 0; RefreshPage(); };
+        }
+
+        private void OnChanged()
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new MethodInvoker(RefreshPage)); } catch { }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            LayoutPage();
+        }
+
+        private void LayoutPage()
+        {
+            if (rows == null) return;
+            int W = ClientSize.Width, H = ClientSize.Height, m = S(14);
+            int top = S(10);
+            int x = m;
+            foreach (FlatButton b in new FlatButton[] { btnFAll, btnFDown, btnFDone, btnFBad, btnFFav })
+            {
+                int w = S(84);
+                b.SetBounds(x, top, w, S(28));
+                x += w + S(6);
+            }
+            cboSort.SetBounds(x + S(6), top, S(104), S(28));
+            btnOpenDir.SetBounds(W - m - S(126), top, S(126), S(28));
+
+            int bodyTop = top + S(28) + S(10);
+            int bodyH = Math.Max(S(120), H - bodyTop - S(40));
+            int rightW = Math.Max(S(280), Math.Min(S(380), W * 30 / 100));
+            int listW = Math.Max(S(320), W - 2 * m - S(12) - rightW);
+            rows.SetBounds(m, bodyTop, listW, bodyH);
+            lblEmpty.SetBounds(m, bodyTop, listW, bodyH);
+            right.SetBounds(m + listW + S(12), bodyTop, rightW, bodyH);
+
+            int rw = rightW - S(24), ry = S(12);
+            hero.SetBounds(S(12), ry, rw, Math.Max(S(110), rw * 56 / 100)); ry += hero.Height + S(10);
+            lblTitle.SetBounds(S(12), ry, rw, S(22)); ry += S(26);
+            lblMeta.SetBounds(S(12), ry, rw, S(18)); ry += S(22);
+            lblState.SetBounds(S(12), ry, rw, S(20)); ry += S(26);
+            lblPath.SetBounds(S(12), ry, rw, S(34)); ry += S(38);
+            lblProgLeft.SetBounds(S(12), ry, rw / 2, S(18));
+            lblProgRight.SetBounds(S(12) + rw / 2, ry, rw / 2, S(18)); ry += S(22);
+            bar.SetBounds(S(12), ry, rw, S(10)); ry += S(20);
+            btnAgain.SetBounds(S(12), ry, S(96), S(30));
+            btnPause.SetBounds(S(12) + S(100), ry, S(80), S(30));
+            btnCancel.SetBounds(S(12) + S(184), ry, S(90), S(30)); ry += S(38);
+            btnLocate.SetBounds(S(12), ry, S(112), S(30));
+            btnDelete.SetBounds(S(12) + S(118), ry, S(96), S(30));
+
+            lblStatus.SetBounds(m, H - S(30), W - 2 * m, S(22));
+            scroll = ClampScroll(scroll);
+            rows.Invalidate();
+        }
+
+        private int ClampScroll(int v)
+        {
+            int max = Math.Max(0, totalHeight - rows.Height);
+            if (v < 0) v = 0;
+            if (v > max) v = max;
+            return v;
+        }
+
+        private bool Pass(WsState.Info st, WsDownload d)
+        {
+            switch (filter)
+            {
+                case "down": return d != null && (d.Running || d.Paused);
+                case "done": return st != null && st.State == WsState.Complete;
+                case "bad": return st != null && (st.State == WsState.Broken || st.State == WsState.UpToDate || st.State == WsState.Missing || st.State == WsState.Failed);
+                case "fav": return Favorites.Has(d == null ? "" : d.Id);
+                default: return true;
+            }
+        }
+
+        /// <summary>
+        /// 按"一主带配套"分组：主 mod 一行，配套的挂在它下面缩进小一号。
+        /// 过滤时主 mod 不匹配但有配套匹配，也保留主行（淡色当上下文）。
+        /// </summary>
+        /// <summary>
+        /// 按"一主带配套"分组：主 mod 一行，配套的挂在它下面缩进小一号。
+        /// </summary>
+        private void BuildRows()
+        {
+            Dictionary<string, WsDownload> byId = new Dictionary<string, WsDownload>(StringComparer.Ordinal);
+            foreach (WsDownload d in data) byId[d.Id] = d;
+            List<WsDownload> order = new List<WsDownload>();
+            List<int> lv = new List<int>();
+            HashSet<string> used = new HashSet<string>(StringComparer.Ordinal);
+            foreach (WsDownload d in data)
+            {
+                if (used.Contains(d.Id)) continue;
+                string[] par = WorkshopDownloads.ParentOf(d.Id);
+                if (par != null && byId.ContainsKey(par[0])) continue;
+                bool mainPass = Pass(WsState.Of(d.Id), d);
+                List<WsDownload> kids = new List<WsDownload>();
+                foreach (WsDownload k in data)
+                {
+                    if (k.Id == d.Id) continue;
+                    string[] kp = WorkshopDownloads.ParentOf(k.Id);
+                    if (kp != null && kp[0] == d.Id) kids.Add(k);
+                }
+                bool anyKidPass = false;
+                foreach (WsDownload k in kids) if (Pass(WsState.Of(k.Id), k)) { anyKidPass = true; break; }
+                if (!mainPass && !anyKidPass) continue;
+                order.Add(d); lv.Add(0); used.Add(d.Id);
+                foreach (WsDownload k in kids)
+                {
+                    if (mainPass && !Pass(WsState.Of(k.Id), k)) continue;
+                    order.Add(k); lv.Add(1); used.Add(k.Id);
+                }
+            }
+            data.Clear(); data.AddRange(order);
+            levelOf.Clear(); levelOf.AddRange(lv);
+            hOf.Clear(); yOf.Clear();
+            int y = 0;
+            for (int i = 0; i < data.Count; i++)
+            {
+                int h = levelOf[i] == 0 ? S(64) : S(46);
+                hOf.Add(h); yOf.Add(y); y += h;
+            }
+            totalHeight = y;
+            scroll = ClampScroll(scroll);
+        }
+
+        private int totalHeight;
+
+        public void RefreshPage()
+        {
+            if (IsDisposed) return;
+            string keepId = selIndex >= 0 && selIndex < data.Count ? data[selIndex].Id : "";
+            List<WsDownload> all = WorkshopDownloads.All();
+            int nDown = 0, nDone = 0, nBad = 0;
+            foreach (WsDownload d0 in all)
+            {
+                WsState.Info st0 = WsState.Of(d0.Id);
+                if (d0.Running || d0.Paused) nDown++;
+                else if (st0.State == WsState.Complete) nDone++;
+                else nBad++;
+            }
+            btnFAll.Text = Lang.S("全部") + " " + all.Count;
+            btnFDown.Text = Lang.S("下载中") + " " + nDown;
+            btnFDone.Text = Lang.S("已下载") + " " + nDone;
+            btnFBad.Text = Lang.S("异常") + " " + nBad;
+            btnFFav.Text = Lang.S("收藏") + " " + Favorites.Count();
+
+            data.Clear();
+            foreach (WsDownload d in all)
+            {
+                WsState.Info st = WsState.Of(d.Id);
+                if (Pass(st, d)) data.Add(d);
+            }
+            SortData();
+            BuildRows();
+            selIndex = -1;
+            if (keepId.Length > 0)
+                for (int i = 0; i < data.Count; i++) if (data[i].Id == keepId) { selIndex = i; break; }
+            if (selIndex < 0 && data.Count > 0) selIndex = 0;
+            scroll = ClampScroll(scroll);
+
+            bool empty = data.Count == 0;
+            rows.Visible = !empty;
+            lblEmpty.Visible = empty;
+            if (empty) lblEmpty.BringToFront();
+
+            lblStatus.Text = all.Count == 0 ? "" : "共 " + all.Count + " 条 · 已下载 " + nDone + " · 异常 " + nBad + (nDown > 0 ? " · 下载中 " + nDown : "");
+            UpdateButtons();
+            UpdateDetail();
+            rows.Invalidate();
+        }
+
+        // ---------- 自绘列表 ----------
+        private void PaintRows(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int w = rows.Width, h = rows.Height;
+            using (SolidBrush bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, 0, 0, w, h);
+            for (int i = 0; i < data.Count; i++)
+            {
+                int y = yOf[i] - scroll;
+                int rh = hOf[i];
+                if (y + rh < 0 || y > h) continue;
+                int indent = levelOf[i] == 0 ? 0 : S(26);
+                WsDownload d = data[i];
+                bool sel = i == selIndex;
+                using (SolidBrush rb = new SolidBrush(sel ? Theme.TreeSel : (i % 2 == 0 ? Theme.Surface : Theme.Bg)))
+                    g.FillRectangle(rb, S(4), y + S(3), w - S(8), rh - S(6));
+                if (sel)
+                    using (Pen p = new Pen(Theme.Accent, 1))
+                        g.DrawRectangle(p, S(4), y + S(3), w - S(9), rh - S(7));
+
+                int tx = S(12);
+                int th = rh - S(12), tw = th * 16 / 10;
+                Image img = Cover(d);
+                Rectangle tr = new Rectangle(tx + indent, y + (rh - th) / 2, tw, th);
+                try { g.DrawImage(img != null ? img : Placeholder(), tr); } catch { }
+
+                int cx = tr.Right + S(10);
+                int avail = w - cx - S(120);
+                WsState.Info st = WsState.Of(d.Id);
+                string title = (levelOf[i] == 1 ? "└ 配套 · " : "") + (Favorites.Has(d.Id) ? "★ " : "") + (d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id));
+                TextRenderer.DrawText(g, title, Theme.UI, new Rectangle(cx, y + S(8), avail, S(20)), Theme.Ink,
+                    TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                string meta = d.SizeText + " · " + MetaText(st, d) + WorkshopDownloads.ParentText(d.Id);
+                TextRenderer.DrawText(g, meta, Theme.UISmall, new Rectangle(cx, y + S(27), avail, S(16)), Theme.Ink3,
+                    TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                if (d.Running || d.Paused)
+                {
+                    int pct = d.Size > 0 ? (int)Math.Min(100, d.Got * 100 / d.Size) : 0;
+                    int bw = Math.Max(S(60), avail - S(50));
+                    Rectangle br = new Rectangle(cx, y + rh - S(14), bw, S(5));
+                    using (SolidBrush pb = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(pb, br);
+                    using (SolidBrush fb = new SolidBrush(d.Paused ? Theme.Warn : Theme.Info)) g.FillRectangle(fb, br.X, br.Y, Math.Max(S(2), br.Width * pct / 100), br.Height);
+                    TextRenderer.DrawText(g, pct + "%", Theme.UISmall, new Rectangle(cx + bw + S(6), y + rh - S(18), S(38), S(14)), Theme.Ink3,
+                        TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+                }
+                else if (st.State == WsState.Broken)
+                {
+                    TextRenderer.DrawText(g, "进游戏会缺件：" + Short(st.Why), Theme.UISmall, new Rectangle(cx, y + rh - S(15), avail, S(14)), Theme.Accent,
+                        TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                }
+
+                // 右侧状态角标
+                string tag = BadgeText(st, d);
+                Color fg = BadgeColor(st, d);
+                if (tag.Length > 0)
+                {
+                    Size sz = TextRenderer.MeasureText(tag, Theme.UISmall);
+                    Rectangle br2 = new Rectangle(w - S(12) - sz.Width - S(12), y + (rh - S(20)) / 2, sz.Width + S(12), S(20));
+                    using (GraphicsPath p = Round(br2, S(10)))
+                    using (SolidBrush fb = new SolidBrush(Color.FromArgb(38, fg)))
+                    using (Pen pen = new Pen(Color.FromArgb(90, fg)))
+                    { g.FillPath(fb, p); g.DrawPath(pen, p); }
+                    TextRenderer.DrawText(g, tag, Theme.UISmall, br2, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                }
+            }
+            // 滚动条
+            if (totalHeight > h)
+            {
+                int barH = Math.Max(S(30), h * h / Math.Max(1, totalHeight));
+                int max = Math.Max(1, totalHeight - h);
+                int barY = (int)((long)(h - barH) * scroll / max);
+                using (SolidBrush sb = new SolidBrush(Color.FromArgb(120, 255, 255, 255)))
+                    g.FillRectangle(sb, w - S(5), barY, S(3), barH);
+            }
+        }
+
+        private static GraphicsPath Round(Rectangle r, int rad)
+        {
+            GraphicsPath p = new GraphicsPath();
+            int d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        private string MetaText(WsState.Info st, WsDownload d)
+        {
+            if (d.Running) return "下载中 " + (d.Size > 0 ? (d.Got * 100 / d.Size) + "%" : "…");
+            if (d.Paused) return "已中断 " + (d.Size > 0 ? (d.Got * 100 / d.Size) + "%" : "");
+            if (st.State == WsState.Complete) return "结构完整";
+            if (st.State == WsState.UpToDate) return "作者更新过";
+            if (st.State == WsState.Missing) return "文件不在了";
+            if (st.State == WsState.Broken) return "数据段不全";
+            if (st.State == WsState.Failed) return "上次失败";
+            return "";
+        }
+
+        private string BadgeText(WsState.Info st, WsDownload d)
+        {
+            if (d.Running) return "下载中";
+            if (d.Paused) return "已中断";
+            if (st.State == WsState.Broken) return "⚠ 缺件";
+            if (st.State == WsState.UpToDate) return "有更新";
+            if (st.State == WsState.Missing) return "已删除";
+            if (st.State == WsState.Failed) return "失败";
+            return "";        // B 方案：正常的不标
+        }
+
+        private Color BadgeColor(WsState.Info st, WsDownload d)
+        {
+            if (d.Running) return Theme.Info;
+            if (d.Paused) return Theme.Warn;
+            if (st.State == WsState.Broken) return Theme.Accent;
+            if (st.State == WsState.UpToDate) return Theme.Warn;
+            if (st.State == WsState.Missing) return Theme.Ink3;
+            if (st.State == WsState.Failed) return Theme.Accent;
+            return Theme.Ink3;
+        }
+
+        private string Short(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.Length <= 24 ? s : s.Substring(0, 24) + "…";
+        }
+
+        /// <summary>
+        /// 取封面：① 已经落盘的 vpk 旁边同名图 ② 浏览时缓存的缩略图（下载途中靠它）
+        /// 都没有就画占位。就这两条，不再猜文件名。
+        /// </summary>
+        private Image Cover(WsDownload d)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(d.Path))
+                {
+                    string stem = Path.Combine(Path.GetDirectoryName(d.Path) ?? "", Path.GetFileNameWithoutExtension(d.Path));
+                    foreach (string ext in new string[] { ".jpg", ".jpeg", ".png", ".gif" })
+                    {
+                        string cand = stem + ext;
+                        Image hit;
+                        if (covers.TryGetValue(cand, out hit)) return hit;
+                        if (!File.Exists(cand)) continue;
+                        using (Image img = Image.FromFile(cand))
+                        {
+                            Image copy = (Image)img.Clone();
+                            covers[cand] = copy;
+                            return copy;
+                        }
+                    }
+                }
+                // 下载途中：还没有落盘文件，用浏览时缓存的那张缩略图
+                byte[] raw = WsThumb.RawOf(d.Id);
+                if (raw != null && raw.Length > 64)
+                {
+                    string key = "id:" + d.Id;
+                    Image hit;
+                    if (covers.TryGetValue(key, out hit)) return hit;
+                    using (MemoryStream ms = new MemoryStream(raw))
+                    using (Image img = Image.FromStream(ms))
+                    {
+                        Image copy = (Image)img.Clone();
+                        covers[key] = copy;
+                        return copy;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private Image Placeholder()
+        {
+            if (placeholder != null) return placeholder;
+            Bitmap bmp = new Bitmap(S(96), S(54));
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Theme.SurfaceAlt);
+                TextRenderer.DrawText(g, Lang.S("无预览图"), Theme.UISmall,
+                    new Rectangle(0, 0, bmp.Width, bmp.Height), Theme.Ink3,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+            placeholder = bmp;
+            return bmp;
+        }
+
+        private void SortData()
+        {
+            if (data.Count < 2) return;
+            int mode = cboSort.SelectedIndex < 0 ? 0 : cboSort.SelectedIndex;
+            data.Sort(delegate(WsDownload a, WsDownload b)
+            {
+                if (mode == 1) return b.Size.CompareTo(a.Size);
+                if (mode == 2) return string.Compare(a.Title, b.Title, StringComparison.OrdinalIgnoreCase);
+                if (mode == 3)
+                {
+                    int ra = a.Running ? 0 : (WsState.Of(a.Id).Anomaly ? 1 : 2);
+                    int rb = b.Running ? 0 : (WsState.Of(b.Id).Anomaly ? 1 : 2);
+                    if (ra != rb) return ra.CompareTo(rb);
+                }
+                return b.Time.CompareTo(a.Time);
+            });
+        }
+
+        private void ClickRows(int y)
+        {
+            int yy = y + scroll, hit = -1;
+            for (int i = 0; i < data.Count; i++)
+                if (yy >= yOf[i] && yy < yOf[i] + hOf[i]) { hit = i; break; }
+            if (hit < 0) return;
+            selIndex = hit;
+            UpdateButtons();
+            UpdateDetail();
+            rows.Invalidate();
+        }
+
+        private void WheelRows(int delta)
+        {
+            scroll = ClampScroll(scroll - delta / 2);
+            rows.Invalidate();
+        }
+
+        // ---------- 右侧详情 ----------
+        private WsDownload Sel() { return selIndex >= 0 && selIndex < data.Count ? data[selIndex] : null; }
+
+        private void UpdateButtons()
+        {
+            WsDownload sel = Sel();
+            bool has = sel != null;
+            btnAgain.Enabled = has && sel.Url.Length > 0;
+            btnPause.Enabled = has && (sel.Running || sel.Paused);
+            btnPause.Text = sel != null && sel.Paused ? Lang.S("继续") : Lang.S("暂停");
+            btnCancel.Enabled = has && (sel.Running || sel.Paused);
+            btnLocate.Enabled = has && sel.ExistsOnDisk;
+            btnDelete.Enabled = has && sel.ExistsOnDisk;
+        }
+
+        private void UpdateDetail()
+        {
+            WsDownload sel = Sel();
+            bool has = sel != null;
+            foreach (Control c in new Control[] { hero, lblTitle, lblMeta, lblState, lblPath, btnAgain, btnPause, btnCancel, btnLocate, btnDelete })
+                c.Visible = has;
+            if (!has) return;
+            WsState.Info st = WsState.Of(sel.Id);
+            hero.Image = null;
+            Image cov = Cover(sel);
+            hero.Image = cov != null ? cov : Placeholder();
+            lblTitle.Text = sel.Title.Length > 0 ? sel.Title : ("workshop_" + sel.Id);
+            lblMeta.Text = "工坊 " + sel.Id + " · " + (st.Updated > 0 ? "下载时版本 " + WsText.Ago(st.Updated) : "老记录没存版本") + WorkshopDownloads.ParentText(sel.Id);
+            string badge = BadgeText(st, sel);
+            lblState.Text = (badge.Length > 0 ? badge : "✓ 已下载") + " · " + Lang.S("本地启用");
+            lblState.ForeColor = st.Anomaly || sel.Paused ? Theme.Warn : Theme.Ok;
+            if (st.State == WsState.Broken || st.State == WsState.Failed) lblState.ForeColor = Theme.Accent;
+            lblPath.Text = "保存到：" + (sel.Path.Length > 0 ? Path.GetDirectoryName(sel.Path) : "—");
+            bool running = sel.Running || sel.Paused;
+            bar.Visible = running; lblProgLeft.Visible = running; lblProgRight.Visible = running;
+            if (running)
+            {
+                int pct = sel.Size > 0 ? (int)Math.Min(100, sel.Got * 100 / sel.Size) : 0;
+                try { bar.Value = Math.Max(0, Math.Min(100, pct)); } catch { }
+                lblProgLeft.Text = Core.Human(sel.Got) + " / " + Core.Human(sel.Size);
+                lblProgRight.Text = pct + "%" + (sel.Paused ? " · 已中断" : "");
+            }
+        }
+
+        internal int ItemCountForTest() { return data.Count; }
+
+        internal string ItemsDumpForTest()
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            sb.Append("rowsH=" + rows.Height + " total=" + totalHeight + " ");
+            for (int i = 0; i < data.Count; i++)
+                sb.Append("[" + data[i].Title.Substring(0, Math.Min(10, data[i].Title.Length)) + " lv=" + levelOf[i] + " y=" + (yOf[i] - scroll) + "] ");
+            return sb.ToString();
+        }
+
+        private void Redownload()
+        {
+            WsDownload d = Sel();
+            if (d == null || d.Url.Length == 0) return;
+            string dir;
+            try { dir = Workshop.DestDir(); } catch (Exception ex) { lblStatus.Text = ex.Message; return; }
+            string name = Workshop.SafeFileName(d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id), d.Id);
+            string dest = Path.Combine(dir, name);
+            try { Workshop.CleanPartial(dest); } catch { }
+            WorkshopDownloads.Begin(d.Id, d.Title, d.Url, dir);
+            WsNet.DlCtl ctl = WorkshopDownloads.Ctl(d.Id);
+            WsItem it = new WsItem();
+            it.Id = d.Id; it.Title = d.Title; it.Url = d.Url;
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    string saved, note;
+                    Workshop.Download(it, dest, delegate(long got, long total) { WorkshopDownloads.Progress(d.Id, got, total); }, out saved, out note, ctl);
+                    if (!string.IsNullOrEmpty(saved)) dest = saved;
+                    Workshop.SavePreview(it, dest);
+                    string rn = Workshop.RenameToAddonTitle(dest);
+                    if (rn != null) dest = Path.Combine(Path.GetDirectoryName(dest) ?? dir, rn);
+                    long size = 0;
+                    try { size = new FileInfo(dest).Length; } catch { }
+                    Workshop.RememberDownload(d.Id, Path.GetFileName(dest), it.Updated, size);
+                    WorkshopDownloads.Finish(d.Id, true, dest, size, "");
+                    Core.Log("OK", "工坊：下载完成 " + d.Id + " → " + dest);
+                }
+                catch (WsNet.DlAbort ab)
+                {
+                    if (ab.Canceled) { try { Workshop.CleanPartial(dest); } catch { } WorkshopDownloads.Cancel(d.Id); }
+                    else WorkshopDownloads.Pause(d.Id);
+                }
+                catch (Exception ex)
+                {
+                    WorkshopDownloads.Finish(d.Id, false, dest, 0, ex.Message);
+                    Core.Log("FAIL", "工坊：下载失败 " + d.Id + "：" + ex.Message);
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void PauseOrResume()
+        {
+            WsDownload d = Sel();
+            if (d == null) return;
+            if (d.Paused) { Redownload(); return; }
+            if (!d.Running) return;
+            WorkshopDownloads.RequestPause(d.Id);
+            lblStatus.Text = Lang.S("正在暂停…");
+        }
+
+        private void CancelTask()
+        {
+            WsDownload d = Sel();
+            if (d == null) return;
+            WorkshopDownloads.RequestCancel(d.Id);
+            WorkshopDownloads.Cancel(d.Id);
+            lblStatus.Text = Lang.S("已取消");
+        }
+
+        private void DeleteFile()
+        {
+            WsDownload d = Sel();
+            if (d == null || !d.ExistsOnDisk) return;
+            if (MessageBox.Show(this, "把这个文件删掉？", "从磁盘删除", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+            try
+            {
+                File.Delete(d.Path);
+                WorkshopDownloads.Remove(d);
+                if (owner != null) owner.AfterDownloadDeleted(d.Id);
+                lblStatus.Text = "已删除：" + Path.GetFileName(d.Path);
+            }
+            catch (Exception ex) { lblStatus.Text = "删不掉：" + ex.Message; }
+        }
+
+        private void Locate()
+        {
+            WsDownload d = Sel();
+            if (d == null || !d.ExistsOnDisk) return;
+            try { Process.Start("explorer.exe", "/select,\"" + d.Path + "\""); } catch { }
+        }
+
+        private void OpenFolder(string dir)
+        {
+            try { if (!string.IsNullOrEmpty(dir)) Process.Start("explorer.exe", "\"" + dir + "\""); } catch { }
+        }
+    }
+}

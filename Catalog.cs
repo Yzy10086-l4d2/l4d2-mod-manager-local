@@ -1000,6 +1000,16 @@ namespace Installer
             }
             int merged = 0;
 
+            // idmap 里有「工坊 ID → 落盘文件名」：扫游戏目录时反查一下，给条目标上 WorkshopId。
+            // 配套归主（MergeCompanions）和「本机是否已有」都靠它，以前这个字段在游戏目录条目上一直是空的。
+            Dictionary<string, string> wsByFile = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (Workshop.DownloadRec rec in Workshop.LoadIndex())
+                    if (rec != null && !string.IsNullOrEmpty(rec.File) && rec.DeletedAt == 0) wsByFile[rec.File] = rec.Id;
+            }
+            catch { }
+
             int n2 = 0;
             foreach (string key in names)
             {
@@ -1012,6 +1022,8 @@ namespace Installer
                 it.Key = "#game#" + key;
                 it.Category = "已装";
                 it.FromGame = true;
+                string wsId;
+                if (wsByFile.TryGetValue(key, out wsId)) it.WorkshopId = wsId;
                 bool on;
                 it.AddonOn = !addonState.TryGetValue(key, out on) || on;   // 没登记 = 游戏默认启用
                 try { it.Size = new FileInfo(f).Length; } catch { it.Size = 0; }
@@ -1022,7 +1034,7 @@ namespace Installer
                     {
                         bool dup = false;
                         foreach (ModItem m in l)
-                            if (m.Size == it.Size) { m.Installed = true; m.AddonOn = it.AddonOn; dup = true; }
+                            if (m.Size == it.Size) { m.Installed = true; m.AddonOn = it.AddonOn; if (!string.IsNullOrEmpty(it.WorkshopId)) m.WorkshopId = it.WorkshopId; dup = true; }
                         if (dup) { merged++; continue; }   // 同一份，省掉识别、也不再重复显示
                     }
                 }
@@ -1584,6 +1596,61 @@ namespace Installer
 
         // ---------------------------------------------------------------- 套装
 
+        /// <summary>
+        /// 配套（工坊 Required items / 合集子项）归到主 MOD 名下（2026-11-30）。
+        /// 下载记录里记着"谁配套于谁"：归组完成后把这些子项从各自的组里挪进主 MOD 的 Parts，
+        /// 免得材质/音效这种单独看毫无意义的包掉进「未归类」。
+        /// 只动有明确父记录的；没有记录的包一律不碰（宁可不合，也不猜错）。
+        /// </summary>
+        static void MergeCompanions()
+        {
+            try
+            {
+                if (Groups.Count == 0) return;
+                Dictionary<string, ModGroup> byWs = new Dictionary<string, ModGroup>(StringComparer.Ordinal);
+                foreach (ModGroup g in Groups)
+                    foreach (ModItem p in g.Parts)
+                        if (p != null && !string.IsNullOrEmpty(p.WorkshopId) && !byWs.ContainsKey(p.WorkshopId)) byWs[p.WorkshopId] = g;
+
+                int moved = 0;
+                List<ModGroup> dead = new List<ModGroup>();
+                foreach (ModGroup g in Groups)
+                {
+                    List<ModItem> take = new List<ModItem>();
+                    foreach (ModItem p in g.Parts)
+                    {
+                        if (p == null || string.IsNullOrEmpty(p.WorkshopId)) continue;
+                        string[] par = WorkshopDownloads.ParentOf(p.WorkshopId);
+                        if (par == null || string.IsNullOrEmpty(par[0])) continue;
+                        ModGroup pg;
+                        if (!byWs.TryGetValue(par[0], out pg) || pg == null || pg == g) continue;
+                        take.Add(p);
+                    }
+                    foreach (ModItem p in take)
+                    {
+                        string[] par = WorkshopDownloads.ParentOf(p.WorkshopId);
+                        ModGroup pg;
+                        if (par == null || !byWs.TryGetValue(par[0], out pg) || pg == null || pg == g) continue;
+                        g.Parts.Remove(p);
+                        g.Size -= p.Size;
+                        try { p.Cat = pg.Cat; p.Role = "部件"; } catch { }
+                        pg.Parts.Add(p);
+                        pg.Size += p.Size;
+                        byWs[p.WorkshopId] = pg;
+                        moved++;
+                    }
+                    if (g.Parts.Count == 0) dead.Add(g);
+                }
+                foreach (ModGroup g in dead)
+                {
+                    Groups.Remove(g);
+                    try { GroupByKey.Remove(g.Key); } catch { }
+                }
+                if (moved > 0) Core.Log("INFO", "配套归主: " + moved + " 个部件挂到主 MOD 下");
+            }
+            catch (Exception ex) { Core.Log("WARN", "配套归主失败（不影响其它归类）: " + ex.Message); }
+        }
+
         /// <summary>把 vpk 聚成「一个 mod 一行」。</summary>
         public static System.Diagnostics.Stopwatch BuildGroups()
         {
@@ -1614,6 +1681,7 @@ namespace Installer
                     Core.Log("INFO", "归组慢桶: 「" + kv.Key + "」" + kv.Value.Count + " 项，" + bsw.ElapsedMilliseconds + " ms");
             }
 
+            MergeCompanions();                     // 配套归到主 MOD 名下（2026-11-30）
             long tCluster = swg.ElapsedMilliseconds;
             BindPlugins();                         // 谁带 bin\neko\plugins，给谁挂上插件清单
             ApplyCatsCore();                       // 人工归过类的，先按人工的算

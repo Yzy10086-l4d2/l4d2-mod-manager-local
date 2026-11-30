@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -673,6 +673,24 @@ namespace Installer
                 Rectangle r = e.Bounds;
                 r.X += 10;
                 r.Width = Math.Max(0, r.Width - 14);
+                // 有缩略图的列表（下载管理）：第 0 列先把封面铺在左边，文字往右让位
+                if (e.ColumnIndex == 0 && e.Item != null && e.Item.ImageIndex >= 0 && lv.SmallImageList != null)
+                {
+                    try
+                    {
+                        Image im = lv.SmallImageList.Images[e.Item.ImageIndex];
+                        if (im != null)
+                        {
+                            int iw = lv.SmallImageList.ImageSize.Width;
+                            int ih = lv.SmallImageList.ImageSize.Height;
+                            Rectangle ir = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top + Math.Max(0, (e.Bounds.Height - ih) / 2), iw, ih);
+                            e.Graphics.DrawImage(im, ir);
+                            r.X = ir.Right + 8;
+                            r.Width = Math.Max(0, e.Bounds.Right - r.X - 4);
+                        }
+                    }
+                    catch { }
+                }
                 // 分组行通常是粗体（DupForm 的「187.9 MB x2」那种），按 item 自己的字体走
                 Font f = (e.Item.Font != null && e.Item.Font.Bold) ? UIBold : UISmall;
                 TextRenderer.DrawText(e.Graphics, e.SubItem == null ? "" : e.SubItem.Text, f, r, fg,

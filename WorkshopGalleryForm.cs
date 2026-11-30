@@ -40,7 +40,32 @@ namespace Installer
         private List<WsItem> depItems = new List<WsItem>();          // 配套 MOD / 合集子项
         private bool depIsCollection;                                // 这一栏是"合集子项"而不是"配套"
         private readonly FlowLayoutPanel depList = new FlowLayoutPanel();  // 每条可点：进它自己的详情页
-        private readonly Dictionary<string, FlatButton> depRowOf = new Dictionary<string, FlatButton>(StringComparer.Ordinal);   // 配套 id → 那一行按钮（刷状态用）
+        private readonly Dictionary<string, DepRow> depRowOf = new Dictionary<string, DepRow>(StringComparer.Ordinal);   // 配套 id → 那一行（刷状态用）
+
+        /// <summary>配套清单的一行：缩略图 + 名称 + 状态 + 动作按钮（照 Steam 的 Required items 排版）。</summary>
+        private sealed class DepRow : Panel
+        {
+            public readonly PictureBox Pic = new PictureBox();
+            public readonly Label Ttl = new Label();
+            public readonly Label Meta = new Label();
+            public readonly FlatButton Act = new FlatButton();
+            public WsItem Item;
+            public DepRow()
+            {
+                BackColor = Color.Transparent;
+                Height = S(62);
+                Pic.SizeMode = PictureBoxSizeMode.Zoom;
+                Pic.BackColor = Theme.SurfaceAlt;
+                Ttl.ForeColor = Theme.Ink;
+                Ttl.Font = Theme.UISmall;
+                Ttl.Cursor = Cursors.Hand;
+                Meta.ForeColor = Theme.Ink3;
+                Meta.Font = Theme.UISmall;
+                Act.Soft = true;
+                Act.Font = Theme.UISmall;
+                Controls.AddRange(new Control[] { Pic, Ttl, Meta, Act });
+            }
+        }
         private DateTime depRefreshAt;
         private readonly FlatButton btnLang = new FlatButton();   // 原文 / 译文 切换
 
@@ -49,9 +74,12 @@ namespace Installer
         private readonly TextBox txtQuery = new TextBox();
         private readonly ComboBox cboSort = new ComboBox();
         private readonly FlatButton btnSearch = new FlatButton();
-        private readonly FlatButton btnDowns = new FlatButton();   // 下载管理 + 保存位置
+        private readonly FlatButton btnDowns = new FlatButton();   // 「我的下载」页签（一个按钮来回切）
+        private readonly FlatButton btnFav = new FlatButton();     // 收藏 / 已收藏
         private readonly FlatButton btnUpdates = new FlatButton(); // 检查已下载 MOD 有没有新版
-        private DownloadListForm downsWindow;
+        private readonly DownloadsPage downsPage;       // 并进来的「我的下载」页（2026-11-30）
+
+        private bool downsMode;                        // true = 整个窗口切到「我的下载」
         private readonly FlatButton btnTop = new FlatButton();       // 回到顶部
         private readonly FlatButton btnPrevPage = new FlatButton();  // 上一页（替换式定位）
         private readonly FlatButton btnNextPage = new FlatButton();  // 下一页（替换式定位）
@@ -177,9 +205,16 @@ namespace Installer
             btnUpdates.Click += delegate { CheckUpdatesClicked(); };
             Controls.Add(btnUpdates);
 
-            btnDowns.Text = Lang.S("下载管理");
-            btnDowns.Click += delegate { OpenDowns(); };
+            // 顶部两个页签：创意工坊 / 我的下载（下载管理不再单开窗口）
+            // 一个按钮来回切：画廊时写「我的下载」，进了下载页写「← 创意工坊」
+            btnDowns.Text = Lang.S("我的下载");
+            btnDowns.Soft = true;
+            btnDowns.Click += delegate { ShowDowns(!downsMode); };
             Controls.Add(btnDowns);
+
+            downsPage = new DownloadsPage(o);
+            downsPage.Visible = false;
+            Controls.Add(downsPage);
 
 
             // ---- 主体：卡片墙 ----
@@ -250,7 +285,7 @@ namespace Installer
             lblState.AutoSize = false;
             lblState.AutoEllipsis = true;
             lblState.Cursor = Cursors.Hand;
-            lblState.Click += delegate { OpenDowns(); };
+            lblState.Click += delegate { ShowDowns(true); };
             detail.Controls.Add(lblState);
 
             // 加载动效：抓全文 / 翻译 / 大图期间跑跑马灯，全完成自动消失
@@ -303,6 +338,17 @@ namespace Installer
             btnOpen.Text = Lang.S("在浏览器打开");
             btnOpen.Click += delegate { OpenInBrowser(); };
             detail.Controls.Add(btnOpen);
+
+            btnFav.Text = Lang.S("收藏");
+            btnFav.Soft = true;
+            btnFav.Click += delegate
+            {
+                if (detailItem == null) return;
+                bool on = Favorites.Toggle(detailItem.Id, detailItem.Title);
+                btnFav.Text = on ? Lang.S("已收藏") : Lang.S("收藏");
+                grid.Invalidate();
+            };
+            detail.Controls.Add(btnFav);
 
             btnLang.Text = Lang.S(WsTranslate.TranslateLabel);
             btnLang.Click += delegate { OnLangClick(); };
@@ -388,7 +434,7 @@ namespace Installer
             cboCat.SetBounds(m + S(40), y, S(160), S(26));
 
             int bx = W - m;
-            btnDowns.SetBounds(bx - S(92), y, S(92), S(30)); bx -= S(92) + S(8);
+            btnDowns.SetBounds(bx - S(96), y, S(96), S(30)); bx -= S(96) + S(8);
             btnUpdates.SetBounds(bx - S(96), y, S(96), S(30)); bx -= S(96) + S(8);
             cboSort.SetBounds(bx - S(104), y + S(2), S(104), S(26)); bx -= S(104) + S(8);
             btnSearch.SetBounds(bx - S(64), y, S(64), S(30)); bx -= S(64) + S(8);
@@ -400,6 +446,18 @@ namespace Installer
             int bodyH = Math.Max(S(160), H - top - bottom);
             host.SetBounds(m, top, W - 2 * m, bodyH);
             detail.SetBounds(m, top, W - 2 * m, bodyH);
+
+            // 页签切换：整个窗口要么是画廊，要么是「我的下载」页
+            bool dm = downsMode;
+            lblCat.Visible = !dm; cboCat.Visible = !dm; txtQuery.Visible = !dm; btnSearch.Visible = !dm;
+            cboSort.Visible = !dm; btnUpdates.Visible = !dm;
+            btnTop.Visible = !dm; btnPrevPage.Visible = !dm; btnNextPage.Visible = !dm;
+            txtJump.Visible = !dm; lblJump.Visible = !dm; lblStatus.Visible = !dm;
+            host.Visible = !dm;
+            if (dm) detail.Visible = false;
+            downsPage.Visible = dm;
+            int pageTop = S(56) + S(34);
+            downsPage.SetBounds(m, pageTop, W - 2 * m, Math.Max(S(200), H - pageTop - S(12)));
 
             // 底部状态 + 翻页
             int by = H - bottom + S(6);
@@ -445,6 +503,7 @@ namespace Installer
             btnGet.SetBounds(S(96), btnY, S(116), S(32));
             btnDeps.SetBounds(S(220), btnY, S(132), S(32));
             btnOpen.SetBounds(btnDeps.Visible ? S(360) : S(228), btnY, S(120), S(32));
+            btnFav.SetBounds(btnOpen.Right + S(8), btnY, S(96), S(32));
             btnLang.SetBounds(dw - S(96), btnY, S(96), S(32));
         }
 
@@ -927,6 +986,15 @@ namespace Installer
             try { saveTo = "保存到 " + ShortPath(Workshop.DestDir()) + "（点这里改）"; }
             catch (Exception ex) { saveTo = ex.Message; }
             lblState.Text = where + saveTo + WorkshopDownloads.ParentText(it.Id);
+            btnFav.Text = Favorites.Has(it.Id) ? Lang.S("已收藏") : Lang.S("收藏");
+            // 材质包单独下没有意义：提示它得配本体（2026-11-30 用户实测：只下了 Materials 那一件）
+            try
+            {
+                string tags = (it.Tags ?? "").ToLowerInvariant();
+                if (tags.Contains("texture") && !tags.Contains("model"))
+                    lblState.Text += Lang.S("　·　这是配套材质，需配合本体 MOD 一起装");
+            }
+            catch { }
             // GameBanana 的文件是 zip/7z 打包：按钮照常给，点下去走「下载 → 解包 → 导入 addons」
             btnGet.Enabled = !it.IsCollection && it.Url.Length > 0;
 
@@ -1187,24 +1255,42 @@ namespace Installer
             depList.Controls.Clear();
             depRowOf.Clear();
             int max = Math.Min(depItems.Count, 4);
+            int rowW = Math.Max(S(240), detail.ClientSize.Width - S(8));
             for (int i = 0; i < max; i++)
             {
                 WsItem rq = depItems[i];
-                FlatButton b = new FlatButton();
-                b.Soft = true;
-                b.Font = Theme.UISmall;
-                b.Text = DepRowText(rq);          // 标题 + 这一条自己的下载状态
-                depRowOf[rq.Id] = b;
-                b.Height = S(21);
-                b.Width = Math.Max(S(120), detail.ClientSize.Width - S(8));
-                b.Tag = rq;
-                b.Click += delegate(object s2, EventArgs e2)
+                DepRow row = new DepRow();
+                row.Item = rq;
+                row.Width = rowW;
+                row.Pic.SetBounds(S(2), S(4), S(92), S(54));
+                row.Ttl.SetBounds(S(102), S(6), Math.Max(S(120), rowW - S(300)), S(18));
+                row.Ttl.Text = rq.Title.Length > 0 ? rq.Title : rq.Id;
+                row.Meta.SetBounds(S(102), S(28), Math.Max(S(120), rowW - S(300)), S(18));
+                row.Meta.Text = DepRowText(rq);
+                row.Act.SetBounds(rowW - S(96), S(16), S(88), S(28));
+                row.Act.Text = Workshop.IsInstalledLocally(rq.Id, rq.Title) ? Lang.S("已下载") : Lang.S("下载");
+                row.Act.Enabled = !Workshop.IsInstalledLocally(rq.Id, rq.Title);
+                Image thumb = null;
+                try
                 {
-                    Control c2 = s2 as Control;
-                    WsItem pick = c2 == null ? null : c2.Tag as WsItem;
-                    if (pick != null) ShowDetail(pick);        // 点配套 → 看它自己的详情，再决定装不装
+                    byte[] raw = WsThumb.RawOf(rq.Id);
+                    if (raw != null && raw.Length > 64)
+                    {
+                        using (MemoryStream ms = new MemoryStream(raw)) using (Image im = Image.FromStream(ms)) thumb = (Image)im.Clone();
+                    }
+                }
+                catch { }
+                if (thumb != null) row.Pic.Image = thumb;
+                row.Ttl.Click += delegate { if (row.Item != null) ShowDetail(row.Item); };
+                row.Pic.Click += delegate { if (row.Item != null) ShowDetail(row.Item); };
+                row.Act.Click += delegate
+                {
+                    if (row.Item == null) return;
+                    ShowDetail(row.Item);          // 先切到它自己的详情，再从那里下（状态/进度都跟得上）
+                    try { DownloadOne(); } catch { }
                 };
-                depList.Controls.Add(b);
+                depRowOf[rq.Id] = row;
+                depList.Controls.Add(row);
             }
             if (depItems.Count > max)
             {
@@ -1262,9 +1348,16 @@ namespace Installer
             foreach (WsItem rq in depItems)
             {
                 if (rq == null) continue;
-                FlatButton b;
+                DepRow b;
                 if (!depRowOf.TryGetValue(rq.Id, out b) || b == null) continue;
-                try { b.Text = DepRowText(rq); } catch { }
+                try
+                {
+                    b.Meta.Text = DepRowText(rq);
+                    bool inst = Workshop.IsInstalledLocally(rq.Id, rq.Title);
+                    b.Act.Text = inst ? Lang.S("已下载") : (Lang.S("下载"));
+                    b.Act.Enabled = !inst;
+                }
+                catch { }
             }
         }
 
@@ -1332,9 +1425,12 @@ namespace Installer
                             }, out saved2, out note2, WorkshopDownloads.Ctl(id));
                             if (!string.IsNullOrEmpty(saved2)) dest = saved2;
                             Workshop.SavePreview(one, dest);
-                            Workshop.RenameToAddonTitle(dest);
+                            // 改名是产品设计：但改完必须把 dest 换成新名字，否则下面记的路径/大小全是旧文件的
+                            string rn2 = Workshop.RenameToAddonTitle(dest);
+                            if (rn2 != null) dest = Path.Combine(Path.GetDirectoryName(dest) ?? dir, rn2);
                             long size = 0;
                             try { size = new FileInfo(dest).Length; } catch { }
+                            Workshop.RememberDownload(id, Path.GetFileName(dest), one.Updated, size);   // 批量下的也要进下载史，否则状态跟踪不知道它下过
                             WorkshopDownloads.Finish(id, true, dest, size, "");
                             if (File.Exists(dest)) gotNames.Add(Path.GetFileName(dest));
                             ok++;
@@ -1430,7 +1526,8 @@ namespace Installer
                         string saved3, note3;
                         Workshop.Download(u.Item, dest, null, out saved3, out note3, WorkshopDownloads.Ctl(u.Item.Id));
                         if (!string.IsNullOrEmpty(saved3)) dest = saved3;
-                        Workshop.RenameToAddonTitle(dest);
+                        string rn3 = Workshop.RenameToAddonTitle(dest);
+                        if (rn3 != null) dest = Path.Combine(Path.GetDirectoryName(dest) ?? dir, rn3);
                         Workshop.SavePreview(u.Item, dest);
                         long sz = 0;
                         try { sz = new FileInfo(dest).Length; } catch { }
@@ -1700,23 +1797,27 @@ namespace Installer
             catch (Exception ex) { lblState.Text = "打不开浏览器：" + ex.Message; }
         }
 
-        /// <summary>
-        /// 下载列表：这次下了什么、存到哪、成了没有，都在里面；保存位置也在里面改。
-        /// 非模态且只留一个 —— 下载在跑的时候能开着看进度。
-        /// </summary>
-        private void OpenDowns()
+        /// <summary>切页签：true = 整个窗口换成「我的下载」页，false = 回画廊。</summary>
+        private void ShowDowns(bool on)
         {
-            if (downsWindow != null && !downsWindow.IsDisposed)
-            {
-                if (downsWindow.WindowState == FormWindowState.Minimized)
-                    downsWindow.WindowState = FormWindowState.Normal;
-                downsWindow.Activate();
-                return;
-            }
-            downsWindow = new DownloadListForm(owner);
-            downsWindow.FormClosed += delegate { downsWindow = null; UpdateDownsCaption(); };
-            downsWindow.Show(this);
+            if (downsMode == on) return;
+            downsMode = on;
+            ApplyLayout();                       // 先切可见性，再刷新：列表在隐藏状态下建行，WinForms 只画得出前两行
+            if (on) { downsPage.RefreshPage(); downsPage.Refresh(); }
+            else if (detailItem != null) ShowDetail(detailItem);
             UpdateDownsCaption();
+        }
+
+        /// <summary>自检探针：切到下载页并返回一句状态（--downsshot 用）。</summary>
+        internal string ShowDownsForTest()
+        {
+            ShowDowns(true);
+            Application.DoEvents();
+            return "downsPage=" + downsPage.Bounds + " items=" + downsPage.ItemCountForTest();
+
+        }
+
+        internal string DownsRowsForTest() { return downsPage.ItemsDumpForTest();
         }
 
         private void OnDownloadsChanged()
@@ -1793,7 +1894,9 @@ namespace Installer
         private void UpdateDownsCaption()
         {
             int run = WorkshopDownloads.RunningCount;
-            btnDowns.Text = run > 0 ? Lang.F("下载管理 ({0})", run) : Lang.S("下载管理");
+            btnDowns.Text = downsMode ? Lang.S("← 创意工坊")
+                : (run > 0 ? Lang.F("我的下载 ({0})", run) : Lang.S("我的下载"));
+            if (downsMode && downsPage != null && downsPage.Visible) downsPage.RefreshPage();
         }
 
         /// <summary>

@@ -21,6 +21,7 @@ namespace Installer
         public string Status = "ok";     // downloading / ok / fail / cancel
         public string Error = "";
         public DateTime Time = DateTime.Now;
+        public DateTime LastTick = DateTime.Now;   // 最近一次有进度的时间（卡死检测用）
 
         public bool Running { get { return Status == "downloading"; } }
         public bool Paused { get { return Status == "paused"; } }
@@ -46,25 +47,6 @@ namespace Installer
 
         private long Total() { return Size; }
 
-        public string StateText
-        {
-            get
-            {
-                if (Running)
-                {
-                    int pct = Size > 0 ? (int)Math.Min(100, Got * 100 / Size) : 0;
-                    return Size > 0 ? "下载中 " + pct + "%" : "下载中…";
-                }
-                if (Status == "paused")
-                {
-                    int pct = Size > 0 ? (int)Math.Min(100, Got * 100 / Size) : 0;
-                    return Size > 0 ? "已暂停 " + pct + "%（点「继续」接着下）" : "已暂停（点「继续」接着下）";
-                }
-                if (Status == "ok") return ExistsOnDisk ? "已下载" : "文件已删除";
-                if (Status == "cancel") return "已取消";
-                return "失败" + (Error.Length > 0 ? "：" + Error : "");
-            }
-        }
     }
 
     /// <summary>
@@ -90,6 +72,18 @@ namespace Installer
         /// 这里只负责把开关递到线程手上，状态什么时候变由线程自己停下来后调 Pause / Cancel —— 那样记下的进度才是真的。
         /// </summary>
         private static readonly Dictionary<string, WsNet.DlCtl> ctls = new Dictionary<string, WsNet.DlCtl>(StringComparer.Ordinal);
+
+        /// <summary>按 ID 找当前那条记录（状态判定要用它判断是不是正在下）；没有返回 null。</summary>
+        public static WsDownload Find(string id)
+        {
+            Ensure();
+            string k = id ?? "";
+            lock (gate)
+            {
+                foreach (WsDownload d in items) if (d != null && d.Id == k) return d;
+            }
+            return null;
+        }
 
         public static WsNet.DlCtl Ctl(string id)
         {
@@ -150,6 +144,15 @@ namespace Installer
         }
 
         /// <summary>这件东西是谁的配套 / 子项；没关系返回空串。给列表和详情页拼后缀用。</summary>
+        /// <summary>配套关系：返回 { 主 mod id, 主 mod 标题, C/D }，没有返回 null。</summary>
+        public static string[] ParentOf(string childId)
+        {
+            EnsureDeps();
+            string[] v;
+            lock (gate) { if (!depParent.TryGetValue(childId ?? "", out v)) return null; }
+            return v != null && v.Length >= 3 && !string.IsNullOrEmpty(v[0]) ? v : null;
+        }
+
         public static string ParentText(string childId)
         {
             if (string.IsNullOrEmpty(childId)) return "";
@@ -250,6 +253,7 @@ namespace Installer
                     if (!d.Running || d.Id != id) continue;
                     d.Got = got;
                     if (total > 0) d.Size = total;
+                    d.LastTick = DateTime.Now;
                     hit = true;
                     break;
                 }
@@ -316,6 +320,28 @@ namespace Installer
             Fire();
         }
 
+        /// <summary>卡死检测：记录一直显示「下载中」，但 120 秒没有进度（线程卡在网络上）。
+        /// 把它收成「已中断」并叫停线程，免得暂停 / 取消按钮看着没反应（2026-11-30 用户反馈）。</summary>
+        public static void Stall(string id, int seconds)
+        {
+            Ensure();
+            RequestCancel(id);
+            lock (gate)
+            {
+                foreach (WsDownload d in items)
+                {
+                    if (!d.Running || d.Id != id) continue;
+                    d.Status = "fail";
+                    d.Error = "下载卡住了（" + seconds + " 秒没有进度），点「重新下载」接着下";
+                    d.Time = DateTime.Now;
+                    break;
+                }
+            }
+            DropCtl(id);
+            Save();
+            Fire();
+        }
+
         public static void Remove(WsDownload d)
         {
             if (d == null) return;
@@ -368,10 +394,10 @@ namespace Installer
                     long sz;
                     if (long.TryParse(f[4], out sz)) d.Size = sz;
                     d.Status = f[5];
-                    // 上次没写完就退出了：不该继续显示"下载中"，改成中断
-                    if (d.Status == "downloading") d.Status = "cancel";
                     d.Url = f.Length > 6 ? f[6] : "";
                     d.Error = f.Length > 7 ? f[7] : "";
+                    // 上次没写完就退出了：不该继续显示「下载中」，改成失败并说明能接着续下
+                    if (d.Status == "downloading") { d.Status = "fail"; d.Error = "上次没下完（程序退出或断网），点「重新下载」接着下"; }
                     d.Dir = d.Path.Length > 0 ? SafeDir(d.Path) : "";
                     items.Add(d);
                 }

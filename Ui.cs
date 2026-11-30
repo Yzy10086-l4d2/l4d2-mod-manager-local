@@ -1862,16 +1862,18 @@ namespace Installer
 
             try
             {
-                using (DownloadListForm df = new DownloadListForm())
+                using (GalleryForm g = new GalleryForm(this))
                 {
-                    df.Show();
+                    g.Show();
                     for (int i = 0; i < 6; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(60); }
-                    CollectCjk(df, found, "下载管理");
-                    Shot(df, "lang-downloads");
-                    df.Close();
+                    g.ShowDownsForTest();
+                    Application.DoEvents();
+                    CollectCjk(g, found, "我的下载");
+                    Shot(g, "lang-downloads");
+                    g.Close();
                 }
             }
-            catch (Exception ex) { Core.Log("WARN", "LANGSELF 下载列表: " + ex.Message); }
+            catch (Exception ex) { Core.Log("WARN", "LANGSELF 下载页: " + ex.Message); }
 
             try
             {
@@ -2025,13 +2027,15 @@ namespace Installer
                     Application.DoEvents();
                     bad += AuditLayout(g, "工坊画廊");
                 }
-                using (DownloadListForm df = new DownloadListForm())
+                using (GalleryForm g2 = new GalleryForm(this))
                 {
-                    df.StartPosition = FormStartPosition.Manual;
-                    df.Location = new Point(-4000, -4000);
-                    df.Show();
+                    g2.StartPosition = FormStartPosition.Manual;
+                    g2.Location = new Point(-4000, -4000);
+                    g2.Show();
+                    g2.ShowDownsForTest();
                     Application.DoEvents();
-                    bad += AuditLayout(df, "下载管理");
+                    bad += AuditLayout(g2, "我的下载页");
+                    g2.Close();
                 }
                 using (KeyGuideForm kg = new KeyGuideForm(""))
                 {
@@ -2180,37 +2184,18 @@ namespace Installer
         /// </summary>
         internal void DownsShot()
         {
-            using (DownloadListForm f = new DownloadListForm())
+            using (GalleryForm g = new GalleryForm(this))
             {
-                f.Show();
+                g.Show();
                 Application.DoEvents();
                 Application.DoEvents();
-                Shot(f, "downloads-real");      // 真实记录（有就显示，没有就是空态）
-                Core.Log("INFO", "DOWNSHOT 探针 " + f.LayoutProbe());
-                // 逐个"点"分类树、再点几行记录 —— 复现"一点就崩"
-                try
-                {
-                    int tn = f.TreeCountForTest();
-                    Core.Log("INFO", "DOWNSHOT 分类行数 " + tn);
-                    for (int i = 0; i < tn; i++)
-                    {
-                        try { f.ClickTreeForTest(i); }
-                        catch (Exception ex) { Core.Log("FAIL", "DOWNSHOT i=" + i + " 崩: " + ex); }
-                        Application.DoEvents();
-                    }
-                    f.ClickRowForTest(0);
-                    Application.DoEvents();
-                    Core.Log("OK", "DOWNSHOT 点击模拟完成");
-                }
-                catch (Exception ex) { Core.Log("FAIL", "DOWNSHOT 点击崩了: " + ex); }
-                f.ShowEmptyForTest();
+                Core.Log("INFO", "DOWNSHOT 探针 " + g.ShowDownsForTest());
+                Core.Log("INFO", "DOWNSHOT 行 dump " + g.DownsRowsForTest());
+                for (int i = 0; i < 4; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(80); }
+                g.Refresh();
                 Application.DoEvents();
-                Shot(f, "downloads-empty");
-                f.FillSample();
-                Application.DoEvents();
-                Application.DoEvents();
-                Shot(f, "downloads");
-                f.Close();
+                Shot(g, "downloads-real");
+                g.Close();
             }
         }
 
