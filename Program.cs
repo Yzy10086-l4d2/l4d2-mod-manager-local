@@ -88,6 +88,7 @@ namespace Installer
             string uiFix = null;
             string uiParts = null;
             bool uiLaunch = false;
+            bool uiBases = false;      // --basesshot：打开「前置底座」窗口并截图（只给验收用）
             bool uiPaint = false;
             bool uiGlyphs = false;
             bool uiDup = false;
@@ -165,6 +166,7 @@ namespace Installer
                 else if (a.StartsWith("--uifix=", StringComparison.OrdinalIgnoreCase)) uiFix = a.Substring(8).Trim('"');
                 else if (a.StartsWith("--parts=", StringComparison.OrdinalIgnoreCase)) uiParts = a.Substring(8);
                 else if (string.Equals(a, "--launch", StringComparison.OrdinalIgnoreCase)) uiLaunch = true;
+                else if (string.Equals(a, "--basesshot", StringComparison.OrdinalIgnoreCase)) { uiBases = true; uiTest = true; }
                 else if (string.Equals(a, "--uipaint", StringComparison.OrdinalIgnoreCase)) { uiPaint = true; uiTest = true; }
                 else if (string.Equals(a, "--uiglyphs", StringComparison.OrdinalIgnoreCase)) { uiGlyphs = true; uiTest = true; }
                 else if (string.Equals(a, "--dup", StringComparison.OrdinalIgnoreCase)) uiDup = true;
@@ -288,7 +290,7 @@ namespace Installer
                     return ShadowClassify.Run(sdir, sbase, sjson, sout, sofficial, spositions);
                 }
             }
-            Core.SelfTesting = selfTest || uiTest || copyTest || launchSelf || dupSelf
+            Core.SelfTesting = selfTest || uiTest || copyTest || launchSelf || dupSelf || uiBases
                             || addonSelf || safeSelf || dumpId || dumpTree || ovDump || recogSelf || plugSelf || plugTry != null || vpkCheck != null || updCheck || reqCheck != null || wsProbe != null
                             || dumpIdTo != null || idCheckTo != null
                             || mapShot || mapSelf || scanRace || layoutSelf || imgSelf || wsSelf || wsNet != null || wsSearch != null;
@@ -864,6 +866,7 @@ namespace Installer
                     }
                     if (uiParts != null) { f.UiTestParts(uiParts); System.Windows.Forms.Application.DoEvents(); }
                     if (uiLaunch) { f.UiTestLaunch(); System.Windows.Forms.Application.DoEvents(); }
+            if (uiBases) { f.UiTestBases(); System.Windows.Forms.Application.DoEvents(); }
                     if (uiDup) { f.UiTestDup(); System.Windows.Forms.Application.DoEvents(); }
                     if (mapShot) { f.OverviewShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (loadShot) { f.LoadingShot(); System.Windows.Forms.Application.DoEvents(); return 0; }

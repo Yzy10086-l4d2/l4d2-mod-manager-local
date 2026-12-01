@@ -126,7 +126,7 @@ namespace Installer
         {
             if (string.IsNullOrEmpty(level)) return ConfTier.Unknown;
             if (level == "模型" || level == "地图") return ConfTier.High;
-            if (level == "HUD图标" || level == "音效" || level == "前置" || level == "平台" || level == "整套") return ConfTier.Medium;
+            if (level == "HUD图标" || level == "音效" || level == "前置底座" || level == "前置" || level == "平台" || level == "整套") return ConfTier.Medium;
             if (level == "材质" || level == "文件名" || level == "标题") return ConfTier.Low;
             return ConfTier.Unknown;
         }

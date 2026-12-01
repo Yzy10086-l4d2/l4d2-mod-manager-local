@@ -11,7 +11,7 @@ namespace Installer
     public partial class MainForm : Form
     {
         private string gameRoot = "";
-        private FlatButton btnLaunch, btnSettings, btnInstall, btnCancel, btnClearSearch, btnRefreshLib;
+        private FlatButton btnLaunch, btnBases, btnSettings, btnInstall, btnCancel, btnClearSearch, btnRefreshLib;
         private FlatButton btnView;               // 顶部：方案总览
         private FlatButton btnWorkshop;           // 顶部：从创意工坊导入
         private readonly List<string> profileNames = new List<string>();
@@ -528,6 +528,13 @@ namespace Installer
             int findX = wsX - topGap - findW;
             btnLaunch = new FlatButton(); btnLaunch.Plain = true; btnLaunch.Icon = "ui-bolt"; btnLaunch.Text = ""; btnLaunch.SetBounds(findX, 16, findW, Theme.H);
             btnLaunch.AccessibleName = "启动项组合";
+            // 前置底座：不进分类树，像启动项一样单独一个窗口（2026-12-02 用户定）
+            btnBases = new FlatButton(); btnBases.Plain = true; btnBases.Icon = "ui-stack"; btnBases.Text = "";
+            btnBases.SetBounds(findX - topGap - 32, 16, 32, Theme.H);
+            btnBases.AccessibleName = "前置底座";
+            btnBases.Click += delegate { using (BaseCatalogForm f = new BaseCatalogForm(this)) f.ShowDialog(this); };
+            tips.SetToolTip(btnBases, "前置底座：给别的 MOD 垫底的东西（表情 / 动作 / 粒子 / 音效 / 脚本 / 框架）。\r\n这些东西不进分类树，装不装自己决定。");
+            Controls.Add(btnBases);
             btnLaunch.Click += delegate { using (LaunchCatalogForm f = new LaunchCatalogForm()) f.ShowDialog(this); };
             tips.SetToolTip(btnLaunch, "自己组合启动项：勾要用的开关，一键复制组合，去 Steam 里粘。\r\n找游戏目录仍在「设置」里（自动找 / 浏览…）。");
             Controls.Add(btnLaunch);
@@ -858,6 +865,7 @@ namespace Installer
             // 最小尺寸也守着屏幕：网吧小屏上不能出现「窗口比桌面还宽」
             ApplyMinimumSize();
             btnLaunch.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnBases.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             gm.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             lblConflict.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnInstall.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
@@ -1162,6 +1170,23 @@ namespace Installer
                 Application.DoEvents();
                 Shot(lf, "launch");
                 lf.Close();
+            }
+        }
+
+        /// <summary>自测用：打开「前置底座」窗口并截图，同时把清单/已装数写日志。</summary>
+        internal void UiTestBases()
+        {
+            Core.Log("INFO", "BASESTEST 清单 " + Bases.Known.Length + " 条，已装 " + Bases.InstalledCount() + " 条");
+            using (BaseCatalogForm bf = new BaseCatalogForm(this))
+            {
+                bf.StartPosition = FormStartPosition.Manual;
+                bf.Location = new System.Drawing.Point(0, 0);
+                bf.Show();
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(2000);
+                Application.DoEvents();
+                Shot(bf, "bases");
+                bf.Close();
             }
         }
 
@@ -3943,6 +3968,7 @@ namespace Installer
             int viewX = settingsX - groupGap - viewW;
             int wsX = viewX - groupGap - wsW;
             int findX = wsX - topGap - findW;
+            int basesX = W < 920 ? findX : findX - topGap - 32;   // 「前置底座」在启动项左边；窄窗让它位，先保搜索
 
             // 顶栏按可用宽度分配：窄窗先保徽标、方案和搜索，品牌说明自动收起
             {
@@ -3952,7 +3978,7 @@ namespace Installer
                 int schemeGap = Dpi.S(compactTop ? 8 : 14);
                 int searchMin = Dpi.S(W < 1240 ? 150 : 170);
                 int searchMax = Dpi.S(W < 1360 ? 260 : 360);
-                int searchRight = Dpi.S(findX) - Dpi.S(14);
+                int searchRight = Dpi.S(basesX) - Dpi.S(14);
                 int brandMin = Dpi.S(W < 1240 ? 0 : (W < 1360 ? 110 : 190));
                 int brandW = brandMin;
                 int textX = Dpi.S(Theme.M) + Dpi.S(32) + Dpi.S(10);
@@ -3999,6 +4025,8 @@ namespace Installer
             lastFindX = findX;
             PlaceBrandRow();
             btnLaunch.Left = Dpi.S(findX);
+            btnBases.Left = Dpi.S(basesX);
+            btnBases.Visible = W >= 920;
             btnSettings.Left = Dpi.S(settingsX);
             if (btnRefreshLib != null) btnRefreshLib.Left = Dpi.S(refreshX);
             btnView.Left = Dpi.S(viewX);

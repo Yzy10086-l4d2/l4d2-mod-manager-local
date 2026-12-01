@@ -111,7 +111,7 @@ namespace Installer
             new Row { Sub = "天空盒", Name = "天空盒", En = "Skybox", Aliases = new string[0] },
             new Row { Sub = "地面细节", Name = "地面细节", En = "Ground detail", Aliases = new string[0] },
             new Row { Sub = "场景贴图", Name = "场景贴图", En = "Scene textures", Aliases = new string[0] },
-            new Row { Sub = "前置", Name = "前置", En = "Platform", Aliases = new string[] { "平台", "framework", "底座" } },
+            new Row { Sub = "前置底座", Name = "前置底座", En = "Platform", Aliases = new string[] { "平台", "前置", "framework", "底座" } },
             new Row { Sub = "脚本", Name = "脚本", En = "Scripts", Aliases = new string[] { "nut", "script" } },
         };
 

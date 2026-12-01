@@ -2246,7 +2246,7 @@ namespace Installer
             switch ((slotName ?? "").Trim())
             {
                 // 抽象位置：没有对应的工坊词，发文本只会搜出一堆无关替换（实测）
-                case "前置": case "平台": return "";   // 旧名留一份，防旧方案里还叫「平台」
+                case "前置底座": case "前置": case "平台": return "";   // 旧名留两份，防旧配置里还叫别的
                 case "通用": return "";
                 // 场景
                 case "天空盒": return "skybox";
@@ -4467,10 +4467,10 @@ namespace Installer
             string w1 = SearchWord("AK-47", "c:AK-47");
             string w2 = SearchWord("木喷", "枪械\u0001#empty:木喷");        // 空位
             string w3 = SearchWord("木喷", "枪械\u0001w_shotgun_pump");     // 有 MOD
-            string w4 = SearchWord("前置", "前置\u0001#empty:前置");         // 只浏览不搜词
+            string w4 = SearchWord("前置底座", "前置底座\u0001#empty:前置底座");         // 只浏览不搜词
             if (w1 != "AK-47" || w2 != "pump shotgun" || w3 != w2 || w4 != "")
             { bad++; Core.Log("FAIL", "WS 槽位搜索词推错: " + w1 + " / 空位=" + w2 + " / 有件=" + w3 + " / 平台=[" + w4 + "]"); }
-            else Core.Log("INFO", "WS 槽位搜索词：AK-47 → AK-47，木喷 → pump shotgun（空位与有件一致），前置 → 只按标签浏览");
+            else Core.Log("INFO", "WS 槽位搜索词：AK-47 → AK-47，木喷 → pump shotgun（空位与有件一致），前置底座 → 只按标签浏览");
 
             // 下载完自动改名：addoninfo 的游戏内名 > 工坊标题。读不出保留原名，撞名加序号不覆盖。
             string rnDir = Path.Combine(Path.GetTempPath(), "ws-rename-" + Guid.NewGuid().ToString("N").Substring(0, 6));

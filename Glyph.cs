@@ -449,6 +449,12 @@ namespace Installer
                     p.AddRectangle(new RectangleF(8.7f, 8.7f, 5.3f, 5.3f));
                     return p;
 
+                case "ui-stack":         // 前置底座：三层叠片（垫在下面的一层）
+                    p.AddRectangle(new RectangleF(2.0f, 8.4f, 12.0f, 6.2f));
+                    p.AddRectangle(new RectangleF(3.6f, 5.0f, 8.8f, 5.2f));
+                    p.AddRectangle(new RectangleF(5.2f, 1.6f, 5.6f, 5.2f));
+                    return p;
+
                 case "ui-tune":          // 设置：两条滑轨 + 两个把手（三条会读成"菜单"，这里只要两粗一细）
                     p.AddRectangle(new RectangleF(2.2f, 4.4f, 11.6f, 2.0f));
                     p.AddRectangle(new RectangleF(2.2f, 9.6f, 11.6f, 2.0f));
