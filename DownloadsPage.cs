@@ -585,9 +585,17 @@ namespace Installer
             UpdateButtons();
             UpdateDetail();
             rows.Invalidate();
-            // 2026-12-01 用户要求：点卡片不再只是「选中 + 右栏出详情」，直接跳 mod 详情页（联网查看），
-            // 详情页的「← 我的下载」再回来。
-            if (host != null) host.OpenDetailFromDowns(data[hit].Id, data[hit].Title);
+            // 2026-12-01 用户要求：点卡片跳 mod 详情页（联网查看），详情页的「← 我的下载」再回来。
+            // 同日又反馈：一点就跳、没有二次确认，误触一下列表就没了 —— 先问一句，默认「否」。
+            if (host != null)
+            {
+                string ask = "打开这个 MOD 的工坊详情页？\r\n\r\n"
+                    + "· 会离开「我的下载」列表，正在跑的下载不会停\r\n"
+                    + "· 详情页左上角「← 我的下载」可以回来";
+                if (MessageBox.Show(this, ask, "打开工坊详情页", MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                    host.OpenDetailFromDowns(data[hit].Id, data[hit].Title);
+            }
         }
 
         private void WheelRows(int delta)
