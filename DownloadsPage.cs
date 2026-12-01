@@ -28,6 +28,7 @@ namespace Installer
             }
             protected override void OnPaint(PaintEventArgs e) { page.PaintRows(e.Graphics); }
             protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); page.ClickRows(e.Y); }
+            protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); page.HoverRows(e.Y); }
             protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); page.WheelRows(e.Delta); }
         }
 
@@ -39,7 +40,9 @@ namespace Installer
         private readonly List<int> yOf = new List<int>();
         private readonly Dictionary<string, Image> covers = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
         private int selIndex = -1;
-        private string lastHitId = "";                 // 上次点过的卡片 Id：同一条再点一次才进详情页
+        private readonly List<WsState.Info> rowState = new List<WsState.Info>();  // 每行状态：BuildRows 算一次，绘制只读，滚动时不再碰磁盘
+        private volatile bool dirty;                   // 有新的下载记录变动待刷新
+        private System.Windows.Forms.Timer drip;       // 合并刷新的节流定时器
         private int scroll;
 
         private readonly FlatButton btnFAll = new FlatButton();
@@ -84,6 +87,19 @@ namespace Installer
             host = hostForm;
             BackColor = Theme.Bg;
             Theme.DeepNative(this);
+
+            // 下载进度事件很密（多段并发每秒几十次）。原先每个事件都 BeginInvoke 重建整页，
+            // 消息队列会被堆死（2026-12-02 用户反馈：下载界面时不时崩溃）。改成置脏 + 每 300ms 合并刷一次。
+            drip = new System.Windows.Forms.Timer();
+            drip.Interval = 300;
+            drip.Tick += delegate
+            {
+                if (!dirty || IsDisposed) return;
+                dirty = false;
+                try { RefreshPage(); } catch { }
+            };
+            drip.Start();
+            Disposed += delegate { drip.Stop(); drip.Dispose(); };
 
             SetupChip(btnFAll, "全部", "all");
             SetupChip(btnFDown, "下载中", "down");
@@ -178,8 +194,8 @@ namespace Installer
 
         private void OnChanged()
         {
-            if (IsDisposed || !IsHandleCreated) return;
-            try { BeginInvoke(new MethodInvoker(RefreshPage)); } catch { }
+            // 后台线程（下载进度/完成）只置脏标记，由 drip 在 UI 线程合并刷新。
+            dirty = true;
         }
 
         protected override void OnResize(EventArgs e)
@@ -313,6 +329,8 @@ namespace Installer
             }
             data.Clear(); data.AddRange(order);
             levelOf.Clear(); levelOf.AddRange(lv);
+            rowState.Clear();
+            foreach (WsDownload d2 in data) rowState.Add(WsState.Of(d2.Id));
             hOf.Clear(); yOf.Clear();
             int y = 0;
             for (int i = 0; i < data.Count; i++)
@@ -433,7 +451,7 @@ namespace Installer
 
                 int cx = tr.Right + S(10);
                 int avail = w - cx - S(120);
-                WsState.Info st = WsState.Of(d.Id);
+                WsState.Info st = i < rowState.Count ? rowState[i] : WsState.Of(d.Id);
                 string title = (levelOf[i] == 1 ? "└ 配套 · " : "") + (Favorites.Has(d.Id) ? "★ " : "") + (d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id));
                 TextRenderer.DrawText(g, title, Theme.UI, new Rectangle(cx, y + S(8), avail, S(20)), Theme.Ink,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -615,24 +633,34 @@ namespace Installer
 
         private void ClickRows(int y)
         {
-            int yy = y + scroll, hit = -1;
-            for (int i = 0; i < data.Count; i++)
-                if (yy >= yOf[i] && yy < yOf[i] + hOf[i]) { hit = i; break; }
+            int hit = RowAt(y);
             if (hit < 0) return;
             selIndex = hit;
             UpdateButtons();
             UpdateDetail();
             rows.Invalidate();
-            // 2026-12-01 用户要求：点卡片跳 mod 详情页（联网查看），详情页的「← 我的下载」再回来。
-            // 2026-12-02 用户反馈：不要弹窗。改成「点一次只选中、再点同一条才进详情」，防误触又不打扰。
-            string clickId = data[hit].Id;
-            bool second = (clickId == lastHitId);
-            lastHitId = clickId;
-            if (host != null && second)
-            {
-                lastHitId = "";                        // 从详情页回来后的第一次点击只选中，不立刻再跳
+            // 2026-12-02 用户要求：和主页一个逻辑——点当前卡片直接进详情页（不再点两次）。
+            if (host != null)
                 host.OpenDetailFromDowns(data[hit].Id, data[hit].Title);
-            }
+        }
+
+        // 鼠标停在某一行上：右侧详情跟着换。只在换行时动，避免每像素都重绘/解码封面。
+        private void HoverRows(int y)
+        {
+            int hit = RowAt(y);
+            if (hit < 0 || hit == selIndex) return;
+            selIndex = hit;
+            UpdateButtons();
+            UpdateDetail();
+            rows.Invalidate();
+        }
+
+        private int RowAt(int y)
+        {
+            int yy = y + scroll;
+            for (int i = 0; i < data.Count; i++)
+                if (yy >= yOf[i] && yy < yOf[i] + hOf[i]) return i;
+            return -1;
         }
 
         private void WheelRows(int delta)
