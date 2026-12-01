@@ -722,6 +722,9 @@ namespace Installer
                     Workshop.RememberDownload(d.Id, Path.GetFileName(dest), it.Updated, size);
                     WorkshopDownloads.Finish(d.Id, true, dest, size, "");
                     Core.Log("OK", "工坊：下载完成 " + d.Id + " → " + dest);
+                    // 从下载页下完（重新下载 / 续传）也要走「重扫 + 重建方案树 + 自动启用」，
+                    // 以前只有画廊那条路会刷，这里下完树还是旧的（12-02 用户反馈）
+                    if (owner != null) owner.RefreshAfterImport(Path.GetFileName(dest));
                 }
                 catch (WsNet.DlAbort ab)
                 {

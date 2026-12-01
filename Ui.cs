@@ -2413,9 +2413,19 @@ namespace Installer
                 catch { }
                 try
                 {
+                    // 刚下的 MOD 还没被塞进对应位置的 Items 里时，按位置名再找一次：
+                    // 找得到就走真正的互斥（同位置其它写成 0），别直接开、把同位置另一套也开着（12-02 用户反馈）
+                    if (slot == null && treeView != null)
+                    {
+                        string want = SlotIndex.SlotNameOf(g);
+                        if (!string.IsNullOrEmpty(want))
+                            foreach (Slot s2 in treeView.Slots)
+                                if (s2 != null && s2.Name == want) { slot = s2; break; }
+                    }
                     if (slot != null) treeView.ChooseInSlot(slot, g);
                     else ApplyGroupPick(g, true);
                     hits++;
+                    Core.Log("INFO", "下载后启用：" + g.Name + (slot != null ? "（位置 " + slot.Name + "，同位置其它已关）" : "（没匹配到位置，只开这一套）"));
                 }
                 catch { }
             }
