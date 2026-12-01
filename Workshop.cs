@@ -39,8 +39,8 @@ namespace Installer
     }
 
     /// <summary>
-    /// 收藏（2026-11-30）：用户自己挑的"想留着/常用"的工坊物品。
-    /// 只存 id + 标题 + 时间，纯文本，追加式，末行为准（取消收藏写 0）。
+    /// 喜爱（2026-11-30，初版叫「收藏」）：用户自己挑的"想留着/常用"的工坊物品。
+    /// 只存 id + 标题 + 时间，纯文本，追加式，末行为准（取消喜爱写 0）。文件格式不变，老记录照读。
     /// </summary>
     internal static class Favorites
     {
@@ -85,7 +85,7 @@ namespace Installer
             return n;
         }
 
-        /// <summary>切换收藏，返回切换后的状态。</summary>
+        /// <summary>切换喜爱，返回切换后的状态。</summary>
         internal static bool Toggle(string id, string title)
         {
             if (string.IsNullOrEmpty(id)) return false;

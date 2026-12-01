@@ -8007,7 +8007,7 @@ namespace Installer
                 if (t.Length > fit) t = t.Substring(0, Math.Max(1, fit - 1)) + "…";
                 using (SolidBrush tb = new SolidBrush(Theme.Ink2))
                     g.DrawString(t, Theme.UISmall, tb, new RectangleF(r.X, r.Bottom + 1, r.Width, TH));
-                // 收藏过的卡片：左上角一颗星（2026-11-30）
+                // 标过「喜爱」的卡片：左上角一颗星（2026-11-30，原「收藏」改名）
                 try
                 {
                     if (Favorites.Has(items[i].Id))

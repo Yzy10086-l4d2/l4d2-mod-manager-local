@@ -86,7 +86,7 @@ namespace Installer
             SetupChip(btnFDown, "下载中", "down");
             SetupChip(btnFDone, "已下载", "done");
             SetupChip(btnFBad, "异常", "bad");
-            SetupChip(btnFFav, "收藏", "fav");
+            SetupChip(btnFFav, "喜爱", "fav");
             Controls.AddRange(new Control[] { btnFAll, btnFDown, btnFDone, btnFBad, btnFFav });
 
             cboSort.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -308,7 +308,7 @@ namespace Installer
             btnFDown.Text = Lang.S("下载中") + " " + nDown;
             btnFDone.Text = Lang.S("已下载") + " " + nDone;
             btnFBad.Text = Lang.S("异常") + " " + nBad;
-            btnFFav.Text = Lang.S("收藏") + " " + favN;
+            btnFFav.Text = Lang.S("喜爱") + " " + favN;
             // 2026-12-01 用户反馈「无用按钮太多」：计数为 0 的筛选不显示（有内容了自己回来），
             // 点进去永远是空列表的入口不该摆在台面上。一条记录都没有时连「全部」也不摆。
             btnFAll.Visible = all.Count > 0;

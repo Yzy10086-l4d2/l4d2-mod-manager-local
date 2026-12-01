@@ -75,7 +75,7 @@ namespace Installer
         private readonly ComboBox cboSort = new ComboBox();
         private readonly FlatButton btnSearch = new FlatButton();
         private readonly FlatButton btnDowns = new FlatButton();   // 「我的下载」页签（一个按钮来回切）
-        private readonly FlatButton btnFav = new FlatButton();     // 收藏 / 已收藏
+        private readonly FlatButton btnFav = new FlatButton();     // 喜爱 / 已喜爱
         private readonly FlatButton btnUpdates = new FlatButton(); // 检查已下载 MOD 有没有新版
         private readonly DownloadsPage downsPage;       // 并进来的「我的下载」页（2026-11-30）
         private bool fromDowns;                         // 详情页是从「我的下载」点进来的：返回要回那一页
@@ -352,13 +352,13 @@ namespace Installer
             btnOpen.Click += delegate { OpenInBrowser(); };
             detail.Controls.Add(btnOpen);
 
-            btnFav.Text = Lang.S("收藏");
+            btnFav.Text = Lang.S("喜爱");
             btnFav.Soft = true;
             btnFav.Click += delegate
             {
                 if (detailItem == null) return;
                 bool on = Favorites.Toggle(detailItem.Id, detailItem.Title);
-                btnFav.Text = on ? Lang.S("已收藏") : Lang.S("收藏");
+                btnFav.Text = on ? Lang.S("已喜爱") : Lang.S("喜爱");
                 grid.Invalidate();
             };
             detail.Controls.Add(btnFav);
@@ -1036,7 +1036,7 @@ namespace Installer
             try { saveTo = "保存到 " + ShortPath(Workshop.DestDir()) + "（点这里改）"; }
             catch (Exception ex) { saveTo = ex.Message; }
             lblState.Text = where + saveTo + WorkshopDownloads.ParentText(it.Id);
-            btnFav.Text = Favorites.Has(it.Id) ? Lang.S("已收藏") : Lang.S("收藏");
+            btnFav.Text = Favorites.Has(it.Id) ? Lang.S("已喜爱") : Lang.S("喜爱");
             // 主按钮跟着状态走：已下载→重新下载、有更新→更新到新版、缺件→重新下载（2026-11-30）
             try
             {

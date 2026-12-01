@@ -358,6 +358,8 @@ namespace Installer
             Add(d, "用默认", "Use default");
             Add(d, "打开文件夹", "Open folder");
             Add(d, "保存到", "Save to");
+            Add(d, "喜爱", "Favorite");
+            Add(d, "已喜爱", "Favorited");
 
             // ---------- 设置 ----------
             Add(d, "保存设置", "Save settings");
