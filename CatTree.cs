@@ -4895,7 +4895,7 @@ namespace Installer
                 if (got != null)
                     foreach (WsItem it in got)
                     {
-                        if (cand.Count >= 12) break;      // 推荐区一屏就这么多，多取只是白拉图
+                        if (cand.Count >= 24) break;      // 一屏最多 4 行 × 6 列；只取 12 条的话 1440 宽下永远只填两行（2026-12-01 用户提）
                         if (it == null) continue;
                         cand.Add(it);
                     }
@@ -5047,7 +5047,13 @@ namespace Installer
                         if (one == null || string.IsNullOrEmpty(one.Preview)) continue;
                         Image im = null;
                         try { im = WsThumb.LoadCover(one.Preview, one.Id, Dpi.S(208), Dpi.S(116)); } catch { }
-                        if (im == null) continue;
+                        if (im == null)
+                        {
+                            // 确认取不到：整张摘掉，后面的条目顶上来（用户 2026-12-01 定的规则：
+                            // 失败就用下一个能用的替换，别留空位，也别让这一张一直扫光挡着后面）。
+                            try { BeginInvoke((MethodInvoker)delegate { recGrid.DropById(one.Id); }); } catch { }
+                            continue;
+                        }
                         Image got2 = im;
                         try
                         {
@@ -7854,6 +7860,42 @@ namespace Installer
             Invalidate();
         }
 
+        /// <summary>
+        /// 某张封面确认取不到：整张摘掉，后面的条目自动顶上来填坑。
+        /// （用户 2026-12-01 定的规则：失败就用下一个能用的替换，不留空位、不一直扫光。）
+        /// </summary>
+        public void DropById(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            int idx = -1;
+            for (int i = 0; i < items.Count; i++) if (items[i] != null && items[i].Id == id) { idx = i; break; }
+            if (idx < 0) return;
+            if (idx < pics.Count)
+            {
+                if (pics[idx] != null) { try { pics[idx].Dispose(); } catch { } }
+                pics.RemoveAt(idx);
+            }
+            items.RemoveAt(idx);
+            fadeAt.Remove(id);
+            if (hover == idx) hover = -1;
+            Invalidate();
+        }
+
+        /// <summary>自检用：墙上现在按顺序排着哪些 Id（逗号连起来，免得为测试多开一堆只读口子）。</summary>
+        internal string WallIds
+        {
+            get
+            {
+                System.Text.StringBuilder sb = new System.Text.StringBuilder();
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append(items[i] == null ? "" : items[i].Id);
+                }
+                return sb.ToString();
+            }
+        }
+
         private Rectangle CardRect(int i)
         {
             int cols = Math.Max(1, Cols);
@@ -7887,6 +7929,7 @@ namespace Installer
             }
             if (items.Count == 0 && emptyText.Length > 0) { DrawEmpty(g); return; }
             int cap = Math.Min(items.Count, Capacity);
+            bool needShimmer = false;      // 这一帧画没画骨架：没画就把扫光定时器停掉，别空转（2026-12-01）
             // 严格按顺序：先找第一张还没图的卡（前沿），后面就算图到了也先不画（2026-12-01）
             int frontR = 0;
             while (frontR < cap)
@@ -7904,6 +7947,7 @@ namespace Installer
                 {
                     if (!shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
                     Theme.PaintCardSkeleton(g, r, i, CH, shimmerX);   // 和画廊同一份骨架画法
+                    needShimmer = true;
                     continue;
                 }
                 bool hot = i == hover;
@@ -7913,7 +7957,7 @@ namespace Installer
                 if (i < pics.Count && pics[i] != null)
                 {
                     // 进场动效 A：220ms ease-out cubic、上浮 8px、0.96→1、级联 30ms
-                    string fkey = (items[i] == null ? "" : items[i].Id) + "#" + i;
+                    string fkey = (items[i] == null ? "" : items[i].Id);   // 只按 Id 记：摘掉一张后位置会挪，带序号会让整墙重播淡入
                     DateTime at;
                     if (!fadeAt.TryGetValue(fkey, out at))
                     {
@@ -7992,6 +8036,7 @@ namespace Installer
                 }
                 catch { }
             }
+            if (!needShimmer && shimmer.Enabled) shimmer.Stop();   // 没有骨架要画了，扫光别一直空转
         }
 
         /// <summary>失败/空结果那张卡：虚线框 + 两行字（第二行就是「点这里重试」）。</summary>

@@ -4065,6 +4065,8 @@ namespace Installer
             return s;
         }
 
+        private static bool recWallChecked;      // 推荐墙的自检只跑一次（LayoutSelfTest 会按几种宽度各跑一遍）
+
         internal int LayoutSelfTest(float factor, int designW, int designH)
         {
             int bad = 0;
@@ -4184,6 +4186,56 @@ namespace Installer
                         + "px（设计值 " + baseSum + " 没跟着缩放，高 DPI 下这几列会截字）");
                 }
                 else Core.Log("INFO", tag + "列表定宽列合计 " + colSum + "px（设计值 " + baseSum + "）");
+
+                // 推荐墙：封面确认取不到时整张摘掉、后面的条目顶上来（2026-12-01 用户定的规则）。
+                // 只碰数据结构（不联网、不建窗口），几十微秒，挂在这里一起跑。
+                if (!recWallChecked)
+                {
+                    recWallChecked = true;
+                    RecGrid rg = null;
+                    try
+                    {
+                        rg = new RecGrid();
+                        rg.Size = new Size(Dpi.S(700), Dpi.S(180));
+                        List<WsItem> its = new List<WsItem>();
+                        List<Image> noPics = new List<Image>();
+                        for (int k = 1; k <= 14; k++)
+                        {
+                            WsItem w = new WsItem();
+                            w.Id = "w" + k; w.Title = "卡" + k; w.Preview = "http://x/" + k;
+                            its.Add(w); noPics.Add(null);
+                        }
+                        rg.SetItems(its, noPics);
+                        int capBefore = rg.Capacity;
+                        string want = "";
+                        for (int k = 1; k <= 14; k++)
+                        {
+                            if (k == 3) continue;
+                            if (want.Length > 0) want += ",";
+                            want += "w" + k;
+                        }
+                        rg.DropById("w3");
+                        string got = rg.WallIds;
+                        if (got != want)
+                        {
+                            bad++;
+                            Core.Log("FAIL", tag + "推荐墙摘掉第 3 张后顺序不对：" + got + "，应为 " + want);
+                        }
+                        if (rg.Capacity < 12 || rg.Capacity < capBefore)
+                        {
+                            bad++;
+                            Core.Log("FAIL", tag + "推荐墙容量异常：" + rg.Capacity + "（摘图前 " + capBefore + "）");
+                        }
+                        if (got.Split(',').Length < rg.Capacity)
+                        {
+                            bad++;
+                            Core.Log("FAIL", tag + "摘图后卡位填不满：" + got.Split(',').Length + " 条 / 容量 " + rg.Capacity);
+                        }
+                        Core.Log("OK", tag + "推荐墙：摘掉第 3 张后剩 " + got.Split(',').Length + " 条，容量 " + rg.Capacity + "，顶上顺序正确");
+                    }
+                    catch (Exception ex2) { bad++; Core.Log("FAIL", tag + "推荐墙自检异常: " + ex2.Message); }
+                    finally { if (rg != null) { try { rg.Dispose(); } catch { } } }
+                }
                 if (bad == 0) Core.Log("OK", tag + "无重叠、无越界（窗口 " + W + "px，设计宽 " + designW + "）");
             }
             catch (Exception ex) { bad++; Core.Log("FAIL", "LAYOUT 异常: " + ex.Message); }
