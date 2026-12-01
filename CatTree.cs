@@ -3762,7 +3762,7 @@ namespace Installer
                 foreach (ModGroup g in s.Items)
                 {
                     bool on = mf.CountChecked(g) > 0;
-                    ListViewItem li = new ListViewItem(g.Show);
+                    ListViewItem li = new ListViewItem(g.Show + Catalog.MarkOf(g));
                     li.SubItems.Add(KindsOf(g));
                     li.SubItems.Add(Core.Human(g.Size));
                     AddStateCells(li, g);
@@ -4003,7 +4003,7 @@ namespace Installer
                 foreach (ModGroup g in Catalog.Groups)
                 {
                     if (string.IsNullOrEmpty(g.Name) || !mf.MatchGroup(g, kw)) continue;
-                    ListViewItem li = new ListViewItem(g.Show);
+                    ListViewItem li = new ListViewItem(g.Show + Catalog.MarkOf(g));
                     ModItem mi = g.Main;
                     li.SubItems.Add(g.Cat + (mi == null || string.IsNullOrEmpty(mi.Sub) ? "" : " · " + mi.Sub));
                     li.SubItems.Add(Core.Human(g.Size));
@@ -4087,7 +4087,7 @@ namespace Installer
         private void AddUnmatchedRow(ModGroup g, bool inClan)
         {
             bool on = mf.CountChecked(g) > 0;
-            ListViewItem li = new ListViewItem((inClan ? "└ " : "") + g.Show);
+            ListViewItem li = new ListViewItem((inClan ? "└ " : "") + g.Show + Catalog.MarkOf(g));
             li.SubItems.Add(KindsOf(g));
             li.SubItems.Add(Core.Human(g.Size));
             AddStateCells(li, g);
@@ -5732,6 +5732,23 @@ namespace Installer
                         new Rectangle(nx, y, nameW, RowH), s.Empty ? Theme.Ink3 : Theme.Ink,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
                         | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                    // 状态标记：这个位置里的包有没有缺件 / 有更新（扫库时算好，绘制只读 Flag）
+                    try
+                    {
+                        string mk = "";
+                        foreach (ModGroup mg in s.Items)
+                        {
+                            if (mg == null) continue;
+                            if (string.Compare(mg.Flag, "bad", StringComparison.Ordinal) == 0) { mk = "⚠"; break; }
+                            if (string.Compare(mg.Flag, "upd", StringComparison.Ordinal) == 0) mk = "↑";
+                        }
+                        if (mk.Length > 0)
+                            TextRenderer.DrawText(g, mk, Theme.UISmall, new Rectangle(W - 98, y, 16, RowH),
+                                mk == "⚠" ? Theme.Accent : Theme.Warn,
+                                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    }
+                    catch { }
 
                     // 「扩」角标：名字后面挂一个蓝底小图标，有可叠扩展的位置不用看数字就能扫出来
 

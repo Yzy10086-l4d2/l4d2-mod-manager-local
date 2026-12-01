@@ -18,6 +18,8 @@ namespace Installer
     // 列表里的一行：一个 mod，可能由多个 vpk 组成
     public class ModGroup
     {
+        /// <summary>状态标记：空 / bad（缺件）/ upd（有更新）。扫库时算一次，绘制只读（2026-12-01）。</summary>
+        public string Flag = "";
         public string Key;
         public string Name;
         public string Cat = "杂项";     // 大类：地图/人物/枪械/药品/杂项/喷漆（人工改过的会覆盖它）
@@ -1597,6 +1599,39 @@ namespace Installer
         // ---------------------------------------------------------------- 套装
 
         /// <summary>
+        /// 给每个 MOD 打一个状态标记（缺件 / 有更新），列表和树直接读，不在绘制里现算。
+        /// 一条里只要有缺件就算缺件；没工坊 ID 的部件不参与。
+        /// </summary>
+        static void ComputeGroupFlags()
+        {
+            try
+            {
+                foreach (ModGroup g in Groups)
+                {
+                    string flag = "";
+                    foreach (ModItem p in g.Parts)
+                    {
+                        if (p == null || string.IsNullOrEmpty(p.WorkshopId)) continue;
+                        WsState.Info st = WsState.Of(p.WorkshopId);
+                        if (st.State == WsState.Broken) { flag = "bad"; break; }
+                        if (st.State == WsState.UpToDate) flag = "upd";
+                    }
+                    g.Flag = flag;
+                }
+            }
+            catch (Exception ex) { Core.Log("WARN", "算状态标记失败（不影响归类）: " + ex.Message); }
+        }
+
+        /// <summary>列表/树上跟在名字后面的状态标记；没有就是空串。</summary>
+        public static string MarkOf(ModGroup g)
+        {
+            if (g == null) return "";
+            if (string.Compare(g.Flag, "bad", StringComparison.Ordinal) == 0) return Lang.S("　⚠ 缺件");
+            if (string.Compare(g.Flag, "upd", StringComparison.Ordinal) == 0) return Lang.S("　↑ 有更新");
+            return "";
+        }
+
+        /// <summary>
         /// 配套（工坊 Required items / 合集子项）归到主 MOD 名下（2026-11-30）。
         /// 下载记录里记着"谁配套于谁"：归组完成后把这些子项从各自的组里挪进主 MOD 的 Parts，
         /// 免得材质/音效这种单独看毫无意义的包掉进「未归类」。
@@ -1686,6 +1721,7 @@ namespace Installer
             BindPlugins();                         // 谁带 bin\neko\plugins，给谁挂上插件清单
             ApplyCatsCore();                       // 人工归过类的，先按人工的算
             SortGroups();
+            ComputeGroupFlags();
             Core.Log("INFO", "归组分相: 分桶 " + tBuckets + " ms, 聚组 " + (tCluster - tBuckets) + " ms, 收尾 " + (swg.ElapsedMilliseconds - tCluster) + " ms");
             return swg;
         }

@@ -79,6 +79,21 @@ namespace Installer
             return ok;
         }
 
+        // 下载索引缓存：一次扫库要问几十上百次，不能每次都读文件
+        private static List<Workshop.DownloadRec> idxCache;
+        private static DateTime idxAt;
+        internal static List<Workshop.DownloadRec> Index()
+        {
+            try
+            {
+                if (idxCache != null && (DateTime.Now - idxAt).TotalSeconds < 3) return idxCache;
+                idxCache = Workshop.LoadIndex();
+                idxAt = DateTime.Now;
+            }
+            catch { idxCache = new List<Workshop.DownloadRec>(); }
+            return idxCache;
+        }
+
         /// <summary>判定一个工坊 ID 的当前状态。</summary>
         internal static Info Of(string id)
         {
@@ -89,7 +104,7 @@ namespace Installer
             Workshop.DownloadRec rec = null;
             try
             {
-                foreach (Workshop.DownloadRec r in Workshop.LoadIndex())
+                foreach (Workshop.DownloadRec r in Index())
                     if (r != null && string.Equals(r.Id, info.Id, StringComparison.Ordinal)) { rec = r; break; }
             }
             catch { }
