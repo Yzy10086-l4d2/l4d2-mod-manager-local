@@ -20,7 +20,7 @@ namespace Installer
     internal static class CatPrefs
     {
         // 默认顺序：树里看得见的四类在前，地图/喷漆不进树、排最后
-        public static readonly string[] DefaultCats = { "枪械", "近战", "投掷物", "弹药升级", "人物", "场景", "平台", "僵尸", "药品", "脚本", "杂项", "地图", "喷漆" };
+        public static readonly string[] DefaultCats = { "枪械", "近战", "投掷物", "弹药升级", "人物", "场景", "前置", "僵尸", "药品", "脚本", "杂项", "地图", "喷漆" };
 
         private static bool loaded;
         private static int ver;                    // 每次改都 +1，Catalog.Cats 的缓存靠它失效
@@ -62,6 +62,13 @@ namespace Installer
 
         // ---------------------------------------------------------- 读写
 
+        // 2026-12-02 分类改名：旧配置里叫「平台」，读进来统一成「前置」。
+        // 只认「平台」这一个旧名，别的位置名一律不动。
+        private static string NormLegacy(string v)
+        {
+            return v == "平台" ? "前置" : v;
+        }
+
         private static void Load()
         {
             loaded = true;
@@ -77,14 +84,14 @@ namespace Installer
                         if (s.Length == 0 || s[0] == '#') continue;
                         if (s.StartsWith("cat=", StringComparison.Ordinal))
                         {
-                            string v = s.Substring(4).Trim();
+                            string v = NormLegacy(s.Substring(4).Trim());
                             if (v.Length > 0 && !cats.Contains(v)) cats.Add(v);
                         }
                         else if (s.StartsWith("slot=", StringComparison.Ordinal))
                         {
                             string[] p = s.Substring(5).Split('\t');
                             if (p.Length < 2) continue;
-                            string c = p[0].Trim(), nm = p[1].Trim();
+                            string c = NormLegacy(p[0].Trim()), nm = NormLegacy(p[1].Trim());
                             if (c.Length == 0 || nm.Length == 0) continue;
                             List<string> l = SlotList(c);
                             if (!l.Contains(nm)) l.Add(nm);
@@ -95,8 +102,8 @@ namespace Installer
                             if (p.Length < 2) continue;
                             string k = p[0].Trim();
                             if (k.Length == 0) continue;
-                            string c = p[1].Trim();
-                            string sl = p.Length > 2 ? p[2].Trim() : "-";
+                            string c = NormLegacy(p[1].Trim());
+                            string sl = p.Length > 2 ? NormLegacy(p[2].Trim()) : "-";
                             if (c.Length > 0 && c != "-")
                             {
                                 modCat[k] = c;
@@ -111,8 +118,8 @@ namespace Installer
                             if (p.Length < 2) continue;
                             string fp = p[0].Trim();
                             if (fp.Length == 0) continue;
-                            string c = p[1].Trim();
-                            string sl2 = p.Length > 2 ? p[2].Trim() : "-";
+                            string c = NormLegacy(p[1].Trim());
+                            string sl2 = p.Length > 2 ? NormLegacy(p[2].Trim()) : "-";
                             if (c.Length > 0 && c != "-") { fpCat[fp] = c; if (!cats.Contains(c)) cats.Add(c); }
                             if (sl2.Length > 0 && sl2 != "-") fpSlot[fp] = sl2;
                         }
@@ -120,7 +127,7 @@ namespace Installer
                         {
                             string[] p = s.Substring(9).Split('\t');
                             if (p.Length < 2) continue;
-                            string c = p[0].Trim(), sb = p[1].Trim();
+                            string c = NormLegacy(p[0].Trim()), sb = p[1].Trim();
                             if (c.Length == 0 || sb.Length == 0) continue;
                             List<string> l = OrderList(subOrder, c);
                             if (!l.Contains(sb)) l.Add(sb);
@@ -129,7 +136,7 @@ namespace Installer
                         {
                             string[] p = s.Substring(9).Split('\t');
                             if (p.Length < 3) continue;
-                            string c = p[0].Trim(), sb = p[1].Trim(), nm = p[2].Trim();
+                            string c = NormLegacy(p[0].Trim()), sb = p[1].Trim(), nm = NormLegacy(p[2].Trim());
                             if (c.Length == 0 || nm.Length == 0) continue;
                             List<string> l = OrderList(posOrder, PosKey(c, sb));
                             if (!l.Contains(nm)) l.Add(nm);
@@ -138,7 +145,7 @@ namespace Installer
                         {
                             string[] p = s.Substring(8).Split('\t');
                             if (p.Length < 3) continue;
-                            string c = p[0].Trim(), nm = p[1].Trim(), sb = p[2].Trim();
+                            string c = NormLegacy(p[0].Trim()), nm = NormLegacy(p[1].Trim()), sb = p[2].Trim();
                             if (c.Length == 0 || nm.Length == 0) continue;
                             slotSub[c + "\u0001" + nm] = sb;
                         }

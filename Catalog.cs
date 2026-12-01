@@ -90,7 +90,7 @@ namespace Installer
         public const string CAT_MED = "药品";
         public const string CAT_MISC = "杂项";
         public const string CAT_SPRAY = "喷漆";
-        public const string CAT_PLATFORM = "平台";
+        public const string CAT_PLATFORM = "前置";   // 2026-12-02 用户定名：平台 → 前置
 
         // 大类的顺序只有一份：CatPrefs 里那份（方案树按它排）。
         // 内建六类永远在里面，用户新建的分类跟在后面，可以上下移。
@@ -1293,8 +1293,8 @@ namespace Installer
             // 换方案时不跟着关（Work.SwitchAddons 里有一条对应的跳过）。
             if (it.AnimOnly)
             {
-                it.Cat = CAT_PLATFORM; it.Sub = "平台"; it.Category = it.Cat;
-                it.Subject = "平台"; it.SubjectLevel = "平台";
+                it.Cat = CAT_PLATFORM; it.Sub = "前置"; it.Category = it.Cat;
+                it.Subject = "前置"; it.SubjectLevel = "前置";
                 return;
             }
             // 位置认出来了，但小分类还是文件夹 / 兜底给的：以小分类跟位置对齐。

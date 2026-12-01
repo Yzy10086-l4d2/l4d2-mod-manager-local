@@ -165,7 +165,7 @@ namespace Installer
             }
             // 平台 / 脚本不是「二选一」的替换位，而是能同时开好几个的容器：
             // 跟地图一样归成一个 Pile，点候选就是单独开关，不会把同组别的顶掉。
-            CollapseContainer(list, "平台", "平台");
+            CollapseContainer(list, "前置", "前置");
             CollapseContainer(list, "脚本", "脚本");
             LinkTankRock(list);
             return list;
@@ -430,7 +430,7 @@ namespace Installer
             "治疗与复活", "暂时增益", "其他药品",
             // 杂项里的「整套替换」三栏排在最前：它们的包通常十几件，比零散道具更该先看到
             "UI 界面", "特效", "音效", "弹道",
-            "可搬道具", "特效杂项", "未识别杂项", "其他杂项", "平台",
+            "可搬道具", "特效杂项", "未识别杂项", "其他杂项", "前置",
             // 场景 / 脚本各自只有一层，但序号也写死：否则只能靠插入顺序，
             // 以后位置表一调整，这几行就跟着换位置。
             "天空盒", "地面细节", "场景贴图", "脚本", "其他"
@@ -550,8 +550,8 @@ namespace Installer
                 // 换的不是某个人，挂在人物底下看着像要换角色。
                 case "场景": case "天空盒": case "地面细节": case "场景贴图":
                     return "场景";
-                case "平台":
-                    return "平台";
+                case "前置":
+                    return "前置";
             }
             return "人物";                       // 一代 / 二代
         }
@@ -2062,7 +2062,7 @@ namespace Installer
         private static bool IsMulti(Slot s)
         {
             // 平台是底座：KSEP / VRD / ADS 这类本来就该一起开着，默认就多选，不用用户先去找开关。
-            if (s != null && s.Cat == "平台") return true;
+            if (s != null && s.Cat == "前置") return true;
             return s != null && Core.Cfg.MultiSlots.Contains(s.Key);
         }
 
@@ -3702,7 +3702,7 @@ namespace Installer
                 if (chkMulti != null)
                 {
                     applyingMulti = true;
-                    chkMulti.Visible = !s.Pile && !s.Empty && s.Cat != "平台";   // 平台恒多选，不给这个开关
+                    chkMulti.Visible = !s.Pile && !s.Empty && s.Cat != "前置";   // 平台恒多选，不给这个开关
                     chkMulti.Checked = IsMulti(s);
                     applyingMulti = false;
                 }
@@ -3715,7 +3715,7 @@ namespace Installer
                     // 空位：不是「忘了选」，是这个位置压根还没有包 —— 话说清楚，别让人以为坏了
                     lblCur.Text = crumb + Lang.S("这个位置还没有 MOD · 游戏里就是原版");
                 }
-                else if (s.Cat == "平台")
+                else if (s.Cat == "前置")
                 {
                     lblCur.Text = crumb + (n == 0
                         ? "平台可以同时开好几个 · 共 " + s.Items.Count + " 个"
