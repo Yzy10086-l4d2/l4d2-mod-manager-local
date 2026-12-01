@@ -78,6 +78,8 @@ namespace Installer
         private readonly FlatButton btnFav = new FlatButton();     // 收藏 / 已收藏
         private readonly FlatButton btnUpdates = new FlatButton(); // 检查已下载 MOD 有没有新版
         private readonly DownloadsPage downsPage;       // 并进来的「我的下载」页（2026-11-30）
+        private bool fromDowns;                         // 详情页是从「我的下载」点进来的：返回要回那一页
+        private bool skipDetailRestore;                 // 切页时别顺手把上一次的详情拉回来（下面 OpenDetailFromDowns 用）
         private CaptionButton capClose;                 // 自绘窗框右上角的 ×（画廊页用）
         private CaptionButton capBack;                  // 同一位置的 ←（下载页用，点了回画廊）
 
@@ -223,7 +225,7 @@ namespace Installer
             btnDowns.Click += delegate { ShowDowns(!downsMode); };
             Controls.Add(btnDowns);
 
-            downsPage = new DownloadsPage(o);
+            downsPage = new DownloadsPage(o, this);
             downsPage.Visible = false;
             Controls.Add(downsPage);
 
@@ -932,8 +934,36 @@ namespace Installer
             base.WndProc(ref m);
         }
 
+        /// <summary>
+        /// 从「我的下载」的卡片点进来：只做联网查看（不读本地文件、不改 addonlist），
+        /// 详情页补全照常走，返回键回到下载页。
+        /// </summary>
+        internal void OpenDetailFromDowns(string id, string title)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            WsItem it = new WsItem();
+            it.Id = id;
+            it.Title = title == null ? "" : title;
+            fromDowns = true;
+            skipDetailRestore = true;        // ShowDowns(false) 里那行「把上一次的详情拉回来」会抢先联网，得跳过
+            ShowDowns(false);
+            skipDetailRestore = false;
+            fromDowns = true;
+            ShowDetail(it);
+        }
+
         private void ShowGallery()
         {
+            // 从「我的下载」点卡片进来的详情页：返回应该回下载页，不是回卡片墙
+            if (fromDowns)
+            {
+                fromDowns = false;
+                detail.Visible = false;
+                detailItem = null;
+                detailToken++;
+                ShowDowns(true);
+                return;
+            }
             detail.Visible = false;
             host.Visible = true;
             detailItem = null;
@@ -981,6 +1011,7 @@ namespace Installer
             if (it == null) return;
             detailItem = it;
             int token = ++detailToken;
+            btnBack.Text = fromDowns ? Lang.S("← 我的下载") : Lang.S("← 返回");
             host.Visible = false;
             detail.Visible = true;
             detail.BringToFront();
@@ -1834,7 +1865,7 @@ namespace Installer
             downsMode = on;
             ApplyLayout();                       // 先切可见性，再刷新：列表在隐藏状态下建行，WinForms 只画得出前两行
             if (on) { downsPage.RefreshPage(); downsPage.Refresh(); }
-            else if (detailItem != null) ShowDetail(detailItem);
+            else if (detailItem != null && !skipDetailRestore) ShowDetail(detailItem);
             UpdateDownsCaption();
         }
 

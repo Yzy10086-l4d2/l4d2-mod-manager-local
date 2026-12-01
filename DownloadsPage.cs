@@ -72,11 +72,13 @@ namespace Installer
         private readonly Label lblStatus = new Label();
         private readonly Label lblEmpty = new Label();
 
+        private GalleryForm host;                       // 外层那个画廊窗口：点卡片要能跳到它的详情页
         private static int S(int v) { return Dpi.S(v); }
 
-        public DownloadsPage(MainForm o)
+        public DownloadsPage(MainForm o, GalleryForm hostForm)
         {
             owner = o;
+            host = hostForm;
             BackColor = Theme.Bg;
             Theme.DeepNative(this);
 
@@ -583,6 +585,9 @@ namespace Installer
             UpdateButtons();
             UpdateDetail();
             rows.Invalidate();
+            // 2026-12-01 用户要求：点卡片不再只是「选中 + 右栏出详情」，直接跳 mod 详情页（联网查看），
+            // 详情页的「← 我的下载」再回来。
+            if (host != null) host.OpenDetailFromDowns(data[hit].Id, data[hit].Title);
         }
 
         private void WheelRows(int delta)

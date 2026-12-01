@@ -7795,7 +7795,7 @@ namespace Installer
             shimmer.Interval = 33;
             shimmer.Tick += delegate
             {
-                shimmerX += Dpi.S(18);
+                shimmerX += Dpi.S(36);                     // 一轮 ~1.5 秒（原 18px = 3 秒，慢得像在爬，2026-12-01 按动效配方校正）
                 if (shimmerX > Width + Dpi.S(240)) shimmerX = -Dpi.S(240);
                 Invalidate();
             };
@@ -7923,8 +7923,13 @@ namespace Installer
             g.Clear(BackColor);
             if (skeleton)
             {
-                if (!shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
-                if (Capacity > 0) Theme.PaintCardSkeleton(g, CardRect(0), 0, CH, shimmerX);
+                // 系统关了动画（或用户勾了减少动效）就不扫光，直接画一帧静态骨架
+                if (Theme.MotionEnabled)
+                {
+                    if (!shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
+                }
+                else if (shimmer.Enabled) shimmer.Stop();
+                if (Capacity > 0) Theme.PaintCardSkeleton(g, CardRect(0), 0, CH, Theme.MotionEnabled ? shimmerX : 0);
                 return;
             }
             if (items.Count == 0 && emptyText.Length > 0) { DrawEmpty(g); return; }
@@ -7945,9 +7950,10 @@ namespace Installer
                 if (i > frontR) continue;
                 if (i == frontR && ri != null && !string.IsNullOrEmpty(ri.Preview) && (i >= pics.Count || pics[i] == null))
                 {
-                    if (!shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
-                    Theme.PaintCardSkeleton(g, r, i, CH, shimmerX);   // 和画廊同一份骨架画法
-                    needShimmer = true;
+                    bool sweep = Theme.MotionEnabled;               // 关掉动效时骨架不扫光，也不留定时器空转
+                    if (sweep && !shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
+                    Theme.PaintCardSkeleton(g, r, i, CH, sweep ? shimmerX : 0);   // 和画廊同一份骨架画法
+                    needShimmer = sweep;
                     continue;
                 }
                 bool hot = i == hover;
@@ -7958,14 +7964,15 @@ namespace Installer
                 {
                     // 进场动效 A：220ms ease-out cubic、上浮 8px、0.96→1、级联 30ms
                     string fkey = (items[i] == null ? "" : items[i].Id);   // 只按 Id 记：摘掉一张后位置会挪，带序号会让整墙重播淡入
-                    DateTime at;
-                    if (!fadeAt.TryGetValue(fkey, out at))
+                    DateTime at = DateTime.MinValue;
+                    bool animOn = Theme.MotionEnabled;
+                    if (animOn && !fadeAt.TryGetValue(fkey, out at))
                     {
                         at = DateTime.Now.AddMilliseconds(Math.Min(i, 9) * 30);
                         fadeAt[fkey] = at;
                         if (!fadeTimer.Enabled) { fadeTimerStart = DateTime.Now; fadeTimer.Start(); }
                     }
-                    double ft = (DateTime.Now - at).TotalMilliseconds / 220.0;
+                    double ft = animOn ? (DateTime.Now - at).TotalMilliseconds / 220.0 : 1;   // 关了动效直接出终态
                     if (ft > 1) ft = 1;
                     if (ft >= 0)
                     {
