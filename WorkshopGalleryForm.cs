@@ -121,6 +121,7 @@ namespace Installer
         private string detailClean = "";      // 清洗后的原文：切原文/译文时不用重新计算
         private string detailZh;              // 译文（null = 还没翻好）
         private bool descFail;                // 详情接口没取到：正文要说清是网络问题，别留成空白
+        private System.Windows.Forms.Timer detailWait;   // 详情介绍超时看门狗：30 秒没回来就按「没取到」显示
         private Bitmap sampleHero;            // 样例模式的大图（截图里能看出等比缩放对不对）
 
         /// <summary>下拉项：跟列表窗口那个私有的 CatChoice 分开，免得撞上命名空间里同名的那个。</summary>
@@ -1074,11 +1075,33 @@ namespace Installer
             UpdateLangButton();
 
             // 加载动效：只在真等网络（补全文 / 大图）时转；翻译是用户自己点的，不进这个计数
+            if (detailWait != null) { detailWait.Stop(); detailWait.Dispose(); detailWait = null; }
             detailLoading = 0;
             if (!sampleMode)
             {
                 if (!it.DetailsLoaded && !it.IsCollection) DetailBusy(true);   // 补全文
                 if (it.Preview.Length > 0) DetailBusy(true);                   // 大图
+                // 接口走阶梯重试时可能一两分钟不回来，正文一直停在「正在读取介绍…」看着像卡死（12-02 用户反馈）。
+                // 30 秒还没结果就先按「没取到」显示，用户仍能点「在浏览器打开」。
+                if (!it.DetailsLoaded && !it.IsCollection)
+                {
+                    System.Windows.Forms.Timer wd = new System.Windows.Forms.Timer();
+                    wd.Interval = 30000;
+                    wd.Tick += delegate(object so, EventArgs se)
+                    {
+                        wd.Stop();
+                        wd.Dispose();
+                        if (IsDisposed || token != detailToken) return;
+                        if (detailItem != it || it.DetailsLoaded || descFail) return;
+                        descFail = true;
+                        detailLoading = 0;
+                        barLoad.Visible = false;
+                        RenderDesc();
+                        Core.Log("WARN", "详情介绍 30 秒没回来，先按「没取到」显示：" + it.Id);
+                    };
+                    wd.Start();
+                    detailWait = wd;
+                }
             }
 
             if (sampleMode)

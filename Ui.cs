@@ -1629,6 +1629,13 @@ namespace Installer
         {
             ModGroup g = FirstSelectedGroup(lv);
             if (g == null) { MessageBox.Show("先选中一个 MOD。"); return; }
+            SetModCatFor(g);
+        }
+
+        /// <summary>给指定的一个 MOD 打开「设置 MOD 分类」（下载页那行「改位置」也走这里，同一个窗口）。</summary>
+        internal void SetModCatFor(ModGroup g)
+        {
+            if (g == null) { MessageBox.Show("先选中一个 MOD。"); return; }
             using (ModCatForm f = new ModCatForm(g))
             {
                 if (f.ShowDialog(this) == DialogResult.OK)
@@ -1639,6 +1646,41 @@ namespace Installer
             Catalog.ApplyCats();          // 人工分类落到 ModGroup.Cat 上：树、搜索全跟着走
             if (treeView != null) { RebuildViews(); treeView.Sync(); }
             RefreshMods();
+        }
+
+        /// <summary>按 vpk 文件名找回库里那一组：下载记录只存路径，下载页靠它显示「归到哪个位置」。</summary>
+        internal ModGroup GroupOfFile(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName)) return null;
+            string want = Path.GetFileName(fileName);
+            if (want.Length == 0) return null;
+            foreach (ModGroup g in Catalog.GroupByKey.Values)
+            {
+                if (g == null) continue;
+                foreach (ModItem p in g.Parts)
+                    if (p != null && !string.IsNullOrEmpty(p.Name)
+                        && string.Equals(Path.GetFileName(p.Name), want, StringComparison.OrdinalIgnoreCase))
+                        return g;
+            }
+            return null;
+        }
+
+        /// <summary>这一组在树里的位置（大类 › 小类 › 位置）；没进任何位置就返回空串。</summary>
+        internal string SlotPathOf(ModGroup g)
+        {
+            if (g == null || treeView == null) return "";
+            try
+            {
+                foreach (Slot s in treeView.Slots)
+                {
+                    if (s == null || s.Empty || s.Items == null) continue;
+                    if (!s.Items.Contains(g)) continue;
+                    return (s.Cat.Length > 0 ? s.Cat + " › " : "")
+                        + (s.Sub.Length > 0 ? s.Sub + " › " : "") + s.Name;
+                }
+            }
+            catch { }
+            return "";
         }
 
         /// <summary>

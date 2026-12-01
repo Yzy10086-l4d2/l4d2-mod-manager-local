@@ -68,6 +68,8 @@ namespace Installer
         private readonly FlatButton btnLocate = new FlatButton();
         private readonly FlatButton btnDelete = new FlatButton();
         private readonly FlatButton btnOpenDir = new FlatButton();
+        private readonly FlatButton btnSlot = new FlatButton();       // 右栏「改位置」：归错了自己挑
+        private readonly Dictionary<string, string> slotOfFile = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private bool emptyAll = true;                  // 一条下载记录都没有：只留「打开下载文件夹」
         private int btnRowY, btnInnerW;                // 右栏按钮那一排的起点和可用宽度（显隐变了要重排）
         private readonly Label lblStatus = new Label();
@@ -132,6 +134,20 @@ namespace Installer
             btnCancel.Text = Lang.S("取消下载"); btnCancel.Soft = true; btnCancel.Click += delegate { CancelTask(); };
             btnLocate.Text = Lang.S("打开文件位置"); btnLocate.Soft = true; btnLocate.Click += delegate { Locate(); };
             btnDelete.Text = Lang.S("从磁盘删除"); btnDelete.Soft = true; btnDelete.Click += delegate { DeleteFile(); };
+            // 归错位置了能自己改：复用「设置 MOD 分类」那个窗口，改完重扫建树（12-02 用户要求）
+            btnSlot.Text = Lang.S("改位置");
+            btnSlot.Soft = true;
+            btnSlot.Click += delegate
+            {
+                WsDownload d = Sel();
+                if (d == null) return;
+                ModGroup g = null;
+                try { if (d.Path.Length > 0) g = owner.GroupOfFile(Path.GetFileName(d.Path)); } catch { }
+                if (g == null) { MessageBox.Show("这条还没进 MOD 库（文件可能不在了），先下载或重扫一次再改。"); return; }
+                owner.SetModCatFor(g);
+                slotOfFile.Clear();
+                RefreshPage();
+            };
             lblPrevHead.Text = Lang.S("预览图");
             lblInfoHead.Text = Lang.S("mod 详情");
             foreach (Label head in new Label[] { lblPrevHead, lblInfoHead })
@@ -141,7 +157,7 @@ namespace Installer
                 head.AutoSize = false;
                 right.Controls.Add(head);
             }
-            right.Controls.AddRange(new Control[] { lblTitle, lblMeta, lblState, lblPath, bar, lblProgLeft, lblProgRight, btnAgain, btnPause, btnCancel, btnLocate, btnDelete });
+            right.Controls.AddRange(new Control[] { lblTitle, lblMeta, lblState, lblPath, bar, lblProgLeft, lblProgRight, btnAgain, btnPause, btnCancel, btnLocate, btnSlot, btnDelete });
             Controls.Add(right);
 
             lblStatus.ForeColor = Theme.Ink3;
@@ -219,6 +235,24 @@ namespace Installer
             rows.Invalidate();
         }
 
+        /// <summary>这条下载记录归在树的哪个位置（"大类 › 小类 › 位置"）；没归上返回空串。</summary>
+        private string SlotTextOf(WsDownload d)
+        {
+            string fn = d != null && d.Path.Length > 0 ? Path.GetFileName(d.Path) : "";
+            if (fn.Length == 0) return "";
+            string v;
+            if (slotOfFile.TryGetValue(fn, out v)) return v;
+            v = "";
+            try
+            {
+                ModGroup g = owner.GroupOfFile(fn);
+                if (g != null) v = owner.SlotPathOf(g);
+            }
+            catch { }
+            slotOfFile[fn] = v;
+            return v;
+        }
+
         private int ClampScroll(int v)
         {
             int max = Math.Max(0, totalHeight - rows.Height);
@@ -248,6 +282,7 @@ namespace Installer
         /// </summary>
         private void BuildRows()
         {
+            slotOfFile.Clear();          // 树重扫过 / 位置改过，位置名要重算
             Dictionary<string, WsDownload> byId = new Dictionary<string, WsDownload>(StringComparer.Ordinal);
             foreach (WsDownload d in data) byId[d.Id] = d;
             List<WsDownload> order = new List<WsDownload>();
@@ -402,7 +437,9 @@ namespace Installer
                 string title = (levelOf[i] == 1 ? "└ 配套 · " : "") + (Favorites.Has(d.Id) ? "★ " : "") + (d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id));
                 TextRenderer.DrawText(g, title, Theme.UI, new Rectangle(cx, y + S(8), avail, S(20)), Theme.Ink,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                string meta = d.SizeText + " · " + MetaText(st, d) + WorkshopDownloads.ParentText(d.Id);
+                string slotTxt = SlotTextOf(d);
+                string meta = d.SizeText + " · " + MetaText(st, d) + WorkshopDownloads.ParentText(d.Id)
+                    + " · " + Lang.S("位置") + " " + (slotTxt.Length > 0 ? slotTxt : Lang.S("未归类"));
                 TextRenderer.DrawText(g, meta, Theme.UISmall, new Rectangle(cx, y + S(27), avail, S(16)), Theme.Ink3,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 if (d.Running || d.Paused)
@@ -624,7 +661,14 @@ namespace Installer
             btnCancel.Visible = down;
             btnLocate.Visible = onDisk;
             btnDelete.Visible = onDisk;
-            foreach (FlatButton b in new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnDelete })
+            // 能在这条记录对应的库里找到那一组，才给「改位置」
+            bool hasGroup = false;
+            if (has && sel.Path.Length > 0)
+            {
+                try { hasGroup = owner.GroupOfFile(Path.GetFileName(sel.Path)) != null; } catch { }
+            }
+            btnSlot.Visible = hasGroup;
+            foreach (FlatButton b in new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnSlot, btnDelete })
                 b.Enabled = b.Visible;
             LayoutButtons();
         }
@@ -633,8 +677,8 @@ namespace Installer
         private void LayoutButtons()
         {
             if (btnInnerW <= 0) return;
-            FlatButton[] bs = new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnDelete };
-            int[] ws = new int[] { 96, 80, 90, 112, 96 };
+            FlatButton[] bs = new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnSlot, btnDelete };
+            int[] ws = new int[] { 96, 80, 90, 112, 88, 96 };
             int rightEdge = S(12) + btnInnerW;
             int x = S(12), y = btnRowY, h = S(30);
             for (int i = 0; i < bs.Length; i++)
