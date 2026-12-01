@@ -791,7 +791,7 @@ namespace Installer
                 Native.DarkControl(root.Handle, true);
                 if (root is TextBox)
                 {
-                    SetEdge(root, InputEdgeIdle);            // 换主题后边线跟着换色
+                    if (!NoEdgeSet.Contains(root)) SetEdge(root, InputEdgeIdle);   // 换主题后边线跟着换色
                     Native.DarkScroll(root.Handle, true);   // 多行正文框的竖滚动条
                 }
                 if (root is RichTextBox)
@@ -954,9 +954,20 @@ namespace Installer
                 base.WndProc(ref m);
                 if (m.Msg == 0x000F)        // WM_PAINT：控件自己画完，再补一道边
                 {
+                    // 2026-12-02：有的输入框自带自绘外框（搜索框就是），这里再补一道方边就成双线了
+                    if (Owner != null && NoEdgeSet.Contains(Owner)) return;
                     try { Native.ComboFrame(Handle, Edge); } catch { }
                 }
             }
+        }
+
+        // 明确声明「外框我自己画」的控件：不再给它补方边
+        static readonly HashSet<Control> NoEdgeSet = new HashSet<Control>();
+
+        /// <summary>外框由调用方自己绘制的输入框，登记后不再由主题补方边（否则一道圆角 + 一道方角重叠）。</summary>
+        public static void NoEdge(Control c)
+        {
+            if (c != null) NoEdgeSet.Add(c);
         }
 
         static readonly ConditionalWeakTable<Control, EdgeHook> edgeHooks =

@@ -4570,19 +4570,14 @@ namespace Installer
                     if (whole - recH < Dpi.S(60)) { recPanel.Visible = false; }   // 列太矮就整块让给候选
                     else
                     {
-                        // 推荐区**贴列底**：行数封顶 4 行，多出来的高度全给候选列表。
-                        // 以前是「列表按内容收高 + 推荐区紧跟其后」，于是推荐区下方留一大块空地
-                        // （2026-11-26 用户两次提这一点）。
-                        // 2026-12-02 审计：这里原来一律「推荐区贴列底、列表让到最后 120px」，
-                        // 结果 1120 宽下三条候选只露得出两条半，第三条的副行被推荐区标题压住。
-                        // 修根因：listWant 用错了行高（见上），candH 已经是「放得下就全给列表」的结果。
-                        // 列表按内容收高（candH），推荐区紧跟其后往上贴，剩下的高度全给推荐：
-                        // 以前固定「推荐贴列底」，列表只剩 120px，三条候选要滚，第三条还被标题压住。
-                        lv.Height = Math.Max(Dpi.S(100), Math.Min(candH, bottom - lv.Top - Dpi.S(120) - Dpi.S(6)));
-                        int recTop = lv.Top + lv.Height + Dpi.S(6);
-                        int recH2 = Math.Min(recH, Math.Max(Dpi.S(40), bottom - recTop));
-                        recH = recH2;
-                        recPanel.SetBounds(lv.Left, recTop, lv.Width, recH2);
+                        // 2026-12-02 用户定：推荐区**贴列底**，不要因为列表短就往上提。
+                        // （上一版试过「列表按内容收高、推荐紧跟其后」，用户看图后否掉：
+                        //   推荐区一上提，下面留一大块空地，看着像没加载完。）
+                        // 这里保持原来的贴底：推荐区固定贴在列的底边，列表把它上面的空间全占掉；
+                        // 列表短的时候中间那块由「这个位置只有 N 个 MOD」的空状态补上。
+                        int recTop = Math.Max(lv.Top + Dpi.S(120), bottom - recH);
+                        lv.Height = Math.Max(Dpi.S(100), recTop - lv.Top - Dpi.S(6));
+                        recPanel.SetBounds(lv.Left, recTop, lv.Width, recH);
                         recPanel.Visible = true;
                         int sw = Dpi.S(Theme.FitW(btnRecShuffle.Text, Theme.UISmall, compact ? 76 : 64, 18));   // 「立即重试」比「换一换」长，按文字量宽
                         if (compact)
@@ -4614,9 +4609,7 @@ namespace Installer
                 if (recPanel != null && recPanel.Visible) areaBottom = Math.Min(areaBottom, recPanel.Top - Dpi.S(6));
                 areaBottom = Math.Min(areaBottom, by - Dpi.S(4));
                 int freeH = areaBottom - (lv == null ? 0 : lv.Top) - usedH;
-                // 2026-12-02：列表改成「按内容收高、推荐紧跟其后」后，空位时列表只占 140px，
-                // 原来 148 的门槛会让空状态整块不显示（自检报「空位没有显示可操作空状态」）。
-                // 空状态实际内容 28+40+14+32＝114，留 124 就够，门槛跟着放宽。
+                // 空状态实际内容 28+40+14+32＝114，留 124 就够（列表贴底版式下一般都很宽裕）。
                 bool show = lv != null && lv.Visible && freeH >= Dpi.S(124);
                 candEmpty.Visible = show;
                 if (show)

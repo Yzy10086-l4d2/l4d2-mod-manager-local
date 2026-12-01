@@ -20,6 +20,7 @@ namespace Installer
         private string appliedProfile = "";
         private Section gMod;
         private TextBox txtSearch;
+        private Panel pnlSearch;                 // 搜索框外框（圆角 6、聚焦换主色边），里面才是 TextBox
         private Panel viewHost;                  // 右栏：方案树就嵌在这里
         private Panel ctxBar;                    // 上下文条 38px：面包屑 + 计数在左，方案操作在右
         private Label lblCtx;                    // 上下文条那行字（原来画在卡片标题上）
@@ -705,8 +706,36 @@ namespace Installer
             // 搜索并进方案行：以前「方案」「搜索」各占一行，加上顶栏和卡片标题，
             // 树上面堆了四层横条。合成一行后树整整多出 48px 高度。
             Label l9 = lblSearchCap = new Label(); l9.Visible = false; l9.SetBounds(472, 36, 34, 20); Theme.Dress(l9); Controls.Add(l9);
+            // 2026-12-02 用户反馈「搜索框总是偏小、和文字尺寸不匹配」：
+            // 根因是 TextBox 自己那圈边（Theme.Dress 的 EdgeHook）画在控件矩形上，
+            // 单行 TextBox 的文字又贴顶，32 高的框里字只占上半截，看着又小又不居中对齐。
+            // 改法：外框交给一个 32 高的自绘面板（圆角 6、聚焦换主色边），
+            // 里面放一个 24 高、去掉边框的 TextBox，上下各留 4px，字就真正居中了。
+            pnlSearch = new Panel();
+            pnlSearch.BackColor = Theme.Surface;
+            pnlSearch.Paint += delegate(object s, PaintEventArgs ep)
+            {
+                Graphics g2 = ep.Graphics;
+                g2.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                bool hot = txtSearch != null && txtSearch.Focused;
+                Rectangle rr = new Rectangle(0, 0, Math.Max(1, pnlSearch.Width - 1), Math.Max(1, pnlSearch.Height - 1));
+                using (System.Drawing.Drawing2D.GraphicsPath gp = Theme.Round(rr, Dpi.S(6)))
+                {
+                    using (SolidBrush b2 = new SolidBrush(Theme.Surface)) g2.FillPath(b2, gp);
+                    using (Pen p2 = new Pen(hot ? Theme.InputEdge : Theme.InputEdgeIdle)) g2.DrawPath(p2, gp);
+                }
+            };
+            Controls.Add(pnlSearch);
+
             int searchW = Math.Max(160, rightW - 12 - 56 - 8 - 510);
-            txtSearch = new TextBox(); txtSearch.SetBounds(510, 34, searchW, 24); txtSearch.AccessibleName = "搜索 MOD";
+            txtSearch = new TextBox(); txtSearch.AccessibleName = "搜索 MOD";
+            // 不走 Theme.Dress：那套会在控件自己身上再画一圈边，和外框叠成两条线
+            txtSearch.BorderStyle = BorderStyle.None;
+            txtSearch.BackColor = Theme.Surface;
+            txtSearch.ForeColor = Theme.Ink;
+            txtSearch.Font = Theme.UI;
+            Theme.NoEdge(txtSearch);          // 外框由 pnlSearch 画，别让主题再补一道方角边
+            txtSearch.SetBounds(Dpi.S(10), Dpi.S(4), searchW - Dpi.S(20), Dpi.S(24));
             // 契约 v1：搜索框给占位提示（预览稿是「搜 MOD / 位置 / 替换内容」+ Ctrl F）
             // 契约 v1：搜索框占位提示。用覆盖在输入框上的一层 Label 做（EM_SETCUEBANNER 在
             // 自绘深色输入框上不生效，实测点了不显示）。
@@ -718,12 +747,14 @@ namespace Installer
             lblSearchHint.AutoEllipsis = true;
             lblSearchHint.TextAlign = ContentAlignment.MiddleLeft;
             lblSearchHint.Cursor = Cursors.IBeam;
+            lblSearchHint.SetBounds(Dpi.S(10), Dpi.S(4), searchW - Dpi.S(20), Dpi.S(24));
             lblSearchHint.Click += delegate { txtSearch.Focus(); };
-            Controls.Add(lblSearchHint);
+            pnlSearch.Controls.Add(lblSearchHint);
+            pnlSearch.Controls.Add(txtSearch);
             lblSearchHint.BringToFront();
             txtSearch.TextChanged += delegate { if (lblSearchHint != null) lblSearchHint.Visible = txtSearch.Visible && !txtSearch.Focused && txtSearch.Text.Length == 0; };
-            txtSearch.Enter += delegate { if (lblSearchHint != null) lblSearchHint.Visible = false; };
-            txtSearch.Leave += delegate { if (lblSearchHint != null) lblSearchHint.Visible = txtSearch.Visible && !txtSearch.Focused && txtSearch.Text.Length == 0; }; Theme.Dress(txtSearch); txtSearch.TextChanged += delegate { searchTimer.Stop(); searchTimer.Start(); }; Controls.Add(txtSearch);
+            txtSearch.Enter += delegate { if (lblSearchHint != null) lblSearchHint.Visible = false; if (pnlSearch != null) pnlSearch.Invalidate(); };
+            txtSearch.Leave += delegate { if (lblSearchHint != null) lblSearchHint.Visible = txtSearch.Visible && !txtSearch.Focused && txtSearch.Text.Length == 0; if (pnlSearch != null) pnlSearch.Invalidate(); }; txtSearch.TextChanged += delegate { searchTimer.Stop(); searchTimer.Start(); };
             tips.SetToolTip(txtSearch, Lang.S("搜名字 / 替换了什么 / 位置名。Ctrl+F 快速聚焦，Esc 清空并返回方案树。\r\n停止输入 250 ms 自动筛；点搜索结果可跳回它在树里的位置。"));
             btnClearSearch = new FlatButton(); btnClearSearch.Text = Lang.S("清空"); btnClearSearch.Plain = true; btnClearSearch.SetBounds(rightW - 68, 34, 56, 24);
             btnClearSearch.AccessibleName = "清空搜索并返回方案树";
@@ -4045,16 +4076,20 @@ namespace Installer
                     lblSearchCap.SetBounds(searchLeft - Dpi.S(40), Dpi.S(18), Dpi.S(34), Dpi.S(20));
                     lblSearchCap.Visible = searchCapVisible;
                 }
-                if (txtSearch != null)
+                if (pnlSearch != null && txtSearch != null)
                 {
                     // 2026-12-02 审计：顶栏 56 高、按钮 32 高，纵向应当统一落在 12..44。
-                    // 以前输入框是 26 高放在 18、按钮放在 16，一行里两种基线和两种高度，看着发锯齿。
-                    txtSearch.SetBounds(searchLeft, Dpi.S(12), searchW2, Theme.H);
+                    // 外框 32 高（和旁边按钮同高同基线），里面的 TextBox 24 高、居中放，
+                    // 字就不会挤在框的上半截。
+                    pnlSearch.SetBounds(searchLeft, Dpi.S(12), searchW2, Theme.H);
+                    pnlSearch.Visible = showSearch;
+                    int innerH = Dpi.S(24);
+                    txtSearch.SetBounds(Dpi.S(10), Math.Max(0, (Theme.H - innerH) / 2), Math.Max(Dpi.S(12), searchW2 - Dpi.S(20)), innerH);
                     txtSearch.Visible = showSearch;
                 }
                 if (lblSearchHint != null && txtSearch != null)
                 {
-                    lblSearchHint.SetBounds(searchLeft + Dpi.S(10), Dpi.S(12), Math.Max(Dpi.S(12), searchW2 - clearW2 - Dpi.S(14)), Theme.H);
+                    lblSearchHint.SetBounds(Dpi.S(10), Math.Max(0, (Theme.H - Dpi.S(24)) / 2), Math.Max(Dpi.S(12), searchW2 - Dpi.S(36)), Dpi.S(24));
                     lblSearchHint.Visible = showSearch && !txtSearch.Focused && txtSearch.Text.Length == 0;
                 }
                 if (btnClearSearch != null)
@@ -4250,18 +4285,20 @@ namespace Installer
                         + "px / 方案左 " + btnScheme.Left + "px");
                 }
 
-                if (searchUiVisible && txtSearch.Left < btnScheme.Right)
+                // 2026-12-02：搜索改成「外框面板 + 内嵌 TextBox」，量外框 pnlSearch 的几何；
+                // 内层 TextBox 只是外框进去 10px，用它量会把正常的内缩误判成「太窄」。
+                if (searchUiVisible && pnlSearch != null && pnlSearch.Left < btnScheme.Right)
                 { bad++; Core.Log("FAIL", tag + "搜索框压住方案选择器"); }
                 if (searchCapVisible && lblSearchCap.Left < btnScheme.Right)
                 { bad++; Core.Log("FAIL", tag + "搜索标题压住方案选择器"); }
-                if (searchUiVisible && txtSearch.Width < Dpi.S(64))
+                if (searchUiVisible && pnlSearch != null && pnlSearch.Width < Dpi.S(64))
                 { bad++; Core.Log("FAIL", tag + "搜索框窄于可用下限"); }
                 if (designW >= 800 && designW < 920 && !searchUiVisible)
                 { bad++; Core.Log("FAIL", tag + "窄窗搜索不应被隐藏"); }
-                if (designW >= 800 && designW < 920 && txtSearch.Width < Dpi.S(80))
+                if (designW >= 800 && designW < 920 && pnlSearch != null && pnlSearch.Width < Dpi.S(80))
                 { bad++; Core.Log("FAIL", tag + "窄窗搜索没有留下足够输入宽度"); }
-                if (searchUiVisible && lblSearchHint.Right > btnClearSearch.Left)
-                { bad++; Core.Log("FAIL", tag + "搜索提示压住清空按钮"); }
+                if (searchUiVisible && pnlSearch != null && pnlSearch.Right > btnClearSearch.Left + Dpi.S(2))
+                { bad++; Core.Log("FAIL", tag + "搜索框压住清空按钮"); }
 
                 // 两栏：右栏整体落在窗口里，且不压到左栏
                 if (gMod.Left < m) { bad++; Core.Log("FAIL", tag + "右栏左边距算成负数"); }
