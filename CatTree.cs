@@ -4848,7 +4848,9 @@ namespace Installer
                     {
                         int pc;
                         // 从「最新发布」里抽：换一换在最新那两页之间轮换，再打散 —— 不再给热门的同一批
-                        try { steamGot = Workshop.SearchWithAliases(recQ, recAliases, "mostrecent", pg, keyTag, 2, 1, out pc); }
+                        // 有 key 时只发一条：备选词是串行请求，一条 1~2 秒，三条就把"换一换"拖垮了
+                        string[] useAlts = Workshop.HasApiKey ? new string[0] : recAliases;
+                        try { steamGot = Workshop.SearchWithAliases(recQ, useAlts, "mostrecent", pg, keyTag, 2, 1, out pc); }
                         catch { }
                     });
                     steamTh.IsBackground = true;
@@ -4862,7 +4864,7 @@ namespace Installer
                     // 推荐区以前固定等 3.5~9 秒就判死。网页版搜索实测 4~26 秒，所以两边体验不一样。
                     // 没 key 时按最慢的那档给足 25 秒；有 key（API 1~2 秒一条）才按备选条数加。
                     int waitMs = (apiAlive || webAlive)
-                        ? (Workshop.HasApiKey ? 3500 + 1200 * Math.Min(2, recAliases.Length) : 25000)
+                        ? (Workshop.HasApiKey ? 2600 : 25000)      // 有 key 时单请求，2.6 秒足够（原 3.5s+每条 1.2s）
                         : (WsNet.SteamJustFailed ? 200 : 1500);
                     steamTh.Join(waitMs);
                 }
@@ -4893,7 +4895,7 @@ namespace Installer
                 if (got != null)
                     foreach (WsItem it in got)
                     {
-                        if (cand.Count >= 24) break;
+                        if (cand.Count >= 12) break;      // 推荐区一屏就这么多，多取只是白拉图
                         if (it == null) continue;
                         cand.Add(it);
                     }
@@ -5056,7 +5058,7 @@ namespace Installer
                             });
                         }
                         catch { try { got2.Dispose(); } catch { } return; }
-                        System.Threading.Thread.Sleep(15);     // 每张之间留一点点，出现得更像"一张张"
+                        // 不再逐张 sleep：按顺序取本来就是一张张出现，硬等只会让"换一换"更慢
                     }
                 });
                 th.IsBackground = true;

@@ -670,8 +670,9 @@ namespace Installer
             if (added) EnsureWorker();
         }
 
-        // 取图并行度：2 路。用户要"一张张出来"的观感，同时把并发压低（6 路是一次打 6 个请求）
-        private const int WorkerCount = 2;
+        // 取图并行度：4 路。2 路时一页 50 张要十几秒才补齐，看着像"只加载了 20 个"；
+        // 4 路仍按顺序一批批出现，但整页 3~4 秒能齐（2026-12-01）
+        private const int WorkerCount = 4;
         private int workers;                    // 存活的取图线程数
 
         private void EnsureWorker()

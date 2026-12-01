@@ -2725,7 +2725,7 @@ namespace Installer
             u.Append("&key=").Append(ApiKey);
             u.Append("&appid=").Append(AppId);
             u.Append("&page=").Append(page);
-            u.Append("&numperpage=").Append(Math.Min(100, Math.Max(1, 30)));
+            u.Append("&numperpage=").Append(Math.Min(100, Math.Max(1, 50)));   // 一页 50：少翻一次总比多等一次好（2026-12-01）
             u.Append("&return_short_description=true");
             u.Append("&language=schinese");                 // 作者填过中文的，直接拿中文
             u.Append("&cache_max_age_seconds=600");         // 同一分类反复刷不重复打接口
