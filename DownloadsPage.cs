@@ -126,7 +126,7 @@ namespace Installer
             lblProgRight.TextAlign = ContentAlignment.MiddleRight;
             // 这一颗是页面唯一的主操作，按设计契约「主色只用在主操作」给红底，别和三颗次要按钮长一个样
             btnAgain.Primary = true;
-            btnAgain.Text = Lang.S("重新下载"); btnAgain.Click += delegate { Redownload(); };
+            btnAgain.Text = Lang.S("重新下载"); btnAgain.Click += delegate { Redownload(true); };
             btnPause.Text = Lang.S("暂停"); btnPause.Soft = true; btnPause.Click += delegate { PauseOrResume(); };
             btnCancel.Text = Lang.S("取消下载"); btnCancel.Soft = true; btnCancel.Click += delegate { CancelTask(); };
             btnLocate.Text = Lang.S("打开文件位置"); btnLocate.Soft = true; btnLocate.Click += delegate { Locate(); };
@@ -689,7 +689,7 @@ namespace Installer
             return sb.ToString();
         }
 
-        private void Redownload()
+        private void Redownload(bool askOverwrite)
         {
             WsDownload d = Sel();
             if (d == null || d.Url.Length == 0) return;
@@ -697,6 +697,11 @@ namespace Installer
             try { dir = Workshop.DestDir(); } catch (Exception ex) { lblStatus.Text = ex.Message; return; }
             string name = Workshop.SafeFileName(d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id), d.Id);
             string dest = Path.Combine(dir, name);
+            if (askOverwrite && File.Exists(dest))
+            {
+                string askOver = "磁盘上已经有同名文件：\r\n" + name + "\r\n\r\n重新下载会覆盖它（旧的那份会被替换掉）。继续吗？";
+                if (MessageBox.Show(this, askOver, "重新下载", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+            }
             try { Workshop.CleanPartial(dest); } catch { }
             WorkshopDownloads.Begin(d.Id, d.Title, d.Url, dir);
             WsNet.DlCtl ctl = WorkshopDownloads.Ctl(d.Id);
@@ -737,7 +742,7 @@ namespace Installer
         {
             WsDownload d = Sel();
             if (d == null) return;
-            if (d.Paused) { Redownload(); return; }
+            if (d.Paused) { Redownload(false); return; }
             if (!d.Running) return;
             WorkshopDownloads.RequestPause(d.Id);
             lblStatus.Text = Lang.S("正在暂停…");
@@ -747,6 +752,8 @@ namespace Installer
         {
             WsDownload d = Sel();
             if (d == null) return;
+            string ask = "取消这次下载？\r\n\r\n本次没下完的部分会清掉，已经下好的 MOD 文件不受影响。\r\n想留着进度下次接着下，就选「否」，再点暂停。";
+            if (MessageBox.Show(this, ask, "取消下载", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
             WorkshopDownloads.RequestCancel(d.Id);
             WorkshopDownloads.Cancel(d.Id);
             lblStatus.Text = Lang.S("已取消");
