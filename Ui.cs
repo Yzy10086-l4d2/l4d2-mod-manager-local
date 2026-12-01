@@ -2543,13 +2543,50 @@ namespace Installer
                                 if (s2 != null && s2.Name == want) { slot = s2; break; }
                     }
                     if (slot != null) treeView.ChooseInSlot(slot, g);
-                    else ApplyGroupPick(g, true);
+                    else
+                    {
+                        // 2026-12-02 用户反馈「同位置两套同时开着」：位置根本没建进树时（多半是刚扫库、
+                        // 树还没跟上），旧版只把新的一套开起来，「同位置别的写成 0」这一步就丢了。
+                        // 这里按位置名把同名候选逐个关掉，再开新的一套 —— 单选语义在这儿也必须成立。
+                        int closed = CloseSameSlot(g);
+                        ApplyGroupPick(g, true);
+                        Core.Log("INFO", "下载后启用：" + g.Name + "（位置没在树里，按同名候选关掉 " + closed + " 套）");
+                        hits++;
+                        continue;
+                    }
                     hits++;
-                    Core.Log("INFO", "下载后启用：" + g.Name + (slot != null ? "（位置 " + slot.Name + "，同位置其它已关）" : "（没匹配到位置，只开这一套）"));
+                    Core.Log("INFO", "下载后启用：" + g.Name + "（位置 " + slot.Name + "，同位置其它已关）");
                 }
                 catch { }
             }
             if (hits > 0) { try { SaveChecks(); } catch { } Core.Log("OK", "新下载的 " + hits + " 套 MOD 已自动启用"); }
+        }
+
+        /// <summary>
+        /// 位置不在树里时的兜底互斥：把「替换同一个位置」的其它套逐个关掉并把它们的开关写成 0。
+        /// 地图 / 喷漆 / 前置底座这类本来就是一堆的东西不参与，免得一口气关掉别人想要的。
+        /// </summary>
+        private int CloseSameSlot(ModGroup g)
+        {
+            if (g == null) return 0;
+            string cat = g.Cat ?? "";
+            if (cat == "地图" || cat == "喷漆" || cat == Catalog.CAT_PLATFORM) return 0;
+            string want = SlotIndex.SlotNameOf(g);
+            if (want.Length == 0) return 0;
+            Dictionary<string, bool> st = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            int closed = 0;
+            foreach (ModGroup o in Catalog.Groups)
+            {
+                if (o == null || o == g) continue;
+                if (SlotIndex.SlotNameOf(o) != want) continue;
+                if (CountChecked(o) == 0) continue;      // 本来就没开着的，不用写 0
+                UncheckGroup(o);
+                closed++;
+                foreach (ModItem p in o.Parts)
+                    if (p.FromGame || p.Installed) st[p.Name] = false;
+            }
+            if (st.Count > 0) ApplySwitches(st);
+            return closed;
         }
 
         private void OpenWorkshop()
