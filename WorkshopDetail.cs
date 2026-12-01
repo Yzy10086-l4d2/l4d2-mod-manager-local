@@ -524,18 +524,28 @@ namespace Installer
 
         public static Image Load(string url, string id, int maxW, int maxH)
         {
-            return Load(url, id, maxW, maxH, false);
+            return Load(url, id, maxW, maxH, false, false);
+        }
+
+        /// <summary>
+        /// 只看本地缓存、绝不联网（没有缓存就返回 null）。给推荐墙「缓存优先」那段用：
+        /// 已经缓存的图毫秒级上墙，不用排在慢图后面干等（2026-12-02 用户反馈）。
+        /// </summary>
+        internal static Image FromCache(string id, int maxW, int maxH, bool cover)
+        {
+            return Load("", id, maxW, maxH, cover, true);
         }
 
         /// <summary>填满裁切版本：详情页横幅用（等比缩放会在两侧留大片空白）。</summary>
         public static Image LoadCover(string url, string id, int w, int h)
         {
-            return Load(url, id, w, h, true);
+            return Load(url, id, w, h, true, false);
         }
 
-        static Image Load(string url, string id, int maxW, int maxH, bool cover)
+        static Image Load(string url, string id, int maxW, int maxH, bool cover, bool cacheOnly)
         {
-            if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(id) || maxW <= 0 || maxH <= 0) return null;
+            if (string.IsNullOrEmpty(id) || maxW <= 0 || maxH <= 0) return null;
+            if (!cacheOnly && string.IsNullOrEmpty(url)) return null;
             try
             {
                 string p = CachePath(id);
@@ -547,6 +557,7 @@ namespace Installer
                 }
                 if (data == null || data.Length < 64)
                 {
+                    if (cacheOnly) return null;          // 只看缓存：这里就停，不联网
                     // 走联网层 + Steam 服务端缩放参数（避免每张缩略图都去拉几 MB 的 4K 原图）
                     // 缩略图（≤320px 那档）超时收成 8 秒：一线慢图最多挡 8 秒，别把整墙拖到 15 秒。
                     // 详情页大图仍给 15 秒（体积大，慢网下 8 秒容易误杀）。DNS 一次 4~6 秒，8 秒刚够。

@@ -5036,35 +5036,69 @@ namespace Installer
             }
             catch { }
             recGrid.SetItems(okItems, okPics);
-            // 逐张补缩略图：单线程、按墙上顺序，每回来一张就重画一次
+            // 补缩略图分两段：先把本地缓存里已经有的秒填上去，再按 3 路并发拉没缓存的。
+            // 以前是单线程严格按墙上顺序：队头一张慢图（DNS + 8 秒超时，阶梯重试还能拖更久）
+            // 会把后面二十多张明明已经缓存好的图全堵在后面 —— 用户 2026-12-02 反馈「都加载好了却排着队卡」。
             try
             {
                 List<WsItem> seq = new List<WsItem>(okItems);
                 System.Threading.Thread th = new System.Threading.Thread(delegate()
                 {
+                    int pw = Dpi.S(208), ph = Dpi.S(116);
+                    // ---- 第一段：缓存命中，本地读盘，毫秒级，不联网 ----
+                    List<WsItem> miss = new List<WsItem>();
                     foreach (WsItem one in seq)
                     {
                         if (one == null || string.IsNullOrEmpty(one.Preview)) continue;
                         Image im = null;
-                        try { im = WsThumb.LoadCover(one.Preview, one.Id, Dpi.S(208), Dpi.S(116)); } catch { }
-                        if (im == null)
-                        {
-                            // 确认取不到：整张摘掉，后面的条目顶上来（用户 2026-12-01 定的规则：
-                            // 失败就用下一个能用的替换，别留空位，也别让这一张一直扫光挡着后面）。
-                            try { BeginInvoke((MethodInvoker)delegate { recGrid.DropById(one.Id); }); } catch { }
-                            continue;
-                        }
-                        Image got2 = im;
+                        try { im = WsThumb.FromCache(one.Id, pw, ph, true); } catch { }
+                        if (im == null) { miss.Add(one); continue; }
+                        Image got0 = im;
                         try
                         {
                             BeginInvoke((MethodInvoker)delegate
                             {
-                                if (recGrid.PicOf(one) == null) recGrid.SetPicById(one.Id, got2);
-                                else got2.Dispose();
+                                if (recGrid.PicOf(one) == null) recGrid.SetPicById(one.Id, got0);
+                                else got0.Dispose();
                             });
                         }
-                        catch { try { got2.Dispose(); } catch { } return; }
-                        // 不再逐张 sleep：按顺序取本来就是一张张出现，硬等只会让"换一换"更慢
+                        catch { try { got0.Dispose(); } catch { } return; }
+                    }
+                    if (miss.Count == 0) return;
+                    // ---- 第二段：没缓存的 3 路并发，谁先回来谁先上墙 ----
+                    int lanes = Math.Min(3, miss.Count);
+                    for (int lane = 0; lane < lanes; lane++)
+                    {
+                        int myStart = lane, myStep = lanes;
+                        System.Threading.Thread w = new System.Threading.Thread(delegate()
+                        {
+                            for (int i = myStart; i < miss.Count; i += myStep)
+                            {
+                                WsItem one = miss[i];
+                                Image im = null;
+                                try { im = WsThumb.LoadCover(one.Preview, one.Id, pw, ph); } catch { }
+                                if (im == null)
+                                {
+                                    // 确认取不到：整张摘掉，后面的条目顶上来（用户 2026-12-01 定的规则：
+                                    // 失败就用下一个能用的替换，别留空位，也别让这一张一直扫光挡着后面）。
+                                    try { BeginInvoke((MethodInvoker)delegate { recGrid.DropById(one.Id); }); } catch { }
+                                    continue;
+                                }
+                                Image got2 = im;
+                                try
+                                {
+                                    BeginInvoke((MethodInvoker)delegate
+                                    {
+                                        if (recGrid.PicOf(one) == null) recGrid.SetPicById(one.Id, got2);
+                                        else got2.Dispose();
+                                    });
+                                }
+                                catch { try { got2.Dispose(); } catch { } return; }
+                            }
+                        });
+                        w.IsBackground = true;
+                        w.Priority = System.Threading.ThreadPriority.BelowNormal;
+                        w.Start();
                     }
                 });
                 th.IsBackground = true;
