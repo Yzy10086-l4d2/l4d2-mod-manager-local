@@ -1247,14 +1247,11 @@ namespace Installer
         internal void UiTestDup()
         {
             List<DupGroup> gs = ConflictCheck.DupGroups(Core.ModList);
-            List<string> others = new List<string>();
-            foreach (string m in conflictMsgs)
-                if (!m.StartsWith("体积完全相同", StringComparison.Ordinal)) others.Add(m);
             int files = 0;
             foreach (DupGroup g in gs) files += g.Items.Count;
-            Core.Log("INFO", "DUPTEST " + gs.Count + " 组 / " + files + " 个文件，其它提示 " + others.Count + " 条");
+            Core.Log("INFO", "DUPTEST " + gs.Count + " 组 / " + files + " 个文件");
             if (gs.Count == 0) { Core.Log("WARN", "DUPTEST 没有体积重复，跳过"); return; }
-            using (DupForm f = new DupForm(gs, others))
+            using (DupForm f = new DupForm(gs))
             {
                 f.StartPosition = FormStartPosition.Manual;
                 f.Location = new System.Drawing.Point(0, 0);
@@ -2937,13 +2934,14 @@ namespace Installer
             RefreshConflicts(false);
         }
 
-        // checkExisting=false：不去逐个 stat 游戏 addons 里的文件（共享盘上很贵），启动时用
+        // 参数留着是为了不改十几处调用点；里面已经不再 stat 游戏目录了
+        // （「游戏 addons 里已存在同名文件」那条 2026-12-02 删掉了，见 ConflictCheck.Run）
         private void RefreshConflicts(bool checkExisting)
         {
             string root = gameRoot.Trim();
             if (!Core.TestGame(root)) { lblConflict.Text = ""; conflictMsgs.Clear(); lblConflict.Visible = false; PlaceBrandRow(); return; }
             List<string> msgs;
-            try { msgs = ConflictCheck.Run(Core.ModList, root, checkExisting); }
+            try { msgs = ConflictCheck.Run(Core.ModList); }
             catch (Exception ex)
             {
                 // 扫库线程正好在改表：这次跳过，扫完的回调还会再来一遍
@@ -2955,49 +2953,27 @@ namespace Installer
             lblConflict.ForeColor = Theme.Warn;
             lblConflict.Visible = true;
             PlaceBrandRow();      // 提示出现 / 消失时，标题区要重新分宽度
-            // 数量 + 最多白占多少 + 一个样本 + 下一步；明细点开看，不硬塞进一行
+            // 现在只剩「体积完全相同」一种提示：数量 + 最多白占多少 + 一个样本 + 下一步
             List<DupGroup> dups = ConflictCheck.DupGroups(Core.ModList);
-            if (dups.Count > 0)
-            {
-                long waste = 0;
-                foreach (DupGroup g in dups) waste += g.Size * (g.Items.Count - 1);
-                string one = dups[0].Items[0].Name;
-                if (one.Length > 26) one = one.Substring(0, 26) + "…";
-                // 一行说完，点开看明细：以前这里带换行、高 34px，被下面的方案树压掉上半截，
-                // 屏幕上只剩半行黄字挂在「就绪」上面（用户 2026-11-24 反馈）。
-                lblConflict.Text = Lang.F("⚠ {0} 组重复 · 白占 {1} —— 点这里处理", dups.Count, Core.Human(waste));
-                if (tips != null) tips.SetToolTip(lblConflict, Lang.F("{0} 组体积完全相同，最多白占 {1}。\r\n样本：{2}\r\n点一下看清单：可以先核对内容，再决定这次不装 / 直接删掉。", dups.Count, Core.Human(waste), one));
-            }
-            else
-            {
-                lblConflict.Text = Lang.F("⚠ {0} 条提示 —— 点这里看", msgs.Count);
-                if (tips != null) tips.SetToolTip(lblConflict, "同名 / 已装等提示 " + msgs.Count + " 条，点一下看清单。");
-            }
+            if (dups.Count == 0) { lblConflict.Text = ""; lblConflict.Visible = false; PlaceBrandRow(); return; }
+            long waste = 0;
+            foreach (DupGroup g in dups) waste += g.Size * (g.Items.Count - 1);
+            string one = dups[0].Items[0].Name;
+            if (one.Length > 26) one = one.Substring(0, 26) + "…";
+            // 一行说完，点开看明细：以前这里带换行、高 34px，被下面的方案树压掉上半截，
+            // 屏幕上只剩半行黄字挂在「就绪」上面（用户 2026-11-24 反馈）。
+            lblConflict.Text = Lang.F("⚠ {0} 组重复 · 白占 {1} —— 点这里处理", dups.Count, Core.Human(waste));
+            if (tips != null) tips.SetToolTip(lblConflict, Lang.F("{0} 组体积完全相同，最多白占 {1}。\r\n样本：{2}\r\n点一下看清单：可以先核对内容，再决定这次不装 / 直接删掉。", dups.Count, Core.Human(waste), one));
             foreach (string m in msgs) Core.Log("WARN", m);
         }
 
-        // 点「N 条重复嫌疑」：不再是只读文本框 —— 每一组都能核对、能这次不装、能删
+        // 点「N 组重复」：不再是只读文本框 —— 每一组都能核对、能这次不装、能删
         private void ShowConflictDetail()
         {
             List<DupGroup> groups = ConflictCheck.DupGroups(Core.ModList);
-            List<string> others = new List<string>();
-            foreach (string m in conflictMsgs)
-                if (!m.StartsWith("体积完全相同", StringComparison.Ordinal)) others.Add(m);
+            if (groups.Count == 0) return;      // 只剩体积重复一种提示，没重复就没这个框
 
-            if (groups.Count == 0)
-            {
-                // 没有体积重复，只有同名/已装之类的提示，仍然是文本框
-                System.Text.StringBuilder sb = new System.Text.StringBuilder();
-                for (int i = 0; i < others.Count; i++) sb.AppendLine((i + 1) + ". " + others[i]);
-                sb.AppendLine();
-                sb.AppendLine("这些不是体积重复，本工具不自动处理：");
-                sb.AppendLine("· 同名文件：右键菜单「清理同名重复」可以每个名字只留第一个");
-                sb.AppendLine("· 已装文件：这个位置的文件本来就在游戏里，不用再装一次");
-                MessageBox.Show(this, sb.ToString(), "其它提示 · " + others.Count + " 条", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            using (DupForm f = new DupForm(groups, others))
+            using (DupForm f = new DupForm(groups))
             {
                 bool deleted = false;
                 f.OnDelete = delegate(ModItem m)

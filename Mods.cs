@@ -495,48 +495,22 @@ namespace Installer
         public string VerdictNote = "";
     }
 
-    // ---------- 冲突提示（只做便宜的三类） ----------
+    // ---------- 冲突提示（只报「体积完全相同」） ----------
     public static class ConflictCheck
     {
-        public static List<string> Run(List<ModItem> mods, string gameRoot)
-        {
-            return Run(mods, gameRoot, true);
-        }
-
-        // checkExisting=false 用于启动阶段：游戏目录常在网络共享上，逐个 File.Exists 很贵
-        public static List<string> Run(List<ModItem> mods, string gameRoot, bool checkExisting)
+        // 2026-12-02 用户定：其余两条都是噪音，只留体积完全相同。
+        // 「游戏 addons 里已存在 N 个同名文件」拿扫出来的已装列表去跟 addons 目录自己比，
+        // 100% 命中（N 永远等于 addons 里的 vpk 数），纯假警报，整条连 gameRoot / checkExisting
+        // 两个参数一起删了；「同名文件 N 份」同理，同名的是同一批已装包，没有「铺进去互相覆盖」这回事。
+        public static List<string> Run(List<ModItem> mods)
         {
             List<string> msgs = new List<string>();
-            Dictionary<string, List<ModItem>> byName = new Dictionary<string, List<ModItem>>(StringComparer.OrdinalIgnoreCase);
-            int already = 0;
-            string addons = Path.Combine(Path.Combine(gameRoot, "left4dead2"), "addons");
-            foreach (ModItem m in mods)
-            {
-                if (!byName.ContainsKey(m.Name)) byName[m.Name] = new List<ModItem>();
-                byName[m.Name].Add(m);
-                if (checkExisting)
-                {
-                    try { if (Directory.Exists(addons) && File.Exists(Path.Combine(addons, m.Name))) already++; } catch { }
-                }
-            }
-            foreach (KeyValuePair<string, List<ModItem>> kv in byName)
-            {
-                if (DistinctGroups(kv.Value) < 2) continue;          // 同一个套装的部件同名不算冲突
-                List<string> cats = new List<string>();
-                foreach (ModItem m in kv.Value)
-                {
-                    string pc = m.Cat + " · " + m.Sub;
-                    if (!cats.Contains(pc)) cats.Add(pc);
-                }
-                msgs.Add("同名文件 " + kv.Value.Count + " 份: " + kv.Key + "（" + string.Join("、", cats.ToArray()) + "），铺进去会互相覆盖");
-            }
             foreach (DupGroup g in DupGroups(mods))
             {
                 List<string> names = new List<string>();
                 foreach (ModItem m in g.Items) names.Add(m.Name);
                 msgs.Add("体积完全相同（可能重复）: " + string.Join("、", names.ToArray()));
             }
-            if (already > 0) msgs.Add("游戏 addons 里已存在 " + already + " 个同名文件（会被这次的覆盖）");
             return msgs;
         }
 

@@ -215,16 +215,14 @@ namespace Installer
         public Action<ModItem> OnLocate;               // 在 MOD 列表里定位
 
         private List<DupGroup> groups;
-        private List<string> others;
         private ListView lv;
         private Label status;
         private Label lblOthers;
         private long freedomBytes;
 
-        public DupForm(List<DupGroup> dupGroups, List<string> otherMsgs)
+        public DupForm(List<DupGroup> dupGroups)
         {
             groups = dupGroups;
-            others = otherMsgs == null ? new List<string>() : otherMsgs;
 
             Text = "重复嫌疑 · " + groups.Count + " 组";
             Theme.UseDpi(this);
@@ -353,9 +351,8 @@ namespace Installer
             }
             lv.EndUpdate();
 
-            lblOthers.Text = others.Count == 0
-                ? "另有同名文件 / 已装文件等提示见日志（右键菜单「清理同名重复」可批量处理同名）。"
-                : ("另外还有 " + others.Count + " 条其它提示：" + others[0] + (others.Count > 1 ? " 等" : ""));
+            // 只有体积完全相同才算重复；同名但大小不同当两个版本，不在这里报（2026-12-02 定）
+            lblOthers.Text = "判据只有一条：体积完全相同（且不是同一套 MOD 的部件）。同名但大小不同 = 两个版本，不算重复。";
 
             if (rows == 0)
             {
