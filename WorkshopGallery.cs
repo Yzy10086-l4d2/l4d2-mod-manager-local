@@ -392,11 +392,20 @@ namespace Installer
             int viewH = Parent != null ? Parent.ClientSize.Height : Height;
 
             int total = TotalCount;
+            // 严格按顺序出现：先算"第一张还没图的卡"作为前沿，前沿之后即使图到了也先不画
+            int front = 0;
+            while (front < items.Count)
+            {
+                WsItem fi = items[front];
+                if (fi == null || string.IsNullOrEmpty(fi.Preview) || ThumbOf(fi.Id) != null) { front++; continue; }
+                break;
+            }
             bool drewSk = false;      // 渐进式：整墙只留一个"下一张"骨架位（2026-12-01 用户定）
             for (int i = 0; i < total; i++)
             {
                 Rectangle r = CardRect(i);
                 if (r.Bottom < top - Dpi.S(40) || r.Top > top + viewH + Dpi.S(40)) continue;
+                if (i > front) continue;                 // 前沿之后先不画，保证一张张按顺序出现
                 if (i >= items.Count)
                 {
                     if (!drewSk) { DrawSkeletonCard(g, r, i); drewSk = true; }

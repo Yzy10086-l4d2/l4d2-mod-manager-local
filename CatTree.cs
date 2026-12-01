@@ -4577,7 +4577,7 @@ namespace Installer
                     const int pitch = 84;
                     // 空/失败态：收成一条 40px 的行（状态 + 立即重试），高度全部还给候选列表。
                     // 以前那儿是一张「工坊网页连不上」的大空卡，占了半个列表的坑。
-                    bool compact = recGrid != null && (recGrid.IsEmpty || recGrid.IsLoading);
+                    bool compact = recGrid != null && recGrid.IsEmpty;   // 加载中不再收成细条，否则骨架卡看不见
                     int candH, recH;
                     if (compact)
                     {
@@ -7909,12 +7909,24 @@ namespace Installer
             }
             if (items.Count == 0 && emptyText.Length > 0) { DrawEmpty(g); return; }
             int cap = Math.Min(items.Count, Capacity);
+            // 严格按顺序：先找第一张还没图的卡（前沿），后面就算图到了也先不画（2026-12-01）
+            int frontR = 0;
+            while (frontR < cap)
+            {
+                WsItem fi = items[frontR];
+                if (fi == null || string.IsNullOrEmpty(fi.Preview) || (frontR < pics.Count && pics[frontR] != null)) { frontR++; continue; }
+                break;
+            }
             for (int i = 0; i < cap; i++)
             {
                 Rectangle r = CardRect(i);
-                // 缩略图还没到就先不画这张卡：推荐区也是"一张张出来"，不再先铺占位
                 WsItem ri = items[i];
-                if (ri != null && !string.IsNullOrEmpty(ri.Preview) && (i >= pics.Count || pics[i] == null)) continue;
+                if (i > frontR) continue;
+                if (i == frontR && ri != null && !string.IsNullOrEmpty(ri.Preview) && (i >= pics.Count || pics[i] == null))
+                {
+                    using (SolidBrush sb = new SolidBrush(Theme.SkeletonFill)) g.FillRectangle(sb, r);   // 只留"下一张"的骨架
+                    continue;
+                }
                 bool hot = i == hover;
                 if (hot)
                     using (SolidBrush b = new SolidBrush(Theme.SurfaceAlt))
