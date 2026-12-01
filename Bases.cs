@@ -197,27 +197,29 @@ namespace Installer
     }
 
     /// <summary>
-    /// 「前置底座」窗口：左边按类型列清单（装没装、有没有新版），右边讲这条是干什么的，底下自己点下载。
-    /// 照启动项窗口的手感做（2026-12-02 用户要求：不进分类树，像启动项那样单独展示，用户自己决定下不下）。
+    /// 「前置底座」窗口：照推荐墙的样子，一条一张卡。点卡片 = 勾上（再点取消），
+    /// 底部按勾选一起下。已装 / 有新版直接画在卡上（2026-12-02 用户要求：
+    /// 「做成推荐页那个样子，每个都是一个选项卡，点击勾选」）。
     /// </summary>
     public class BaseCatalogForm : Form
     {
-        private ListView lv;
-        private Panel right;
-        private Label lblTitle, lblKind, lblNote, lblId, lblState, lblFoot;
-        private FlatButton btnGet, btnGetAll, btnCheck, btnOpen;
+        private ScrollHost host = new ScrollHost();
+        private WsCardGrid grid = new WsCardGrid();
+        private FlatButton btnGet, btnAll, btnClear, btnCheck;
+        private Label hint, foot;
         private System.Windows.Forms.Timer tick;
-        private MainForm owner;
-        private int hover = -1;
+
+        private List<WsItem> items = new List<WsItem>();
+        private Dictionary<string, BaseItem> byId = new Dictionary<string, BaseItem>(StringComparer.Ordinal);
+
         private static int S(int v) { return Dpi.S(v); }
 
         public BaseCatalogForm(MainForm ownerUi)
         {
-            owner = ownerUi;
             Text = "前置底座";
             Theme.UseDpi(this);
-            ClientSize = Dpi.Sz(920, 620);
-            MinimumSize = Dpi.Sz(820, 560);
+            ClientSize = Dpi.Sz(980, 700);
+            MinimumSize = Dpi.Sz(760, 560);
             Font = Theme.UI;
             BackColor = Theme.Bg;
             StartPosition = FormStartPosition.CenterParent;
@@ -227,232 +229,214 @@ namespace Installer
             ShowInTaskbar = false;
             Theme.DressForm(this);
 
-            Label hint = new Label();
+            hint = new Label();
             hint.SetBounds(S(16), S(12), ClientSize.Width - S(70), S(20));
             hint.Font = Theme.UISmall;
             hint.ForeColor = Theme.Ink2;
-            hint.Text = "这些是给别的 MOD 垫底的前置，自己不会替换游戏里的任何东西。装哪个自己勾，不装也行。";
+            hint.Text = "这些是给别的 MOD 垫底的前置，自己不替换游戏里的任何东西。点卡片勾上，底下一起下；不装也行。";
             Controls.Add(hint);
 
-            lv = new ListView();
-            lv.SetBounds(S(16), S(38), S(430), S(470));
-            lv.View = View.Details;
-            lv.FullRowSelect = true;
-            lv.MultiSelect = false;
-            lv.HideSelection = false;
-            lv.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-            lv.Font = Theme.UISmall;
-            lv.BackColor = Theme.Surface;
-            lv.ForeColor = Theme.Ink;
-            Theme.Dress(lv);
-            lv.Columns.Add("名称", S(300));
-            lv.Columns.Add("状态", S(104));
-            foreach (string k in Bases.Kinds)
+            host.BackColor = Theme.Bg;
+            host.SetBounds(S(10), S(38), ClientSize.Width - S(20), ClientSize.Height - S(38) - S(104));
+            Controls.Add(host);
+
+            grid.CheckMode = true;
+            grid.BackColor = Theme.Bg;
+            grid.CheckChanged += delegate(WsItem it) { UpdateFoot(); };
+            grid.MouseMove += delegate(object s, MouseEventArgs e)
             {
-                ListViewGroup g = new ListViewGroup(k);
-                lv.Groups.Add(g);
-            }
-            Controls.Add(lv);
+                WsItem hi = grid.At(e.Location);
+                if (hi == null) { FootStat(); return; }
+                BaseItem b;
+                if (byId.TryGetValue(hi.Id, out b) && b.Note.Length > 0) foot.Text = b.Note;
+            };
+            grid.MouseLeave += delegate { FootStat(); };
+            host.Attach(grid);
 
-            right = new Panel();
-            right.SetBounds(S(458), S(38), S(446), S(470));
-            right.BackColor = Theme.Surface;
-            right.BorderStyle = BorderStyle.FixedSingle;
-            Controls.Add(right);
-
-            lblTitle = new Label();
-            lblTitle.SetBounds(S(14), S(12), S(418), S(44));
-            lblTitle.Font = Theme.UIBold;
-            lblTitle.ForeColor = Theme.Ink;
-            right.Controls.Add(lblTitle);
-
-            lblKind = new Label();
-            lblKind.SetBounds(S(14), S(58), S(418), S(20));
-            lblKind.Font = Theme.UISmall;
-            lblKind.ForeColor = Theme.Ink2;
-            right.Controls.Add(lblKind);
-
-            lblNote = new Label();
-            lblNote.SetBounds(S(14), S(84), S(418), S(150));
-            lblNote.Font = Theme.UI;
-            lblNote.ForeColor = Theme.Ink2;
-            right.Controls.Add(lblNote);
-
-            lblId = new Label();
-            lblId.SetBounds(S(14), S(240), S(418), S(20));
-            lblId.Font = Theme.UISmall;
-            lblId.ForeColor = Theme.Ink3;
-            right.Controls.Add(lblId);
-
-            lblState = new Label();
-            lblState.SetBounds(S(14), S(266), S(418), S(22));
-            lblState.Font = Theme.UIBold;
-            lblState.ForeColor = Theme.Ink;
-            right.Controls.Add(lblState);
-
-            lblFoot = new Label();
-            lblFoot.SetBounds(S(16), S(514), S(500), S(20));
-            lblFoot.Font = Theme.UISmall;
-            lblFoot.ForeColor = Theme.Ink3;
-            Controls.Add(lblFoot);
+            foot = new Label();
+            foot.SetBounds(S(16), ClientSize.Height - S(26), ClientSize.Width - S(32), S(18));
+            foot.Font = Theme.UISmall;
+            foot.ForeColor = Theme.Ink3;
+            Controls.Add(foot);
 
             btnGet = new FlatButton();
-            btnGet.SetBounds(S(16), S(540), S(120), S(Theme.H));
-            btnGet.Text = "下载这一条";
-            btnGet.Click += delegate { DownloadSelected(); };
+            btnGet.SetBounds(S(16), ClientSize.Height - S(64), S(150), S(Theme.H));
+            btnGet.Text = "下载勾选的";
+            btnGet.Click += delegate { DownloadChecked(); };
             Controls.Add(btnGet);
 
-            btnGetAll = new FlatButton();
-            btnGetAll.SetBounds(S(146), S(540), S(150), S(Theme.H));
-            btnGetAll.Text = "下载全部没装的";
-            btnGetAll.Click += delegate { DownloadAll(); };
-            Controls.Add(btnGetAll);
+            btnAll = new FlatButton();
+            btnAll.SetBounds(S(176), ClientSize.Height - S(64), S(150), S(Theme.H));
+            btnAll.Text = "全选没装的";
+            btnAll.Click += delegate { CheckAllMissing(); };
+            Controls.Add(btnAll);
+
+            btnClear = new FlatButton();
+            btnClear.SetBounds(S(336), ClientSize.Height - S(64), S(110), S(Theme.H));
+            btnClear.Text = "清空勾选";
+            btnClear.Click += delegate { grid.CheckedIds.Clear(); grid.Invalidate(); UpdateFoot(); };
+            Controls.Add(btnClear);
 
             btnCheck = new FlatButton();
-            btnCheck.SetBounds(S(306), S(540), S(120), S(Theme.H));
+            btnCheck.SetBounds(S(456), ClientSize.Height - S(64), S(120), S(Theme.H));
             btnCheck.Text = "检查更新";
             btnCheck.Click += delegate { CheckUpdates(); };
             Controls.Add(btnCheck);
 
-            btnOpen = new FlatButton();
-            btnOpen.SetBounds(S(436), S(540), S(120), S(Theme.H));
-            btnOpen.Text = "在工坊查看";
-            btnOpen.Click += delegate { OpenSelected(); };
-            Controls.Add(btnOpen);
+            LoadItems();
+            SyncStatus();
+            grid.ShowAll = true;         // 21 条一次全上墙，封面到了再逐张补
+            grid.SetItems(items);
+            host.Relayout();
+            UpdateFoot();
 
-            lv.SelectedIndexChanged += delegate
-            {
-                hover = lv.SelectedIndices.Count > 0 ? lv.SelectedIndices[0] : -1;
-                ShowDetail();
-            };
-            lv.MouseMove += delegate(object s2, MouseEventArgs e2)
-            {
-                ListViewItem hit = lv.GetItemAt(e2.X, e2.Y);
-                if (hit == null || hit.Index == hover) return;
-                hover = hit.Index;
-                if (!hit.Selected) hit.Selected = true;
-            };
-
-            BuildRows();
-
-            // 下载是后台线程：状态得自己跟着刷新，不然「已安装」要等重开窗口
             tick = new System.Windows.Forms.Timer();
-            tick.Interval = 800;
-            tick.Tick += delegate { RefreshStates(); };
+            tick.Interval = 900;
+            tick.Tick += delegate { SyncStatus(); grid.Invalidate(); };
             tick.Start();
-
             FormClosed += delegate { if (tick != null) { tick.Stop(); tick.Dispose(); } };
 
-            if (lv.Items.Count > 0) lv.Items[0].Selected = true;
+            LoadThumbs();
             CheckUpdates();
         }
 
-        private void BuildRows()
+        private void LoadItems()
         {
-            lv.BeginUpdate();
-            lv.Items.Clear();
             foreach (BaseItem b in Bases.Known)
             {
-                ListViewItem it = new ListViewItem(b.Title);
-                it.Tag = b;
-                it.SubItems.Add(Bases.StatusOf(b));
-                ListViewGroup grp = null;
-                foreach (ListViewGroup g in lv.Groups)
-                    if (g.Header == b.Kind) { grp = g; break; }
-                if (grp != null) it.Group = grp;
-                lv.Items.Add(it);
+                WsItem it = new WsItem();
+                it.Id = b.Id;
+                it.Title = b.Title;
+                it.Size = (long)(b.Mb * 1024 * 1024);
+                it.Tags = b.Kind;
+                items.Add(it);
+                byId[b.Id] = b;
             }
-            lv.EndUpdate();
-            lblFoot.Text = "共 " + Bases.Known.Length + " 条；已装 " + CountInstalled() + " 条。清单随版本更新，不是工坊全集。";
         }
 
-        private int CountInstalled()
+        /// <summary>把「装没装 / 有没有新版」同步到卡片墙的标记集合。</summary>
+        private void SyncStatus()
         {
-            int n = 0;
-            foreach (BaseItem b in Bases.Known) if (Bases.Installed(b)) n++;
-            return n;
-        }
-
-        private void RefreshStates()
-        {
-            if (lv == null || lv.Items.Count == 0) return;
-            foreach (ListViewItem it in lv.Items)
-            {
-                BaseItem b = it.Tag as BaseItem;
-                if (b == null) continue;
-                string now = Bases.StatusOf(b);
-                if (it.SubItems.Count > 1 && it.SubItems[1].Text != now) it.SubItems[1].Text = now;
-            }
-            if (lblFoot != null)
-                lblFoot.Text = "共 " + Bases.Known.Length + " 条；已装 " + CountInstalled() + " 条。清单随版本更新，不是工坊全集。";
-            ShowDetail();
-        }
-
-        private BaseItem Selected()
-        {
-            if (lv.SelectedItems.Count == 0) return null;
-            return lv.SelectedItems[0].Tag as BaseItem;
-        }
-
-        private void ShowDetail()
-        {
-            BaseItem b = Selected();
-            if (b == null)
-            {
-                lblTitle.Text = "";
-                lblKind.Text = "";
-                lblNote.Text = "";
-                lblId.Text = "";
-                lblState.Text = "";
-                return;
-            }
-            lblTitle.Text = b.Title;
-            lblKind.Text = b.Kind + (b.Mb > 0 ? " · " + b.Mb.ToString("0.0") + " MB" : "");
-            lblNote.Text = b.Note;
-            lblId.Text = "工坊号 " + b.Id;
-            string st = Bases.StatusOf(b);
-            lblState.Text = st == "已安装" ? "✓ 本机已安装"
-                : st == "有更新" ? "本机已安装，工坊有新版"
-                : "本机没有";
-            btnGet.Enabled = st != "已安装";
-        }
-
-        private void DownloadSelected()
-        {
-            BaseItem b = Selected();
-            if (b == null) { lblFoot.Text = "先在左边选一条。"; return; }
-            if (Bases.StatusOf(b) == "已安装") { lblFoot.Text = "这条已经装了。"; return; }
-            string msg = Download(b);
-            if (msg.Length > 0) lblFoot.Text = msg;
-        }
-
-        private void DownloadAll()
-        {
-            int n = 0;
+            grid.DownloadedIds.Clear();
+            grid.UpdatedIds.Clear();
             foreach (BaseItem b in Bases.Known)
             {
+                string st = Bases.StatusOf(b);
+                if (st != "未安装") grid.DownloadedIds.Add(b.Id);
+                if (st == "有更新") grid.UpdatedIds.Add(b.Id);
+            }
+        }
+
+        /// <summary>底下一行常驻统计；检查更新的结果接在后面，不把条数挤掉。</summary>
+        private string StatLine(int checkedN, int canN)
+        {
+            return "共 " + Bases.Known.Length + " 条；已装 " + Bases.InstalledCount() + " 条；勾了 " + checkedN
+                 + " 条（其中可下载 " + canN + " 条）";
+        }
+
+        private void FootStat()
+        {
+            int canN = 0;
+            foreach (string id in grid.CheckedIds)
+            {
+                BaseItem b;
+                if (byId.TryGetValue(id, out b) && Bases.StatusOf(b) != "已安装") canN++;
+            }
+            foot.Text = StatLine(grid.CheckedIds.Count, canN);
+        }
+
+        private void UpdateFoot()
+        {
+            int checkedN = grid.CheckedIds.Count;
+            int canN = 0;
+            foreach (string id in grid.CheckedIds)
+            {
+                BaseItem b;
+                if (byId.TryGetValue(id, out b) && Bases.StatusOf(b) != "已安装") canN++;
+            }
+            foot.Text = StatLine(checkedN, canN);
+            btnGet.Text = canN > 0 ? ("下载勾选的（" + canN + "）") : "下载勾选的";
+            btnGet.Enabled = canN > 0;
+        }
+
+        /// <summary>后台把工坊的封面 / 订阅数补到卡片上（封面走卡片墙自己的取图队列）。</summary>
+        private void LoadThumbs()
+        {
+            Thread t = new Thread(delegate()
+            {
+                List<string> ids = new List<string>();
+                foreach (WsItem it in items) ids.Add(it.Id);
+                try
+                {
+                    List<WsItem> got = Workshop.Fetch(ids);
+                    if (got == null) return;
+                    foreach (WsItem g in got)
+                    {
+                        if (g == null) continue;
+                        foreach (WsItem it in items)
+                        {
+                            if (!string.Equals(it.Id, g.Id, StringComparison.Ordinal)) continue;
+                            it.Preview = g.Preview;
+                            it.Subs = g.Subs;
+                            break;
+                        }
+                    }
+                }
+                catch { }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate()
+                    {
+                        grid.Invalidate();
+                        grid.PrimeThumbs(items);
+                    });
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void CheckAllMissing()
+        {
+            foreach (BaseItem b in Bases.Known)
+                if (Bases.StatusOf(b) != "已安装") grid.CheckedIds.Add(b.Id);
+            grid.Invalidate();
+            UpdateFoot();
+        }
+
+        private void DownloadChecked()
+        {
+            int n = 0;
+            string last = "";
+            foreach (BaseItem b in Bases.Known)
+            {
+                if (!grid.CheckedIds.Contains(b.Id)) continue;
                 if (Bases.StatusOf(b) == "已安装") continue;
-                if (Download(b).Length == 0) n++;
+                string msg = Download(b);
+                if (msg.Length == 0) n++;
+                else last = msg;
             }
-            lblFoot.Text = "已开始 " + n + " 条下载，进度去「我的下载」里看。";
+            foot.Text = n > 0
+                ? ("已开始 " + n + " 条下载，进度去「我的下载」里看。")
+                : (last.Length > 0 ? last : "勾的这些都已经装了。");
+            grid.CheckedIds.Clear();
+            grid.Invalidate();
+            UpdateFoot();
         }
 
         /// <summary>起一条下载。成功返回空串，失败返回给用户看的话。</summary>
         private string Download(BaseItem b)
         {
-            if (WorkshopDownloads.Running(b.Id)) return "这条正在下载中。";
+            if (WorkshopDownloads.Running(b.Id)) return "「" + b.Title + "」正在下载中。";
             string dir;
             try { dir = Workshop.DestDir(); }
             catch (Exception ex) { return ex.Message; }
-            string url = "";
+            string url;
             string err = "";
-            try
-            {
-                string u = Bases.UrlOf(b, out err);
-                if (u.Length == 0) return err.Length > 0 ? err : "这条没有直链。";
-                url = u;
-            }
-            catch (Exception ex) { return ex.Message; }
+            string u = Bases.UrlOf(b, out err);
+            if (u.Length == 0) return err.Length > 0 ? err : "这条没有直链。";
+            url = u;
             try
             {
                 WorkshopDownloads.Begin(b.Id, b.Title, url, dir);
@@ -464,7 +448,7 @@ namespace Installer
         private void CheckUpdates()
         {
             btnCheck.Enabled = false;
-            lblFoot.Text = "正在问工坊有没有新版…";
+            foot.Text = "正在问工坊有没有新版…";
             Thread t = new Thread(delegate()
             {
                 string err = Bases.CheckUpdates();
@@ -473,8 +457,10 @@ namespace Installer
                     BeginInvoke((MethodInvoker)delegate()
                     {
                         btnCheck.Enabled = true;
-                        RefreshStates();
-                        lblFoot.Text = err.Length > 0 ? ("检查更新没成：" + err) : "检查完了。状态列已按工坊最新时间刷新。";
+                        SyncStatus();
+                        grid.Invalidate();
+                        FootStat();
+                        foot.Text += err.Length > 0 ? ("  ·  检查更新没成：" + err) : "  ·  已检查更新";
                     });
                 }
                 catch { }
@@ -483,12 +469,54 @@ namespace Installer
             t.Start();
         }
 
-        private void OpenSelected()
+        /// <summary>自检用：按 id 勾上（已勾的取消），截图看勾选框画得对不对。</summary>
+        internal void TestTick(string[] ids)
         {
-            BaseItem b = Selected();
-            if (b == null) return;
-            try { System.Diagnostics.Process.Start("https://steamcommunity.com/sharedfiles/filedetails/?id=" + b.Id); }
-            catch { }
+            foreach (string id in ids)
+                if (grid.CheckedIds.Contains(id)) grid.CheckedIds.Remove(id); else grid.CheckedIds.Add(id);
+            grid.Invalidate();
+            UpdateFoot();
+        }
+
+        internal int CheckedCountForTest { get { return grid.CheckedIds.Count; } }
+        internal int ItemCountForTest { get { return grid.Items.Count; } }
+
+        /// <summary>自检用：墙上有几条填了封面地址（0 说明工坊数据没回来或被清空）。</summary>
+        internal int PreviewCountForTest
+        {
+            get
+            {
+                int n = 0;
+                foreach (WsItem it in items) if (it.Preview.Length > 0) n++;
+                return n;
+            }
+        }
+
+        /// <summary>自检用：把第一张卡的中心点交给卡片墙做命中测试，返回命中的标题（没中就返回空）。</summary>
+        internal string ProbeFirstCard()
+        {
+            WsItem it = grid.At(new Point(Dpi.S(110), Dpi.S(100)));
+            return it == null ? "" : it.Title;
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (host != null && hint != null)
+            {
+                host.SetBounds(S(10), S(38), ClientSize.Width - S(20), ClientSize.Height - S(38) - S(104));
+                hint.Width = ClientSize.Width - S(70);
+            }
+            if (foot != null)
+            {
+                foot.Top = ClientSize.Height - S(26);
+                foot.Width = ClientSize.Width - S(32);
+            }
+            if (btnGet != null)
+            {
+                int y = ClientSize.Height - S(72);
+                btnGet.Top = y; btnAll.Top = y; btnClear.Top = y; btnCheck.Top = y;
+            }
         }
 
         protected override void WndProc(ref Message m)

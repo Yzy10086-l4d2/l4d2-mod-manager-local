@@ -1143,6 +1143,17 @@ namespace Installer
             for (int i = 0; i < c.Controls.Count; i++) DumpNativeColors(sb, c.Controls[i], pad);
         }
 
+        /// <summary>抓窗口所在的真实屏幕像素（PrintWindow 偶尔抓到旧表面，判疑难时用它对照）。</summary>
+        private void ShotCopy(Form f, string name)
+        {
+            using (Bitmap b = new Bitmap(f.Width, f.Height))
+            {
+                Point tl = f.PointToScreen(Point.Empty);
+                using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(tl, Point.Empty, b.Size);
+                b.Save(System.IO.Path.Combine(Core.LogDir, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+
         private void Shot(string tag)
         {
             Rectangle r = Bounds;
@@ -1181,11 +1192,19 @@ namespace Installer
             {
                 bf.StartPosition = FormStartPosition.Manual;
                 bf.Location = new System.Drawing.Point(0, 0);
+                bf.TopMost = true;
                 bf.Show();
                 Application.DoEvents();
                 System.Threading.Thread.Sleep(2000);
                 Application.DoEvents();
                 Shot(bf, "bases");
+                Core.Log("INFO", "BASESTEST 墙上 " + bf.ItemCountForTest + " 张，首卡命中「" + bf.ProbeFirstCard() + "」");
+                bf.TestTick(new string[] { "3062523298", "2121557118" });
+                Core.Log("INFO", "BASESTEST 勾选后 " + bf.CheckedCountForTest + " 条");
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(300);
+                Application.DoEvents();
+                ShotCopy(bf, "bases-checked");
                 bf.Close();
             }
         }

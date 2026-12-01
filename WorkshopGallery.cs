@@ -53,6 +53,15 @@ namespace Installer
         /// <summary>样例模式：不联网，用代码画的色块占位，截图自检才能看出卡片排得对不对。</summary>
         public bool SampleMode;
 
+        // ---- 勾选模式（前置底座窗口用，2026-12-02）：点卡片 = 勾上/取消，不触发 Activated ----
+        public bool CheckMode;
+        public readonly HashSet<string> CheckedIds = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>卡上标「有新版」的 id（只有检查更新真查出更新的才进来）。</summary>
+        public readonly HashSet<string> UpdatedIds = new HashSet<string>(StringComparer.Ordinal);
+        public event Action<WsItem> CheckChanged;
+        /// <summary>全部一次上墙：不等封面一张张到位（前置底座那种以文字为主的墙用）。</summary>
+        public bool ShowAll;
+
         /// <summary>骨架屏：>0 时在真实卡片后面铺这么多张占位卡（搜索中 / 翻页中）。</summary>
         public int SkeletonCount;
         private bool skeletonFit;       // true = 按视口铺满模式：窗口尺寸变了要重算，否则会空出一截
@@ -368,7 +377,25 @@ namespace Installer
                 return;
             }
             int hit = HitTest(e.Location);
+            if (CheckMode)
+            {
+                if (hit >= 0)
+                {
+                    string id = items[hit].Id;
+                    if (CheckedIds.Contains(id)) CheckedIds.Remove(id); else CheckedIds.Add(id);
+                    Invalidate();
+                    if (CheckChanged != null) CheckChanged(items[hit]);
+                }
+                return;
+            }
             if (hit >= 0 && Activated != null) Activated(items[hit]);
+        }
+
+        /// <summary>这点上是哪张卡（不在卡上返回 null）。给外部做悬停提示用。</summary>
+        public WsItem At(Point p)
+        {
+            int i = HitTest(p);
+            return i >= 0 ? items[i] : null;
         }
 
         private int HitTest(Point p)
@@ -393,7 +420,7 @@ namespace Installer
 
             int total = TotalCount;
             // 严格按顺序出现：先算"第一张还没图的卡"作为前沿，前沿之后即使图到了也先不画
-            int front = 0;
+            int front = ShowAll ? total : 0;
             while (front < items.Count)
             {
                 WsItem fi = items[front];
@@ -413,7 +440,7 @@ namespace Installer
                 }
                 {
                     WsItem it0 = items[i];
-                    bool ready0 = it0 == null || string.IsNullOrEmpty(it0.Preview) || ThumbOf(it0.Id) != null;
+                    bool ready0 = ShowAll || it0 == null || string.IsNullOrEmpty(it0.Preview) || ThumbOf(it0.Id) != null;
                     if (!ready0)
                     {
                         if (!drewSk) { DrawSkeletonCard(g, r, i); drewSk = true; }
@@ -647,10 +674,28 @@ namespace Installer
             if (meta.Length == 0) meta = it.IsCollection ? "合集" : "ID " + it.Id;
             bool owned = DownloadedIds.Contains(it.Id);
             if (owned) meta += (meta.Length > 0 ? "  ·  " : "") + "已下载";
+            if (UpdatedIds.Contains(it.Id)) meta += (meta.Length > 0 ? "  ·  " : "") + "有新版";
             TextRenderer.DrawText(g, meta, Theme.UISmall,
                 new Rectangle(Dpi.S(10), tr.Bottom, w - Dpi.S(20), Dpi.S(16)),
                 owned ? Theme.Ok : Theme.Ink3,
                 TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+
+            // 勾选框：右上角一颗圆角小方块，点了就填色 + 打勾
+            if (CheckMode)
+            {
+                Rectangle cb = new Rectangle(w - Dpi.S(34), Dpi.S(10), Dpi.S(24), Dpi.S(24));
+                bool on = CheckedIds.Contains(it.Id);
+                using (GraphicsPath cp = Theme.Round(cb, Dpi.S(5)))
+                {
+                    using (SolidBrush fb = new SolidBrush(on ? Theme.Ok : Color.FromArgb(215, Theme.Surface)))
+                        g.FillPath(fb, cp);
+                    using (Pen pen = new Pen(on ? Theme.Ok : Theme.Ink3, 1))
+                        g.DrawPath(pen, cp);
+                }
+                if (on)
+                    TextRenderer.DrawText(g, "✓", Theme.UIBold, cb, Color.White,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
         }
 
         /// <summary>取已缓存的缩略图；没有返回 null。锁住读，避免撞上后台线程正在写。</summary>
