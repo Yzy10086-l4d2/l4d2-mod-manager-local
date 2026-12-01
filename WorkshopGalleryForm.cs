@@ -860,8 +860,8 @@ namespace Installer
                     if (fresh.Count == 0) return;
                     prefetched = fresh;
                     prefetchedPage = p;
-                    grid.PrimeThumbs(fresh);                       // 缩略图也提前下好
-                    Core.Log("INFO", "画廊：预扫第 " + p + " 页完成（" + fresh.Count + " 个，缩略图已预热）");
+                    // 只备数据，不再预热缩略图：翻页时再按顺序一张张取，别一次打几十个图片请求
+                    Core.Log("INFO", "画廊：预扫第 " + p + " 页完成（" + fresh.Count + " 个，仅数据）");
                 });
             });
             t.IsBackground = true;

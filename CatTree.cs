@@ -4887,29 +4887,18 @@ namespace Installer
                     foreach (WsItem it0 in got) if (it0 != null) recShown.Add(it0.Id ?? "");
                     if (recShown.Count > 400) recShown.Clear();     // 记得太多就整批忘掉，别无限涨
                 }
-                // 缩略图并发取（6 路）：单线程下 8 张图就是 8 个往返
+                // 推荐卡不再"先把 24 张图并发取完再上墙"：先把卡片摆出来，缩略图随后按顺序一张张补，
+                // 观感是从第一张开始逐个出现，而不是等一大片（2026-12-01 用户要求）。
                 List<WsItem> cand = new List<WsItem>();
                 if (got != null)
                     foreach (WsItem it in got)
                     {
                         if (cand.Count >= 24) break;
-                        if (it == null || string.IsNullOrEmpty(it.Preview)) continue;
+                        if (it == null) continue;
                         cand.Add(it);
                     }
-                Image[] arr = new Image[cand.Count];
-                System.Threading.Tasks.Parallel.For(0, cand.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 6 },
-                    delegate(int i)
-                    {
-                        try { arr[i] = WsThumb.LoadCover(cand[i].Preview, cand[i].Id, tw, th); } catch { }
-                    });
-                // 缩略图失败只让那张卡少张图，不能把条目整个丢掉：
-                // 以前图全挂时 pics 为空 → 显示「没搜到」，用户只能反复点重试（图片 CDN 抖一下就这样）。
                 List<Image> pics = new List<Image>();
-                if (got != null && cand.Count > 0)
-                {
-                    got = new List<WsItem>(cand);
-                    for (int i = 0; i < cand.Count; i++) pics.Add(arr[i]);   // null 也放：RecGrid 画的时候会跳过
-                }
+                if (got != null && cand.Count > 0) got = new List<WsItem>(cand);
                 try
                 {
                     BeginInvoke((MethodInvoker)delegate
@@ -5045,6 +5034,36 @@ namespace Installer
             }
             catch { }
             recGrid.SetItems(okItems, okPics);
+            // 逐张补缩略图：单线程、按墙上顺序，每回来一张就重画一次
+            try
+            {
+                List<WsItem> seq = new List<WsItem>(okItems);
+                System.Threading.Thread th = new System.Threading.Thread(delegate()
+                {
+                    foreach (WsItem one in seq)
+                    {
+                        if (one == null || string.IsNullOrEmpty(one.Preview)) continue;
+                        Image im = null;
+                        try { im = WsThumb.LoadCover(one.Preview, one.Id, Dpi.S(208), Dpi.S(116)); } catch { }
+                        if (im == null) continue;
+                        Image got2 = im;
+                        try
+                        {
+                            BeginInvoke((MethodInvoker)delegate
+                            {
+                                if (recGrid.PicOf(one) == null) recGrid.SetPicById(one.Id, got2);
+                                else got2.Dispose();
+                            });
+                        }
+                        catch { try { got2.Dispose(); } catch { } return; }
+                        System.Threading.Thread.Sleep(15);     // 每张之间留一点点，出现得更像"一张张"
+                    }
+                });
+                th.IsBackground = true;
+                th.Priority = System.Threading.ThreadPriority.BelowNormal;
+                th.Start();
+            }
+            catch { }
             bool fromGb = false;
             foreach (WsItem oi in okItems) { if (oi.Id.StartsWith("gb", StringComparison.Ordinal)) { fromGb = true; break; } }
             bool noKey = !Workshop.HasApiKey;
@@ -7820,6 +7839,19 @@ namespace Installer
             return i >= 0 && i < pics.Count ? pics[i] : null;
         }
 
+        /// <summary>逐张补图：按 Id 找到卡片把图放进去（找不到就丢掉这张图）。</summary>
+        public void SetPicById(string id, Image img)
+        {
+            int idx = -1;
+            for (int i = 0; i < items.Count; i++) if (items[i] != null && items[i].Id == id) { idx = i; break; }
+            if (idx < 0) { try { if (img != null) img.Dispose(); } catch { } return; }
+            while (pics.Count < items.Count) pics.Add(null);
+            Image old = pics[idx];
+            pics[idx] = img;
+            if (old != null && !ReferenceEquals(old, img)) { try { old.Dispose(); } catch { } }
+            Invalidate();
+        }
+
         private Rectangle CardRect(int i)
         {
             int cols = Math.Max(1, Cols);
@@ -7877,6 +7909,9 @@ namespace Installer
             for (int i = 0; i < cap; i++)
             {
                 Rectangle r = CardRect(i);
+                // 缩略图还没到就先不画这张卡：推荐区也是"一张张出来"，不再先铺占位
+                WsItem ri = items[i];
+                if (ri != null && !string.IsNullOrEmpty(ri.Preview) && (i >= pics.Count || pics[i] == null)) continue;
                 bool hot = i == hover;
                 if (hot)
                     using (SolidBrush b = new SolidBrush(Theme.SurfaceAlt))

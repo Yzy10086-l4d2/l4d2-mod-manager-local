@@ -390,7 +390,13 @@ namespace Installer
                 Rectangle r = CardRect(i);
                 if (r.Bottom < top - Dpi.S(40) || r.Top > top + viewH + Dpi.S(40)) continue;
                 if (i >= items.Count) DrawSkeletonCard(g, r, i);
-                else DrawCard(g, i, r);
+                else
+                {
+                    // 缩略图还没到的卡片这一帧先不画：翻页时从第一张开始按顺序出现，
+                    // 而不是先铺一墙占位图再一张张换（2026-12-01 用户要求）
+                    WsItem it0 = items[i];
+                    if (it0 == null || string.IsNullOrEmpty(it0.Preview) || ThumbOf(it0.Id) != null) DrawCard(g, i, r);
+                }
             }
 
             if (items.Count == 0 && SkeletonCount == 0 && EmptyText.Length > 0) DrawEmpty(g, top, viewH);
@@ -605,7 +611,8 @@ namespace Installer
             if (added) EnsureWorker();
         }
 
-        private const int WorkerCount = 6;      // 并行取图：30 张从 ~15 秒缩到 ~3 秒（CDN 扛得住 6 连）
+        // 取图并行度：2 路。用户要"一张张出来"的观感，同时把并发压低（6 路是一次打 6 个请求）
+        private const int WorkerCount = 2;
         private int workers;                    // 存活的取图线程数
 
         private void EnsureWorker()
