@@ -162,7 +162,9 @@ namespace Installer
             lblProgRight.TextAlign = ContentAlignment.MiddleRight;
             // 这一颗是页面唯一的主操作，按设计契约「主色只用在主操作」给红底，别和三颗次要按钮长一个样
             btnAgain.Primary = true;
-            btnAgain.Text = Lang.S("重新下载"); btnAgain.Click += delegate { Redownload(true); };
+            btnAgain.Text = Lang.S("重新下载");
+            // 完整时不重下，只报校验结果；缺件/坏包才真去重新下载（文案由 UpdateButtons 跟着状态换）
+            btnAgain.Click += delegate { if (VerifyIntact()) return; Redownload(true); };
             btnPause.Text = Lang.S("暂停"); btnPause.Soft = true; btnPause.Click += delegate { PauseOrResume(); };
             btnCancel.Text = Lang.S("取消下载"); btnCancel.Soft = true; btnCancel.Click += delegate { CancelTask(); };
             btnLocate.Text = Lang.S("打开文件位置"); btnLocate.Soft = true; btnLocate.Click += delegate { Locate(); };
@@ -720,6 +722,16 @@ namespace Installer
             bool has = sel != null;
             bool down = has && (sel.Running || sel.Paused);
             bool onDisk = has && sel.ExistsOnDisk;
+            // 2026-12-02 用户要求：文件已经下好、结构也完整时，这颗按钮不该叫「重新下载」——
+            // 点一次就是几十上百兆重下一遍，多出来的 disk 副本还会滚成「(2)(3)」。
+            // 换成「检查完整性」：点下去先校验 vpk 结构，完整就只报一句，不重下；坏了才走重下。
+            bool intact = false;
+            if (has)
+            {
+                string why0;
+                try { intact = WsState.IsIntact(sel.Path, out why0); } catch { intact = false; }
+            }
+            btnAgain.Text = intact ? Lang.S("检查完整性") : Lang.S("重新下载");
             btnAgain.Visible = has && sel.Url.Length > 0 && !(sel.Running || sel.Paused);
             btnPause.Visible = down;
             btnPause.Text = sel != null && sel.Paused ? Lang.S("继续") : Lang.S("暂停");
@@ -809,6 +821,30 @@ namespace Installer
             for (int i = 0; i < data.Count; i++)
                 sb.Append("[" + data[i].Title.Substring(0, Math.Min(10, data[i].Title.Length)) + " lv=" + levelOf[i] + " y=" + (yOf[i] - scroll) + "] ");
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// 「检查完整性」：结构完整就只报一句、不重下；缺件或坏包返回 false，交给 Redownload 去修。
+        /// 校验本身走 WsState.IsIntact（同一份文件按 路径+大小+时间 缓存，不会每次都重读 119MB 的目录表）。
+        /// </summary>
+        private bool VerifyIntact()
+        {
+            WsDownload d = Sel();
+            if (d == null) return false;
+            string why = "";
+            bool ok = false;
+            try { ok = WsState.IsIntact(d.Path, out why); } catch { ok = false; }
+            if (ok)
+            {
+                long sz = 0;
+                try { sz = new FileInfo(d.Path).Length; } catch { }
+                lblStatus.Text = Lang.S("已校验：结构完整") + (sz > 0 ? "（" + Core.Human(sz) + "）" : "")
+                    + Lang.S("，不用重新下载。");
+                return true;
+            }
+            lblStatus.Text = Lang.S("校验没通过：") + (why.Length > 0 ? why : "文件不在")
+                + Lang.S("，正在重新下载…");
+            return false;
         }
 
         private void Redownload(bool askOverwrite)

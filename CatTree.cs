@@ -1772,6 +1772,9 @@ namespace Installer
             foreach (ModGroup g in Catalog.Groups)
             {
                 if (g.Cat == "地图" || g.Cat == "喷漆") continue;
+                // 2026-12-02 用户反馈：KSEP 这类前置底座明明认出来了，却还挂在「未归类」里。
+                // 它不属于任何位置（本来就只在「前置底座」窗口里管），不进树，也不该算「没认出」。
+                if (g.Cat == Catalog.CAT_PLATFORM) continue;
                 if (placed.Contains(g)) continue;
                 unmatchedGroups.Add(g);
             }

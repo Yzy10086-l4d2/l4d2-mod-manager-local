@@ -287,6 +287,8 @@ namespace Installer
             LoadItems();
             SyncStatus();
             grid.ShowAll = true;         // 21 条一次全上墙，封面到了再逐张补
+            grid.CheckInstalled = true;  // 已装好的直接显示成勾选态（2026-12-02 用户要求）
+            grid.OwnedLabel = Lang.S("已安装");
             grid.LoadingHint = true;     // 工坊数据没回来前，没封面的先写「加载中…」
             grid.SetItems(items);
             host.Relayout();
@@ -294,7 +296,7 @@ namespace Installer
 
             tick = new System.Windows.Forms.Timer();
             tick.Interval = 900;
-            tick.Tick += delegate { SyncStatus(); grid.Invalidate(); };
+            tick.Tick += delegate { SyncStatus(); };
             tick.Start();
             FormClosed += delegate { if (tick != null) { tick.Stop(); tick.Dispose(); } };
 
@@ -327,6 +329,7 @@ namespace Installer
                 if (st != "未安装") grid.DownloadedIds.Add(b.Id);
                 if (st == "有更新") grid.UpdatedIds.Add(b.Id);
             }
+            grid.RefreshCards();     // 卡片是位图缓存，标记变了必须重铺一遍
         }
 
         /// <summary>底下一行常驻统计；检查更新的结果接在后面，不把条数挤掉。</summary>
@@ -464,7 +467,24 @@ namespace Installer
                         SyncStatus();
                         grid.Invalidate();
                         FootStat();
-                        foot.Text += err.Length > 0 ? ("  ·  检查更新没成：" + err) : "  ·  已检查更新";
+                        // 2026-12-02 用户问「检查更新真的查了已安装的前置吗」：
+                        // 查的是这 21 条的工坊 time_updated，但只有「本工具下过、有下载记录」的那几条
+                        // 才有本地时间可比。不是本工具下的（自己拷进来的）比不了版本，只能说「已安装」。
+                        // 这里把三类数直接写出来，别让人猜它到底干了什么。
+                        int inst = 0, newer = 0, unknown = 0;
+                        foreach (BaseItem b in Bases.Known)
+                        {
+                            if (Bases.StatusOf(b) == "未安装") continue;
+                            inst++;
+                            if (Bases.StatusOf(b) == "有更新") newer++;
+                            else if (Bases.LocalUpdated(b.Id) == 0) unknown++;
+                        }
+                        if (err.Length > 0)
+                            foot.Text += "  ·  检查更新没成：" + err;
+                        else
+                            foot.Text += "  ·  已问工坊 21 条；其中已装 " + inst + " 条："
+                                + (newer > 0 ? newer + " 条有新版" : "都已是新版")
+                                + (unknown > 0 ? "；" + unknown + " 条不是本工具下的，比不了版本" : "");
                     });
                 }
                 catch { }

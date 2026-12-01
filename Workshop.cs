@@ -4255,6 +4255,22 @@ namespace Installer
                 string oldStem = Path.GetFileNameWithoutExtension(dest);
                 if (File.Exists(cand))
                 {
+                    // 2026-12-02 用户反馈：同一个 MOD 反复点「重新下载」，addons 里滚出
+                    // 「xxx (2).vpk」「xxx (3).vpk」，一份 119MB 的东西占了三百多兆。
+                    // 同名 + 同大小 = 同一个包（就是它自己上次下的那份）：直接覆盖同一份，
+                    // 不再往后加编号；只有大小不同（真是另一个同名的包）才加 (2)。
+                    try
+                    {
+                        long a = new FileInfo(cand).Length, b = new FileInfo(dest).Length;
+                        if (a == b)
+                        {
+                            File.Copy(dest, cand, true);
+                            try { File.Delete(dest); } catch { }
+                            Core.Log("INFO", "WS 同名的同一份包，覆盖已有文件不加编号：" + Path.GetFileName(cand));
+                            return Path.GetFileName(cand);
+                        }
+                    }
+                    catch { }
                     string stem = Path.GetFileNameWithoutExtension(want);
                     for (int n = 2; n < 100; n++)
                     {
@@ -4494,12 +4510,22 @@ namespace Installer
                 if (r3 == null && File.Exists(v3)) Core.Log("INFO", "WS 改名：没有 addoninfo，保留原文件名");
                 else { bad++; Core.Log("FAIL", "WS 改名：没有 addoninfo 却动了文件（r3=" + r3 + "）"); }
 
+                // 同名 + 同大小 = 同一个包（用户反复点重下造成 (2)(3) 的那种）→ 覆盖同一份
                 string v4 = Path.Combine(rnDir, "另一个工坊名.vpk");
                 File.WriteAllBytes(v4, Work.BuildTinyVpk("\"AddonInfo\"\r\n{\r\n\tAddonTitle \"黑色AK103\"\r\n}\r\n", true));
                 string r4 = RenameToAddonTitle(v4);
-                if (r4 == "黑色AK103 (2).vpk" && File.Exists(Path.Combine(rnDir, "黑色AK103.vpk")))
-                    Core.Log("INFO", "WS 改名：撞名加序号 " + r4 + "，没覆盖别人");
-                else { bad++; Core.Log("FAIL", "WS 改名：撞名应得「黑色AK103 (2).vpk」，实际「" + r4 + "」"); }
+                int vpkN4 = Directory.GetFiles(rnDir, "*.vpk").Length;
+                if (r4 == "黑色AK103.vpk" && vpkN4 == 2 && File.Exists(Path.Combine(rnDir, "黑色AK103.vpk")))
+                    Core.Log("INFO", "WS 改名：同名同大小 → 覆盖原文件，没生成 (2)（r4=" + r4 + "）");
+                else { bad++; Core.Log("FAIL", "WS 改名：同名同大小应覆盖不编号，实际「" + r4 + "」，vpk 共 " + vpkN4 + " 个"); }
+
+                // 同名但大小不同 = 真是另一个同名的包 → 照旧加序号，不覆盖别人的
+                string v5 = Path.Combine(rnDir, "第三个工坊名.vpk");
+                File.WriteAllBytes(v5, Work.BuildTinyVpk("\"AddonInfo\"\r\n{\r\n\tAddonTitle \"黑色AK103\"\r\n\tAddonDesc \"" + new string('x', 4096) + "\"\r\n}\r\n", true));
+                string r5 = RenameToAddonTitle(v5);
+                if (r5 == "黑色AK103 (2).vpk" && File.Exists(Path.Combine(rnDir, "黑色AK103.vpk")))
+                    Core.Log("INFO", "WS 改名：撞名但大小不同 → 加序号 " + r5 + "，没覆盖别人");
+                else { bad++; Core.Log("FAIL", "WS 改名：大小不同的同名包应得「黑色AK103 (2).vpk」，实际「" + r5 + "」"); }
             }
             catch (Exception ex) { bad++; Core.Log("FAIL", "WS 改名自检抛异常：" + ex.Message); }
             finally { try { Directory.Delete(rnDir, true); } catch { } }

@@ -1051,7 +1051,7 @@ namespace Installer
                 if (bst.State == WsState.Downloading) { btnGet.Text = Lang.F("下载中 {0}%", bst.Pct); btnGet.Enabled = false; }
                 else if (bst.State == WsState.HasUpdate) { btnGet.Text = Lang.S("更新到新版"); btnGet.Enabled = it.Url.Length > 0; }
                 else if (bst.State == WsState.Broken || bst.State == WsState.Missing) { btnGet.Text = Lang.S("重新下载"); btnGet.Enabled = it.Url.Length > 0; }
-                else if (bst.State == WsState.Complete) { btnGet.Text = Lang.S("重新下载"); btnGet.Enabled = it.Url.Length > 0; }
+                else if (bst.State == WsState.Complete) { btnGet.Text = Lang.S("检查完整性"); btnGet.Enabled = it.Url.Length > 0 || bst.File.Length > 0; }
                 else { btnGet.Text = Lang.S("下载这个 MOD"); btnGet.Enabled = it.Url.Length > 0 && !it.IsCollection; }
             }
             catch { }
@@ -1640,6 +1640,23 @@ namespace Installer
                     return;
                 }
             if (it.Id.StartsWith("gb", StringComparison.Ordinal)) { DownloadGb(it); return; }
+
+            // 已经完整在库里：按钮叫「检查完整性」，点了只校验文件、不重下
+            // （2026-12-02 用户反馈：某个 MOD 反复点重下，addons 里滚出 (2)(3) 三份百兆副本）
+            try
+            {
+                WsState.Info st0 = WsState.Of(it.Id);
+                if (st0.State == WsState.Complete)
+                {
+                    string why0 = "";
+                    bool ok0 = WsState.IsIntact(st0.File, out why0);
+                    lblState.Text = ok0
+                        ? Lang.S("已校验：文件结构完整") + (st0.Size > 0 ? "（" + Core.Human(st0.Size) + "）" : "") + Lang.S("，不用重新下载。")
+                        : Lang.S("校验没通过：") + why0 + Lang.S("，正在重新下载…");
+                    if (ok0) return;
+                }
+            }
+            catch { }
 
             // 本机已经订阅并下好：直接复制进 addons，一个字节都不下载
             try

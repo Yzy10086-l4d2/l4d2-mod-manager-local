@@ -77,6 +77,10 @@ namespace Installer
 
         /// <summary>本地库里已经下载过的工坊 ID —— 卡片标「已下载」用，打开窗口时预扫 idmap 填进来。</summary>
         public readonly HashSet<string> DownloadedIds = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>已安装的卡片默认显示成打勾（前置底座窗用；画廊不打开它，勾框只表示用户勾选）。</summary>
+        internal bool CheckInstalled;
+        /// <summary>「已下载」角标的文案：前置底座窗改成「已安装」，别的窗照旧。</summary>
+        internal string OwnedLabel = "已下载";
 
         /// <summary>真实卡片 + 骨架卡的总数（排版和视口判断都用它）。</summary>
         private int TotalCount { get { return items.Count + SkeletonCount; } }
@@ -284,6 +288,16 @@ namespace Installer
             foreach (Bitmap b in cardCache.Values) if (b != null) b.Dispose();
             cardCache.Clear();
             cacheW = -1;
+        }
+
+        /// <summary>
+        /// 标记集合（已下载 / 有新版 / 勾选）变了要整墙重画：卡片是位图缓存，只 Invalidate 会继续贴旧图，
+        /// 表现就是「状态明明变了、卡片上还是老样子」。
+        /// </summary>
+        public void RefreshCards()
+        {
+            ClearCardCache();
+            Invalidate();
         }
 
         /// <summary>单卡缓存失效 + 只重画那一格（缩略图到达 / 标记已下载用，别全墙重绘）。</summary>
@@ -675,7 +689,9 @@ namespace Installer
             if (it.Size > 0) meta += (meta.Length > 0 ? "  ·  " : "") + Core.Human(it.Size);
             if (meta.Length == 0) meta = it.IsCollection ? "合集" : "ID " + it.Id;
             bool owned = DownloadedIds.Contains(it.Id);
-            if (owned) meta += (meta.Length > 0 ? "  ·  " : "") + "已下载";
+            // 2026-12-02 用户要求：前置底座窗口里「已经装好的要显示成已勾选」。
+            // CheckInstalled 只有前置底座窗打开，画廊那边仍是「已下载」角标 + 用户自己勾的框。
+            if (owned) meta += (meta.Length > 0 ? "  ·  " : "") + OwnedLabel;
             if (UpdatedIds.Contains(it.Id)) meta += (meta.Length > 0 ? "  ·  " : "") + "有新版";
             TextRenderer.DrawText(g, meta, Theme.UISmall,
                 new Rectangle(Dpi.S(10), tr.Bottom, w - Dpi.S(20), Dpi.S(16)),
@@ -686,7 +702,7 @@ namespace Installer
             if (CheckMode)
             {
                 Rectangle cb = new Rectangle(w - Dpi.S(34), Dpi.S(10), Dpi.S(24), Dpi.S(24));
-                bool on = CheckedIds.Contains(it.Id);
+                bool on = CheckedIds.Contains(it.Id) || (CheckInstalled && DownloadedIds.Contains(it.Id));
                 using (GraphicsPath cp = Theme.Round(cb, Dpi.S(5)))
                 {
                     using (SolidBrush fb = new SolidBrush(on ? Theme.Ok : Color.FromArgb(215, Theme.Surface)))
