@@ -120,6 +120,7 @@ namespace Installer
         private bool sampleMode;
         private string detailClean = "";      // 清洗后的原文：切原文/译文时不用重新计算
         private string detailZh;              // 译文（null = 还没翻好）
+        private bool descFail;                // 详情接口没取到：正文要说清是网络问题，别留成空白
         private Bitmap sampleHero;            // 样例模式的大图（截图里能看出等比缩放对不对）
 
         /// <summary>下拉项：跟列表窗口那个私有的 CatChoice 分开，免得撞上命名空间里同名的那个。</summary>
@@ -1064,6 +1065,7 @@ namespace Installer
             // 翻一张卡片就烧一次额度，真要看长介绍时反而没得看了。要译文得用户点按钮。
             translating = false;
             langTouched = false;
+            descFail = false;
             detailClean = WsText.Clean(it.Desc);
             depItems.Clear(); depList.Controls.Clear(); depList.Visible = false; btnDeps.Visible = false; ApplyLayout();
             detailZh = WsTranslate.ReadCache(it.Id, it.Updated);
@@ -1092,6 +1094,22 @@ namespace Installer
             int pw = picHero.Width, ph = picHero.Height;
             Thread t = new Thread(delegate()
             {
+                // 没有预览图地址时先用本地缓存顶一张（12-02 用户反馈：从下载页点进来的详情是空的）
+                if (it.Preview.Length == 0)
+                {
+                    Image cached = WsThumb.FromCache(it.Id, pw * 2, ph * 2, true);
+                    if (cached != null)
+                    {
+                        Image shot = cached;
+                        Ui(delegate()
+                        {
+                            if (token != detailToken) { shot.Dispose(); return; }
+                            if (picHero.Image != null) picHero.Image.Dispose();
+                            picHero.Image = shot;
+                            lblHeroHint.Visible = false;
+                        });
+                    }
+                }
                 // 浏览页只有短介绍 —— 点开时按需补全详情接口（全文/直链），一次调用
                 // 配套 MOD：抓工坊页面的 Required items 区块（和正文无关）
                 List<WsItem> reqs = null;
@@ -1110,6 +1128,7 @@ namespace Installer
                 }
                 if (!it.DetailsLoaded && !it.IsCollection)
                 {
+                    bool missed = false;
                     try
                     {
                         List<WsItem> full = it.Id.StartsWith("gb", StringComparison.Ordinal)
@@ -1123,12 +1142,14 @@ namespace Installer
                             if (f2.Updated > 0) it.Updated = f2.Updated;
                             it.DetailsLoaded = true;
                         }
+                        else missed = true;                        // 接口回了空：同样算没取到
                     }
-                    catch { }
+                    catch { missed = true; }                       // 网络/接口失败：要说出来，别停在「正在读取介绍…」
                     Ui(delegate()
                     {
                         if (token != detailToken) return;         // 换条目了：计数已被新条目重置，别碰
                         DetailBusy(false);
+                        descFail = missed;
                         detailClean = WsText.Clean(it.Desc);      // 短介绍换成全文
                         // 全文里带着新的 time_updated：缓存要按它重判一次，别拿旧译文糊上去。
                         // 但如果用户已经自己点过「看原文」，就别替他改回来。
@@ -1205,6 +1226,9 @@ namespace Installer
                 txtDesc.Text = WsText.ToDisplay(detailZh);
             else if (detailClean.Length > 0)
                 txtDesc.Text = WsText.ToDisplay(detailClean);
+            else if (descFail)
+                // 接口没回：明说没取到，别让整页看着像空的（12-02 用户反馈）
+                txtDesc.Text = WsText.ToDisplay("介绍没取到（网络不稳或接口超时）。点「在浏览器打开」能直接看，或回下载页稍后再点这条。");
             else if (!sampleMode && !detailItem.DetailsLoaded)
                 // 全文还在路上：别写「没有写介绍」，那是在说这个 MOD 没内容，其实是还没读到
                 txtDesc.Text = WsText.ToDisplay("正在读取介绍…");

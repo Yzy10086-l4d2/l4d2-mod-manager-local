@@ -401,6 +401,10 @@ namespace Installer
             lock (gate)
             {
                 items.Clear();
+                // 同一个 Id 的旧记录不该一条条堆着（12-02 用户反馈：失败的「异常」永远消不掉）。
+                // tsv 是追加历史，装载时按 Id 只留时间最新的一条，其余当历史；位置按首次出现定。
+                Dictionary<string, WsDownload> byId = new Dictionary<string, WsDownload>(StringComparer.Ordinal);
+                List<string> order = new List<string>();
                 foreach (string line in lines)
                 {
                     if (line.Length == 0) continue;
@@ -420,8 +424,19 @@ namespace Installer
                     // 上次没写完就退出了：不该继续显示「下载中」，改成失败并说明能接着续下
                     if (d.Status == "downloading") { d.Status = "fail"; d.Error = "上次没下完（程序退出或断网），点「重新下载」接着下"; }
                     d.Dir = d.Path.Length > 0 ? SafeDir(d.Path) : "";
-                    items.Add(d);
+                    WsDownload old;
+                    if (byId.TryGetValue(d.Id, out old))
+                    {
+                        if (old.Time >= d.Time) continue;      // 已有更新的，这条是历史
+                        byId[d.Id] = d;                        // 这条更新：换内容，位置不动
+                    }
+                    else
+                    {
+                        byId[d.Id] = d;
+                        order.Add(d.Id);
+                    }
                 }
+                foreach (string k in order) items.Add(byId[k]);
             }
         }
 

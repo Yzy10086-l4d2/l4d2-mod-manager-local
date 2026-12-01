@@ -133,7 +133,9 @@ namespace Installer
                     info.Anomaly = true;
                     return info;
                 }
-                if (live.Status == "fail")
+                // 一条老失败记录不该盖住一份完好的文件：磁盘上有安装记录时就交给下面按文件判定，
+                // 只有压根没有安装记录才显示失败（12-02 用户反馈：异常永远不消）
+                if (live.Status == "fail" && rec == null)
                 {
                     info.State = Failed;
                     info.Text = "失败：" + Short(live.Error);
