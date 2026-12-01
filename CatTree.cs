@@ -4606,7 +4606,7 @@ namespace Installer
                         lv.Height = Math.Max(Dpi.S(100), recTop - lv.Top - Dpi.S(6));
                         recPanel.SetBounds(lv.Left, recTop, lv.Width, recH);
                         recPanel.Visible = true;
-                        int sw = Dpi.S(compact ? 76 : 64);
+                        int sw = Dpi.S(Theme.FitW(btnRecShuffle.Text, Theme.UISmall, compact ? 76 : 64, 18));   // 「立即重试」比「换一换」长，按文字量宽
                         if (compact)
                         {
                             recTitle.SetBounds(Dpi.S(4), Dpi.S(11), Math.Max(60, recPanel.Width - sw - Dpi.S(16)), Dpi.S(18));

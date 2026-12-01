@@ -228,6 +228,20 @@ namespace Installer
         public static int Version { get { return version; } }
 
         /// <summary>启动时读配置 + 系统偏好。必须在任何窗口创建之前调用。</summary>
+        /// <summary>
+        /// 按当前字体实测文字宽度，加左右内边距，再换回设计坐标；结果不小于 minW。
+        /// 用在「宽度写死」的胶囊 / 按钮上：用户把系统字号调大后，固定宽会把「另存」压成「另…」
+        /// （2026-12-01 用户截图反馈）。返回设计坐标，物理场景请再套 Dpi.S()。
+        /// </summary>
+        public static int FitW(string text, Font font, int minW, int padX)
+        {
+            int tw = 0;
+            try { if (text != null && text.Length > 0) tw = TextRenderer.MeasureText(text, font).Width; }
+            catch { }
+            int need = Dpi.Un(tw) + padX;
+            return need > minW ? need : minW;
+        }
+
         public static void Init()
         {
             mode = Parse(Core.Cfg == null ? "" : Core.Cfg.Appearance);

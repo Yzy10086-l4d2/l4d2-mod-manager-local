@@ -514,7 +514,7 @@ namespace Installer
             const int settingsW = 32;
             const int viewW = 32;       // 总览（图标 + 文字）（原「方案管理」，四个字在 1080 宽下太占地方）
             const int wsW = 32;         // 工坊导入
-            const int installW = 124;   // 「安装这套方案」：主操作上顶栏最右
+            const int installW = 124;   // 「安装这套方案」：主操作上顶栏最右（构造期给初值，宽窗下由 ApplyResponsive 按文字量放宽）
             const int refreshW = 32;    // 「刷新」：常驻顶栏，和主操作同一排
             const int topGap = 8;
             // 顶栏分三组：启动项·工坊（对象操作）| 总览·设置·刷新（视图与状态）| 主操作
@@ -657,12 +657,15 @@ namespace Installer
                 int bx = ctxBar.Width - Dpi.S(12);
                 if (chipUnmatchOn)
                 {
-                    chipUnmatch = new Rectangle(bx - Dpi.S(92), Dpi.S(3), Dpi.S(92), Theme.H);
-                    bx -= Dpi.S(92) + Dpi.S(6);
+                    int wUn = Dpi.S(Theme.FitW(unmatchedText, Theme.UI, 92, 18));   // 「未识别 62 个」放不下就整块省成「未识…」
+                    chipUnmatch = new Rectangle(bx - wUn, Dpi.S(3), wUn, Theme.H);
+                    bx -= wUn + Dpi.S(6);
                 }
                 else chipUnmatch = Rectangle.Empty;
-                chipApply = new Rectangle(bx - Dpi.S(52), Dpi.S(3), Dpi.S(52), Theme.H); bx -= Dpi.S(52) + Dpi.S(6);
-                chipSave = new Rectangle(bx - Dpi.S(56), Dpi.S(3), Dpi.S(56), Theme.H); bx -= Dpi.S(56) + Dpi.S(10);
+                int wAp = Dpi.S(Theme.FitW(Lang.S("套用"), Theme.UI, 52, 18));
+                chipApply = new Rectangle(bx - wAp, Dpi.S(3), wAp, Theme.H); bx -= wAp + Dpi.S(6);
+                int wSa = Dpi.S(Theme.FitW(Lang.S("另存"), Theme.UI, 56, 18));
+                chipSave = new Rectangle(bx - wSa, Dpi.S(3), wSa, Theme.H); bx -= wSa + Dpi.S(10);
                 lblCtx.SetBounds(Dpi.S(16), 0, Math.Max(Dpi.S(120), bx - Dpi.S(16)), Dpi.S(38));
                 // 黄色提示条要让开这三个胶囊：以前它按「这行右半边是空的」摆，正好压在
                 // 另存/套用/未识别 上（2026-11-27 用户截图实锤）。这里跟着胶囊的实际位置排。
@@ -3867,7 +3870,7 @@ namespace Installer
                 // 底部动作区同理：Anchor 只在「距底多远」这一维上跟，自检里连着改几档尺寸时
                 // 会一路漂（窗口缩回 900 却还停在 200% 的位置），所以每次按设计值钉死。
                 btnInstall.Top = Dpi.S(16);
-                btnInstall.Left = Dpi.S(CapStartX(W) - 18 - 124);   // 让开右上角三颗窗口键
+                btnInstall.Left = Dpi.S(CapStartX(W) - 18) - Dpi.S(W >= 1240 ? Theme.FitW(Lang.S("安装这套方案"), Theme.UIBold, 124, 40) : 124);   // 让开右上角三颗窗口键；窄窗仍用 124，先保搜索宽
                 bar.Top = Dpi.S(H - 26);
                 btnCancel.Top = Dpi.S(H - 34);
                 // 状态行位置由 PinBottomRow 统一给（它按物理像素算，换算不会漂）
@@ -3880,7 +3883,7 @@ namespace Installer
             const int wsW = 32;
             const int topGap = 8;
             const int groupGap = 10;
-            const int installW = 124;
+            int installW = W >= 1240 ? Theme.FitW(Lang.S("安装这套方案"), Theme.UIBold, 124, 40) : 124;
             const int refreshW = 32;
             int installX = CapStartX(W) - 18 - installW;
             int refreshX = installX - groupGap - refreshW;
