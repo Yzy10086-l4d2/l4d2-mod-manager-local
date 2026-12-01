@@ -7729,6 +7729,10 @@ namespace Installer
         private int hover = -1;
         private readonly Timer shimmer = new Timer();     // 骨架屏扫光：30ms 一动
         private int shimmerX;
+        // 缩略图到了不要"啪"地出现：按卡片顺序错开 35ms 依次淡入（2026-12-01 用户要求）
+        private readonly Dictionary<string, DateTime> fadeAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        private readonly Timer fadeTimer = new Timer();
+        private DateTime fadeTimerStart = DateTime.Now;
 
         public event Action<WsItem> Pick;
         public event Action<WsItem> HoverItem;
@@ -7752,6 +7756,12 @@ namespace Installer
 
         public RecGrid()
         {
+            fadeTimer.Interval = 33;
+            fadeTimer.Tick += delegate
+            {
+                Invalidate();
+                if ((DateTime.Now - fadeTimerStart).TotalSeconds > 3) fadeTimer.Stop();   // 淡入最长 3 秒，别让定时器一直转
+            };
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Surface;
@@ -7772,7 +7782,7 @@ namespace Installer
         {
             skeleton = true; hover = -1; emptyText = ""; emptyHint = "";
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
-            pics.Clear(); items.Clear();
+            pics.Clear(); items.Clear(); fadeAt.Clear();
             shimmerX = -Dpi.S(240);
             if (!shimmer.Enabled) shimmer.Start();
             Invalidate();
@@ -7781,7 +7791,7 @@ namespace Installer
         public void SetItems(List<WsItem> its, List<Image> imgs)
         {
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
-            pics.Clear(); items.Clear();
+            pics.Clear(); items.Clear(); fadeAt.Clear();
             if (shimmer.Enabled) shimmer.Stop();
             skeleton = false; hover = -1; emptyText = ""; emptyHint = "";
             int n = Math.Min(its.Count, imgs.Count);
@@ -7797,7 +7807,7 @@ namespace Installer
         public void ShowEmpty(string text, string hint)
         {
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
-            pics.Clear(); items.Clear();
+            pics.Clear(); items.Clear(); fadeAt.Clear();
             if (shimmer.Enabled) shimmer.Stop();
             skeleton = false; hover = -1; emptyHot = false;
             emptyText = text ?? ""; emptyHint = hint ?? "";
@@ -7871,7 +7881,39 @@ namespace Installer
                 if (hot)
                     using (SolidBrush b = new SolidBrush(Theme.SurfaceAlt))
                         g.FillRectangle(b, new Rectangle(r.X - 1, r.Y - 1, r.Width + 2, r.Height + TH + 2));
-                if (i < pics.Count && pics[i] != null) { try { g.DrawImage(pics[i], r); } catch { } }
+                if (i < pics.Count && pics[i] != null)
+                {
+                    // 渐显：同一页的卡片按索引错开 35ms 起淡，220ms 淡到不透明
+                    string fkey = (items[i] == null ? "" : items[i].Id) + "#" + i;
+                    DateTime at;
+                    if (!fadeAt.TryGetValue(fkey, out at))
+                    {
+                        at = DateTime.Now.AddMilliseconds(i * 35);
+                        fadeAt[fkey] = at;
+                        if (!fadeTimer.Enabled) { fadeTimerStart = DateTime.Now; fadeTimer.Start(); }
+                    }
+                    double ft = (DateTime.Now - at).TotalMilliseconds / 220.0;
+                    if (ft >= 1)
+                    {
+                        try { g.DrawImage(pics[i], r); } catch { }
+                    }
+                    else if (ft >= 0)
+                    {
+                        int alpha = (int)(255 * (0.06 + ft * 0.94));
+                        using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
+                        {
+                            System.Drawing.Imaging.ColorMatrix cm = new System.Drawing.Imaging.ColorMatrix();
+                            cm.Matrix33 = Math.Max(0.03f, alpha / 255f);
+                            ia.SetColorMatrix(cm);
+                            try
+                            {
+                                g.DrawImage(pics[i], r, 0, 0, pics[i].Width, pics[i].Height,
+                                    System.Drawing.GraphicsUnit.Pixel, ia);
+                            }
+                            catch { }
+                        }
+                    }
+                }
                 using (Pen pen = new Pen(hot ? Theme.Ink3 : Theme.LineSoft))
                     g.DrawRectangle(pen, r);
                 string t = items[i].Title ?? "";

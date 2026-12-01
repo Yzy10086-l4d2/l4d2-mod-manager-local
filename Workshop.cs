@@ -126,6 +126,7 @@ namespace Installer
         static readonly object gate = new object();
         static readonly Dictionary<string, string> pinned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         static readonly Dictionary<string, bool> skip = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, DateTime> pinnedAt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);   // 优选结果的保质期起点
         // 只对 steamcommunity.com 用「IP + Host 头」绕污染：api.steampowered.com 与 cdn.steamusercontent.com
         // 都是 Akamai CDN，本身不被墙，把 URL 换成裸 IP 反而会丢掉 TLS SNI 导致握手被拒或落到死节点。
         static readonly string[] PinHosts = new string[]
@@ -598,7 +599,8 @@ namespace Installer
         {
             if (!IsSteamHost(host)) return;
             bool stale;
-            lock (gate) { stale = steamProbed && (DateTime.Now - lastProbeAt).TotalMinutes >= 3; }
+            // 10 分钟才重新体检：DNS 一次要 4~6 秒，3 分钟一测等于每刷几下页面就白等几秒（2026-12-01）
+            lock (gate) { stale = steamProbed && (DateTime.Now - lastProbeAt).TotalMinutes >= 10; }
             if (stale) KickReprobe();
         }
 
@@ -1443,9 +1445,23 @@ namespace Installer
         static string Pick(string host)
         {
             if (!IsPinHost(host)) return null;
-            lock (gate) { string ip; if (pinned.TryGetValue(host, out ip)) return ip; if (skip.ContainsKey(host)) return null; }
+            lock (gate)
+            {
+                string ip;
+                DateTime at;
+                if (pinned.TryGetValue(host, out ip))
+                {
+                    // 优选 IP 也设 10 分钟保质期：节点会变，但也没必要每次都重新解析（DNS 4~6 秒）
+                    if (pinnedAt.TryGetValue(host, out at) && (DateTime.Now - at).TotalMinutes < 10) return ip;
+                }
+                if (skip.ContainsKey(host) && pinnedAt.TryGetValue(host, out at) && (DateTime.Now - at).TotalMinutes < 10) return null;
+            }
             string best = Probe(host);
-            lock (gate) { if (best != null) pinned[host] = best; else skip[host] = true; }
+            lock (gate)
+            {
+                if (best != null) { pinned[host] = best; pinnedAt[host] = DateTime.Now; skip.Remove(host); }
+                else { skip[host] = true; pinnedAt[host] = DateTime.Now; }
+            }
             if (best != null) { try { Core.Log("INFO", "工坊优选 IP: " + host + " → " + best); } catch { } }
             else
             {
