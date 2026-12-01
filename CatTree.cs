@@ -7882,10 +7882,11 @@ namespace Installer
             if (skeleton)
             {
                 Color baseCol = Theme.SkeletonFill;
-                for (int i = 0; i < Capacity; i++)
+                // 渐进式：只画一个"下一张"骨架（2026-12-01 用户定）
+                if (Capacity > 0)
                 {
-                    Rectangle r = CardRect(i);
-                    using (SolidBrush b = new SolidBrush(baseCol)) g.FillRectangle(b, r);
+                    Rectangle r0 = CardRect(0);
+                    using (SolidBrush b = new SolidBrush(baseCol)) g.FillRectangle(b, r0);
                 }
                 // 扫光：一道更亮的斜带从左往右扫过整块骨架，告诉人"在加载"而不是"画坏了"
                 if (Width > 0)

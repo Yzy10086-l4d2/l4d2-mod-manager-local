@@ -161,8 +161,8 @@ namespace Installer
         public void ShowSkeletonFit()
         {
             skeletonFit = true;
-            Relayout();                 // 先按当前宽度算出 cols / cardH，才知道视口装得下几格
-            SkeletonCount = FitCount();
+            Relayout();
+            SkeletonCount = 1;          // 渐进式：只给"下一张"留一个骨架位（2026-12-01 用户定）
             ApplySkeleton();
         }
 
@@ -171,7 +171,7 @@ namespace Installer
         {
             skeletonFit = false;
             Relayout();
-            SkeletonCount = Math.Max(1, cols) * 2;
+            SkeletonCount = 1;          // 翻页也只留一个占位，卡片到了就补
             ApplySkeleton();
         }
 
@@ -392,18 +392,24 @@ namespace Installer
             int viewH = Parent != null ? Parent.ClientSize.Height : Height;
 
             int total = TotalCount;
+            bool drewSk = false;      // 渐进式：整墙只留一个"下一张"骨架位（2026-12-01 用户定）
             for (int i = 0; i < total; i++)
             {
                 Rectangle r = CardRect(i);
                 if (r.Bottom < top - Dpi.S(40) || r.Top > top + viewH + Dpi.S(40)) continue;
-                if (i >= items.Count) DrawSkeletonCard(g, r, i);
-                else
+                if (i >= items.Count)
                 {
-                    // 缩略图还没到的卡片这一帧先不画：翻页时从第一张开始按顺序出现，
-                    // 而不是先铺一墙占位图再一张张换（2026-12-01 用户要求）
+                    if (!drewSk) { DrawSkeletonCard(g, r, i); drewSk = true; }
+                    continue;
+                }
+                {
                     WsItem it0 = items[i];
                     bool ready0 = it0 == null || string.IsNullOrEmpty(it0.Preview) || ThumbOf(it0.Id) != null;
-                    if (ready0)
+                    if (!ready0)
+                    {
+                        if (!drewSk) { DrawSkeletonCard(g, r, i); drewSk = true; }
+                        continue;
+                    }
                     {
                         string ekey = it0 == null ? ("i" + i) : it0.Id;
                         DateTime at0;
