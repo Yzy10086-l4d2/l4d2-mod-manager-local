@@ -765,6 +765,12 @@ namespace Installer
         {
             WsDownload d = Sel();
             if (d == null || d.Url.Length == 0) return;
+            // 已经在下的时候再点「重新下载」：原来会拿掉记录另起线程，两个线程写同一个文件。
+            if (WorkshopDownloads.Running(d.Id))
+            {
+                lblStatus.Text = Lang.S("这条正在下载中，先别重复点。");
+                return;
+            }
             string dir;
             try { dir = Workshop.DestDir(); } catch (Exception ex) { lblStatus.Text = ex.Message; return; }
             string name = Workshop.SafeFileName(d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id), d.Id);

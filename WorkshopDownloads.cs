@@ -85,6 +85,16 @@ namespace Installer
             return null;
         }
 
+        /// <summary>
+        /// 这一条现在是不是还在下（含暂停）。配套被几把枪共用时，第二处点下载不能开第二个线程写同一个文件。
+        /// 2026-12-02 用户提问「共用配套会不会重复下载」补的闸。
+        /// </summary>
+        public static bool Running(string id)
+        {
+            WsDownload d = Find(id);
+            return d != null && (d.Running || d.Paused);
+        }
+
         public static WsNet.DlCtl Ctl(string id)
         {
             Ensure();

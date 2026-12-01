@@ -1478,6 +1478,7 @@ namespace Installer
             {
                 if (rq == null || string.IsNullOrEmpty(rq.Id)) continue;
                 if (Workshop.IsInstalledLocally(rq.Id, rq.Title)) continue;   // 本机已有：不再重下
+                if (WorkshopDownloads.Running(rq.Id)) continue;               // 正在下：别开第二个线程写同一份
                 ids.Add(rq.Id);
                 if (ids.Count <= 8) names += "\r\n  · " + (string.IsNullOrEmpty(rq.Title) ? rq.Id : rq.Title);
             }
