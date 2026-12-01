@@ -7775,7 +7775,7 @@ namespace Installer
 
         public RecGrid()
         {
-            fadeTimer.Interval = 33;
+            fadeTimer.Interval = 16;                       // 60fps
             fadeTimer.Tick += delegate
             {
                 Invalidate();
@@ -7918,31 +7918,36 @@ namespace Installer
                         g.FillRectangle(b, new Rectangle(r.X - 1, r.Y - 1, r.Width + 2, r.Height + TH + 2));
                 if (i < pics.Count && pics[i] != null)
                 {
-                    // 渐显：同一页的卡片按索引错开 35ms 起淡，220ms 淡到不透明
+                    // 进场动效 A：220ms ease-out cubic、上浮 8px、0.96→1、级联 30ms
                     string fkey = (items[i] == null ? "" : items[i].Id) + "#" + i;
                     DateTime at;
                     if (!fadeAt.TryGetValue(fkey, out at))
                     {
-                        at = DateTime.Now.AddMilliseconds(i * 35);
+                        at = DateTime.Now.AddMilliseconds(Math.Min(i, 9) * 30);
                         fadeAt[fkey] = at;
                         if (!fadeTimer.Enabled) { fadeTimerStart = DateTime.Now; fadeTimer.Start(); }
                     }
                     double ft = (DateTime.Now - at).TotalMilliseconds / 220.0;
-                    if (ft >= 1)
+                    if (ft > 1) ft = 1;
+                    if (ft >= 0)
                     {
-                        try { g.DrawImage(pics[i], r); } catch { }
-                    }
-                    else if (ft >= 0)
-                    {
-                        int alpha = (int)(255 * (0.06 + ft * 0.94));
+                        double ee = 1 - Math.Pow(1 - ft, 3);
+                        int alpha = (int)(255 * ee);
+                        float sc = (float)(0.96 + 0.04 * ee);
+                        int dy = (int)(8 * (1 - ee));
+                        Rectangle dr = new Rectangle(
+                            (int)(r.X + r.Width * (1 - sc) / 2),
+                            (int)(r.Y + r.Height * (1 - sc) / 2) + dy,
+                            Math.Max(1, (int)(r.Width * sc)),
+                            Math.Max(1, (int)(r.Height * sc)));
                         using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
                         {
                             System.Drawing.Imaging.ColorMatrix cm = new System.Drawing.Imaging.ColorMatrix();
-                            cm.Matrix33 = Math.Max(0.03f, alpha / 255f);
+                            cm.Matrix33 = Math.Max(0.02f, alpha / 255f);
                             ia.SetColorMatrix(cm);
                             try
                             {
-                                g.DrawImage(pics[i], r, 0, 0, pics[i].Width, pics[i].Height,
+                                g.DrawImage(pics[i], dr, 0, 0, pics[i].Width, pics[i].Height,
                                     System.Drawing.GraphicsUnit.Pixel, ia);
                             }
                             catch { }

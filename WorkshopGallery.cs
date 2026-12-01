@@ -102,6 +102,12 @@ namespace Installer
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             BackColor = Theme.Bg;
+            enterTimer.Interval = 16;                       // 60fps，动画更顺
+            enterTimer.Tick += delegate
+            {
+                Invalidate();
+                if ((DateTime.Now - enterTimerStart).TotalSeconds > 3) enterTimer.Stop();
+            };
         }
 
         public void SetItems(List<WsItem> list)
@@ -115,6 +121,7 @@ namespace Installer
             EmptyHint = "";
             Pulse.Forget(this);
             ClearCardCache();
+            enterAt.Clear();
             lock (gate)
             {
                 foreach (Image im in imgs.Values) if (im != null) im.Dispose();
@@ -395,7 +402,34 @@ namespace Installer
                     // 缩略图还没到的卡片这一帧先不画：翻页时从第一张开始按顺序出现，
                     // 而不是先铺一墙占位图再一张张换（2026-12-01 用户要求）
                     WsItem it0 = items[i];
-                    if (it0 == null || string.IsNullOrEmpty(it0.Preview) || ThumbOf(it0.Id) != null) DrawCard(g, i, r);
+                    bool ready0 = it0 == null || string.IsNullOrEmpty(it0.Preview) || ThumbOf(it0.Id) != null;
+                    if (ready0)
+                    {
+                        string ekey = it0 == null ? ("i" + i) : it0.Id;
+                        DateTime at0;
+                        if (!enterAt.TryGetValue(ekey, out at0))
+                        {
+                            at0 = DateTime.Now.AddMilliseconds(Math.Min(i, 9) * 30);   // 级联 30ms，最多错开 270ms
+                            enterAt[ekey] = at0;
+                            if (!enterTimer.Enabled) { enterTimerStart = DateTime.Now; enterTimer.Start(); }
+                        }
+                        double ep = (DateTime.Now - at0).TotalMilliseconds / 220.0;
+                        if (ep >= 0)
+                        {
+                            if (ep > 1) ep = 1;
+                            double ee = 1 - Math.Pow(1 - ep, 3);                       // ease-out cubic
+                            int al = (int)(255 * ee);
+                            float sc = (float)(0.96 + 0.04 * ee);
+                            int dy = (int)(8 * (1 - ee));
+                            System.Drawing.Drawing2D.GraphicsState st = g.Save();
+                            float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f;
+                            g.TranslateTransform(cx, cy + dy);
+                            g.ScaleTransform(sc, sc);
+                            g.TranslateTransform(-cx, -cy);
+                            DrawCard(g, i, r, al);
+                            g.Restore(st);
+                        }
+                    }
                 }
             }
 
@@ -499,18 +533,43 @@ namespace Installer
             g.Clip = old;
         }
 
-        private void DrawCard(Graphics g, int i, Rectangle r)
+        // 卡片进场动效（A 方案：220ms ease-out、上浮 8px、0.96→1、级联 30ms）
+        private readonly Dictionary<string, DateTime> enterAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        private readonly System.Windows.Forms.Timer enterTimer = new System.Windows.Forms.Timer();
+        private DateTime enterTimerStart = DateTime.Now;
+
+        private void DrawCard(Graphics g, int i, Rectangle r) { DrawCard(g, i, r, 255); }
+
+        private void DrawCard(Graphics g, int i, Rectangle r, int alpha)
         {
             WsItem it = items[i];
             bool hot = i == hover;
 
             // 卡片主体走位图缓存：渲染一次，之后每帧只贴图
             Bitmap b = GetCardBitmap(it);
-            if (b != null) g.DrawImage(b, r.Location);
+            if (b != null)
+            {
+                if (alpha >= 255) g.DrawImage(b, r.Location);
+                else
+                {
+                    using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
+                    {
+                        System.Drawing.Imaging.ColorMatrix cm = new System.Drawing.Imaging.ColorMatrix();
+                        cm.Matrix33 = Math.Max(0.02f, alpha / 255f);
+                        ia.SetColorMatrix(cm);
+                        try
+                        {
+                            g.DrawImage(b, new Rectangle(r.X, r.Y, r.Width, r.Height),
+                                0, 0, b.Width, b.Height, GraphicsUnit.Pixel, ia);
+                        }
+                        catch { }
+                    }
+                }
+            }
 
             // 边框现场画（悬停高亮是易变状态，不进缓存）
             using (GraphicsPath p = Theme.Round(r, Dpi.S(10)))
-            using (Pen pen = new Pen(hot ? Theme.Accent : Theme.CardEdge))
+            using (Pen pen = new Pen(Color.FromArgb(Math.Min(255, alpha + 40), hot ? Theme.Accent : Theme.CardEdge)))
                 g.DrawPath(pen, p);
         }
 
