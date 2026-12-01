@@ -639,6 +639,47 @@ namespace Installer
         /// 自绘之后选中 = TreeSel，行色仍按调用方给 item/subitem 设的 ForeColor/BackColor 走，
         /// 所以「失败=红、已下载=灰」这些语义色不会丢。
         /// </summary>
+        /// <summary>
+        /// 骨架卡（画廊与推荐区共用一份，避免两边长得不一样）：
+        /// 圆角底 + 封面灰块 + 两条标题灰条 + 一道按相位移动的扫光。
+        /// </summary>
+        internal static void PaintCardSkeleton(Graphics g, Rectangle r, int idx, int imgH, int sheenX)
+        {
+            using (System.Drawing.Drawing2D.GraphicsPath p = Round(r, Dpi.S(10)))
+            {
+                using (SolidBrush b = new SolidBrush(Surface)) g.FillPath(b, p);
+                using (Pen pen = new Pen(CardEdge)) g.DrawPath(pen, p);
+            }
+            Rectangle ir = new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, Math.Min(imgH, r.Height - 2));
+            using (SolidBrush b = new SolidBrush(SkeletonFill)) g.FillRectangle(b, ir);
+            int tx = r.X + Dpi.S(10), w = r.Width - Dpi.S(20);
+            int[] pct = new int[] { 64 + (idx * 13) % 24, 38 + (idx * 17) % 26 };
+            using (SolidBrush b = new SolidBrush(SkeletonBar))
+            {
+                int y = ir.Bottom + Dpi.S(5);
+                g.FillRectangle(b, tx, y, Math.Max(Dpi.S(20), w * pct[0] / 100), Dpi.S(8));
+                g.FillRectangle(b, tx, y + Dpi.S(13), Math.Max(Dpi.S(18), w * pct[1] / 100), Dpi.S(8));
+            }
+            using (System.Drawing.Drawing2D.GraphicsPath p = Round(r, Dpi.S(10)))
+            {
+                Region old = g.Clip;
+                g.SetClip(p);
+                int bw = Math.Max(Dpi.S(40), r.Width / 3);
+                int sx = r.X + (sheenX % Math.Max(1, r.Width + bw)) - bw;
+                Rectangle band = new Rectangle(sx, r.Y - Dpi.S(8), bw, r.Height + Dpi.S(16));
+                using (System.Drawing.Drawing2D.LinearGradientBrush lg = new System.Drawing.Drawing2D.LinearGradientBrush(
+                           band, Color.Transparent, Color.Transparent, System.Drawing.Drawing2D.LinearGradientMode.Horizontal))
+                {
+                    System.Drawing.Drawing2D.ColorBlend cb = new System.Drawing.Drawing2D.ColorBlend(3);
+                    cb.Colors = new Color[] { Color.FromArgb(0, 120, 136, 152), Color.FromArgb(44, 120, 136, 152), Color.FromArgb(0, 120, 136, 152) };
+                    cb.Positions = new float[] { 0f, 0.5f, 1f };
+                    lg.InterpolationColors = cb;
+                    g.FillRectangle(lg, band);
+                }
+                g.Clip = old;
+            }
+        }
+
         public static void StyleListRows(ListView lv)
         {
             if (lv == null || lv.CheckBoxes) return;      // 带勾选框的不能自绘，否则勾没了

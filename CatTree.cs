@@ -7881,30 +7881,8 @@ namespace Installer
             g.Clear(BackColor);
             if (skeleton)
             {
-                Color baseCol = Theme.SkeletonFill;
-                // 渐进式：只画一个"下一张"骨架（2026-12-01 用户定）
-                if (Capacity > 0)
-                {
-                    Rectangle r0 = CardRect(0);
-                    using (SolidBrush b = new SolidBrush(baseCol)) g.FillRectangle(b, r0);
-                }
-                // 扫光：一道更亮的斜带从左往右扫过整块骨架，告诉人"在加载"而不是"画坏了"
-                if (Width > 0)
-                {
-                    int bandW = Math.Max(Dpi.S(90), Width / 5);
-                    Rectangle band = new Rectangle(shimmerX, -Dpi.S(40), bandW, Height + Dpi.S(80));
-                    Color bright = Color.FromArgb(70, 76, 84);
-                    Color clear = Color.FromArgb(0, bright);
-                    using (System.Drawing.Drawing2D.LinearGradientBrush lg = new System.Drawing.Drawing2D.LinearGradientBrush(
-                               band, clear, clear, System.Drawing.Drawing2D.LinearGradientMode.Horizontal))
-                    {
-                        System.Drawing.Drawing2D.ColorBlend cb = new System.Drawing.Drawing2D.ColorBlend(3);
-                        cb.Colors = new Color[] { clear, bright, clear };
-                        cb.Positions = new float[] { 0f, 0.5f, 1f };
-                        lg.InterpolationColors = cb;
-                        g.FillRectangle(lg, band);
-                    }
-                }
+                if (!shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
+                if (Capacity > 0) Theme.PaintCardSkeleton(g, CardRect(0), 0, CH, shimmerX);
                 return;
             }
             if (items.Count == 0 && emptyText.Length > 0) { DrawEmpty(g); return; }
@@ -7924,7 +7902,8 @@ namespace Installer
                 if (i > frontR) continue;
                 if (i == frontR && ri != null && !string.IsNullOrEmpty(ri.Preview) && (i >= pics.Count || pics[i] == null))
                 {
-                    using (SolidBrush sb = new SolidBrush(Theme.SkeletonFill)) g.FillRectangle(sb, r);   // 只留"下一张"的骨架
+                    if (!shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
+                    Theme.PaintCardSkeleton(g, r, i, CH, shimmerX);   // 和画廊同一份骨架画法
                     continue;
                 }
                 bool hot = i == hover;
