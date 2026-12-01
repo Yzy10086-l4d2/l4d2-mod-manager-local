@@ -483,6 +483,45 @@ namespace Installer
             catch { }
         }
 
+        /// <summary>
+        /// 预览图缓存上限（2026-12-01 补）：之前只往里写、从不清理，实测 585 张堆了 365 MB。
+        /// 总字节超过 maxBytes 就按「最久没被写过」删到 keepBytes 以下。只在启动时调一次，不新增配置项。
+        /// </summary>
+        internal static void PruneCache(long maxBytes, long keepBytes)
+        {
+            try
+            {
+                if (!Directory.Exists(CacheDir)) return;
+                string[] files = Directory.GetFiles(CacheDir, "img-*.bin");
+                if (files.Length == 0) return;
+                long total = 0;
+                for (int i = 0; i < files.Length; i++) { try { total += new FileInfo(files[i]).Length; } catch { } }
+                if (total <= maxBytes) return;
+                Array.Sort(files, delegate(string a, string b)
+                {
+                    DateTime ta, tb;
+                    try { ta = File.GetLastWriteTimeUtc(a); } catch { ta = DateTime.MinValue; }
+                    try { tb = File.GetLastWriteTimeUtc(b); } catch { tb = DateTime.MinValue; }
+                    return ta.CompareTo(tb);
+                });
+                long freed = 0;
+                int n = 0;
+                for (int i = 0; i < files.Length && total > keepBytes; i++)
+                {
+                    long len = 0;
+                    try { len = new FileInfo(files[i]).Length; } catch { }
+                    try
+                    {
+                        File.Delete(files[i]);
+                        total -= len; freed += len; n++;
+                    }
+                    catch { }
+                }
+                Core.Log("INFO", "图片缓存超上限，清掉 " + n + " 张 / " + Core.Human(freed));
+            }
+            catch { }
+        }
+
         public static Image Load(string url, string id, int maxW, int maxH)
         {
             return Load(url, id, maxW, maxH, false);

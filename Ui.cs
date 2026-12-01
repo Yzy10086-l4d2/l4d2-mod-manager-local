@@ -419,7 +419,7 @@ namespace Installer
                     if (m == null || string.IsNullOrEmpty(m.WorkshopId)) continue;
                     WsState.Info st = WsState.Of(m.WorkshopId);
                     if (st.State == WsState.Broken) bad++;
-                    else if (st.State == WsState.UpToDate) upd++;
+                    else if (st.State == WsState.HasUpdate) upd++;
                 }
             }
             catch { }
@@ -4814,12 +4814,12 @@ namespace Installer
                     string tip = "这套里有 " + pluginPacks.Count + " 个 MOD 带插件组件，要写进 bin\\neko\\plugins。\r\n\r\n"
                         + "但游戏目录下没有 bin\\left4neko.dll（L4N 加载器）—— 插件不会被加载，\r\n"
                         + "进游戏只会看到空手，不崩也不报错。\r\n\r\n"
-                        + "· 是：先停下，回去把左上「环境组件」里的 L4N 勾上\r\n"
+                        + "· 是：先停下，把 left4neko.dll 放进游戏的 bin\\ 目录，再来装\r\n"
                         + "· 否：照装（模型能用，插件等你自己补上 L4N 之后才生效）";
                     if (MessageBox.Show(tip, "这套 MOD 要 L4N", MessageBoxButtons.YesNo,
                             MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1) == DialogResult.Yes)
                     {
-                        SetStatus("已暂停 · 先勾上 L4N 再装");
+                        SetStatus("已暂停 · 先把 L4N 放进 bin 再装");
                         return null;
                     }
                     Core.Log("WARN", "用户选择在缺 L4N 的情况下继续装插件组件");
@@ -5109,8 +5109,6 @@ namespace Installer
                         "安装已停止。\r\n\r\n"
                         + "· 还没有复制完的 MOD 文件\r\n"
                         + "· 后续组件没有继续安装\r\n"
-                        + (j != null && j.Platform.Count > 0
-                            ? "· 已写入的平台组件已记入清单（见日志）\r\n" : "")
                         + "\r\n需要继续时，可以再点一次「开始装」。",
                         "安装已停止", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }

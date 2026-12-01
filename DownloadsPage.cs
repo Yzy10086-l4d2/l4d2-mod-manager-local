@@ -232,7 +232,7 @@ namespace Installer
             {
                 case "down": return d != null && (d.Running || d.Paused);
                 case "done": return st != null && st.State == WsState.Complete;
-                case "bad": return st != null && (st.State == WsState.Broken || st.State == WsState.UpToDate || st.State == WsState.Missing || st.State == WsState.Failed);
+                case "bad": return st != null && (st.State == WsState.Broken || st.State == WsState.HasUpdate || st.State == WsState.Missing || st.State == WsState.Failed);
                 case "fav": return Favorites.Has(d == null ? "" : d.Id);
                 default: return true;
             }
@@ -462,7 +462,7 @@ namespace Installer
             if (d.Running) return "下载中 " + (d.Size > 0 ? (d.Got * 100 / d.Size) + "%" : "…");
             if (d.Paused) return "已中断 " + (d.Size > 0 ? (d.Got * 100 / d.Size) + "%" : "");
             if (st.State == WsState.Complete) return "结构完整";
-            if (st.State == WsState.UpToDate) return "作者更新过";
+            if (st.State == WsState.HasUpdate) return "作者更新过";
             if (st.State == WsState.Missing) return "文件不在了";
             if (st.State == WsState.Broken) return "数据段不全";
             if (st.State == WsState.Failed) return "上次失败";
@@ -474,7 +474,7 @@ namespace Installer
             if (d.Running) return "下载中";
             if (d.Paused) return "已中断";
             if (st.State == WsState.Broken) return "⚠ 缺件";
-            if (st.State == WsState.UpToDate) return "有更新";
+            if (st.State == WsState.HasUpdate) return "有更新";
             if (st.State == WsState.Missing) return "已删除";
             if (st.State == WsState.Failed) return "失败";
             return "";        // B 方案：正常的不标
@@ -485,7 +485,7 @@ namespace Installer
             if (d.Running) return Theme.Info;
             if (d.Paused) return Theme.Warn;
             if (st.State == WsState.Broken) return Theme.Accent;
-            if (st.State == WsState.UpToDate) return Theme.Warn;
+            if (st.State == WsState.HasUpdate) return Theme.Warn;
             if (st.State == WsState.Missing) return Theme.Ink3;
             if (st.State == WsState.Failed) return Theme.Accent;
             return Theme.Ink3;

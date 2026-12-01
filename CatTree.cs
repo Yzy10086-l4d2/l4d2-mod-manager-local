@@ -8025,7 +8025,7 @@ namespace Installer
                     string tag = "";
                     Color bg = Theme.Info;
                     if (st.State == WsState.Downloading) { tag = Lang.S("下载中") + " " + st.Pct + "%"; bg = Theme.Info; }
-                    else if (st.State == WsState.UpToDate) { tag = Lang.S("有更新"); bg = Theme.Warn; }
+                    else if (st.State == WsState.HasUpdate) { tag = Lang.S("有更新"); bg = Theme.Warn; }
                     else if (st.State == WsState.Broken) { tag = Lang.S("⚠ 缺件"); bg = Theme.Accent; }
                     else if (st.State == WsState.Missing) { tag = Lang.S("已删除"); bg = Theme.Ink3; }
                     else if (st.State == WsState.Failed) { tag = Lang.S("失败"); bg = Theme.Accent; }

@@ -23,7 +23,7 @@ namespace Installer
         internal const string Failed = "failed";          // 失败
         internal const string Complete = "complete";      // 已下载且完整
         internal const string Broken = "broken";          // 文件在，但结构不完整
-        internal const string UpToDate = "update";        // 已下载且接口有新版
+        internal const string HasUpdate = "update";       // 已下载、接口上已有新版（旧名 UpToDate 意思正好相反，2026-12-01 改名）
         internal const string Missing = "missing";        // 下过，但文件不在了
 
         internal sealed class Info
@@ -35,7 +35,7 @@ namespace Installer
             public string File = "";
             public long Size;
             public long Updated, Latest;    // 下载时的版本时间 / 网上最新版本时间
-            public string Why = "";         // 坏包原因
+            public string Why = "";         // 坏包原因 / 失败原因
             public int Pct;                 // 0-100，非下载中为 0
             public bool Running, Paused;    // 下载线程的状态（来自下载记录）
         }
@@ -137,6 +137,7 @@ namespace Installer
                 {
                     info.State = Failed;
                     info.Text = "失败：" + Short(live.Error);
+                    info.Why = live.Error;
                     info.Anomaly = true;
                     info.File = live.Path;
                     return info;
@@ -176,7 +177,7 @@ namespace Installer
 
             if (info.Latest > 0 && info.Updated > 0 && info.Latest > info.Updated)
             {
-                info.State = UpToDate;
+                info.State = HasUpdate;
                 info.Text = "有更新";
                 info.Anomaly = true;
                 return info;
@@ -196,9 +197,13 @@ namespace Installer
             {
                 case Downloading: return "正在下载 " + s.Pct + "%";
                 case Partial: return "下载中断 " + s.Pct + "%（接着下不会从头来）";
-                case Failed: return "上次下载失败：" + Short(s.Why.Length > 0 ? s.Why : s.Text);
+                case Failed:
+                    {
+                        string w = Short(s.Why);
+                        return w.Length > 0 ? "上次下载失败：" + w : "上次下载失败";
+                    }
                 case Broken: return "这个包结构不完整（" + s.Why + "），进游戏会缺模型/贴图";
-                case UpToDate: return "本机是旧版，网上有新版（重下即更新）";
+                case HasUpdate: return "本机是旧版，网上有新版（重下即更新）";
                 case Missing: return s.Text;
                 case Complete: return "已下载，结构完整";
                 default: return "还没下过";

@@ -198,6 +198,8 @@ namespace Installer
             // 以前只清 _装机记录 一处，addons 和库里的一直攒着，扫库时还会被当成怪文件。
             SweepGameTemps(Cfg.GameRoot);
             SweepGameTemps(ModRoot);
+            // 工坊预览图缓存以前只写不清（365 MB）：超 300 MB 就删到 250 MB
+            WsThumb.PruneCache(300L * 1024 * 1024, 250L * 1024 * 1024);
         }
 
         /// <summary>

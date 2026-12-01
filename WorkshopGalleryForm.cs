@@ -76,7 +76,6 @@ namespace Installer
         private readonly FlatButton btnSearch = new FlatButton();
         private readonly FlatButton btnDowns = new FlatButton();   // 「我的下载」页签（一个按钮来回切）
         private readonly FlatButton btnFav = new FlatButton();     // 喜爱 / 已喜爱
-        private readonly FlatButton btnUpdates = new FlatButton(); // 检查已下载 MOD 有没有新版
         private readonly DownloadsPage downsPage;       // 并进来的「我的下载」页（2026-11-30）
         private bool fromDowns;                         // 详情页是从「我的下载」点进来的：返回要回那一页
         private bool skipDetailRestore;                 // 切页时别顺手把上一次的详情拉回来（下面 OpenDetailFromDowns 用）
@@ -214,9 +213,7 @@ namespace Installer
             };
             Controls.Add(cboSort);
 
-            btnUpdates.Text = Lang.S("检查更新");
-            btnUpdates.Click += delegate { CheckUpdatesClicked(); };
-            // 「检查更新」按钮已撤：启动后会自动查一次（2026-12-01 用户要求），方法留着给自动流程参考
+            // 启动后自动查一次更新（2026-12-01 用户要求）：界面不再留「检查更新」按钮
 
             // 顶部两个页签：创意工坊 / 我的下载（下载管理不再单开窗口）
             // 一个按钮来回切：画廊时写「我的下载」，进了下载页写「← 创意工坊」
@@ -462,7 +459,7 @@ namespace Installer
             // 页签切换：整个窗口要么是画廊，要么是「我的下载」页
             bool dm = downsMode;
             lblCat.Visible = !dm; cboCat.Visible = !dm; txtQuery.Visible = !dm; btnSearch.Visible = !dm;
-            cboSort.Visible = !dm; btnUpdates.Visible = !dm;
+            cboSort.Visible = !dm;
             btnTop.Visible = !dm; btnPrevPage.Visible = !dm; btnNextPage.Visible = !dm;
             txtJump.Visible = !dm; lblJump.Visible = !dm; lblStatus.Visible = !dm;
             // 下载页不再给「← 创意工坊」单留一行（那一行中间全是空白）：返回走右上角那颗键，
@@ -1042,7 +1039,7 @@ namespace Installer
             {
                 WsState.Info bst = WsState.Of(it.Id);
                 if (bst.State == WsState.Downloading) { btnGet.Text = Lang.F("下载中 {0}%", bst.Pct); btnGet.Enabled = false; }
-                else if (bst.State == WsState.UpToDate) { btnGet.Text = Lang.S("更新到新版"); btnGet.Enabled = it.Url.Length > 0; }
+                else if (bst.State == WsState.HasUpdate) { btnGet.Text = Lang.S("更新到新版"); btnGet.Enabled = it.Url.Length > 0; }
                 else if (bst.State == WsState.Broken || bst.State == WsState.Missing) { btnGet.Text = Lang.S("重新下载"); btnGet.Enabled = it.Url.Length > 0; }
                 else if (bst.State == WsState.Complete) { btnGet.Text = Lang.S("重新下载"); btnGet.Enabled = it.Url.Length > 0; }
                 else { btnGet.Text = Lang.S("下载这个 MOD"); btnGet.Enabled = it.Url.Length > 0 && !it.IsCollection; }
@@ -1525,48 +1522,6 @@ namespace Installer
             t.Priority = ThreadPriority.BelowNormal;
             t.Start();
         }
-
-        /// <summary>
-        /// 检查更新：按下载记录里的 id 拉接口，比对 time_updated / file_size。
-        /// 结果弹一个「像应用商店」的列表，自己勾要更新哪些。
-        /// </summary>
-        private void CheckUpdatesClicked()
-        {
-            if (updating) return;
-            updating = true;
-            btnUpdates.Enabled = false;
-            lblStatus.Text = Lang.S("正在检查更新…");
-            Thread t = new Thread(delegate()
-            {
-                List<Workshop.UpdateInfo> list = null;
-                string err = null;
-                try { list = Workshop.CheckUpdates(null); }
-                catch (Exception ex) { err = ex.Message; }
-                Ui(delegate()
-                {
-                    updating = false;
-                    btnUpdates.Enabled = true;
-                    if (err != null) { lblStatus.Text = Lang.S("检查更新失败：") + err; return; }
-                    if (list == null || list.Count == 0)
-                    {
-                        lblStatus.Text = Lang.S("检查完成：已下载的 MOD 都是最新的");
-                        MessageBox.Show(this, Lang.S("检查完成：已下载的 MOD 都是最新的。"), Lang.S("检查更新"),
-                            MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        return;
-                    }
-                    lblStatus.Text = Lang.F("检查完成：{0} 个 MOD 有更新", list.Count);
-                    using (UpdateForm uf = new UpdateForm(list))
-                    {
-                        if (uf.ShowDialog(this) == DialogResult.OK) StartUpdates(uf.Selected);
-                    }
-                });
-            });
-            t.IsBackground = true;
-            t.Priority = ThreadPriority.BelowNormal;
-            t.Start();
-        }
-
-        private bool updating;
 
         /// <summary>把勾中的更新逐个下下来（覆盖原来的文件名，档位不变），完事刷新主界面。</summary>
         private void StartUpdates(List<Workshop.UpdateInfo> todo)

@@ -1614,7 +1614,7 @@ namespace Installer
                         if (p == null || string.IsNullOrEmpty(p.WorkshopId)) continue;
                         WsState.Info st = WsState.Of(p.WorkshopId);
                         if (st.State == WsState.Broken) { flag = "bad"; break; }
-                        if (st.State == WsState.UpToDate) flag = "upd";
+                        if (st.State == WsState.HasUpdate) flag = "upd";
                     }
                     g.Flag = flag;
                 }
