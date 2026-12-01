@@ -78,6 +78,8 @@ namespace Installer
         private readonly FlatButton btnFav = new FlatButton();     // 收藏 / 已收藏
         private readonly FlatButton btnUpdates = new FlatButton(); // 检查已下载 MOD 有没有新版
         private readonly DownloadsPage downsPage;       // 并进来的「我的下载」页（2026-11-30）
+        private CaptionButton capClose;                 // 自绘窗框右上角的 ×（画廊页用）
+        private CaptionButton capBack;                  // 同一位置的 ←（下载页用，点了回画廊）
 
         private bool downsMode;                        // true = 整个窗口切到「我的下载」
         private readonly FlatButton btnTop = new FlatButton();       // 回到顶部
@@ -145,7 +147,16 @@ namespace Installer
             StartPosition = FormStartPosition.CenterScreen;
             MinimizeBox = false;
             ShowInTaskbar = true;
-            Theme.BorderlessChrome(this, true, true);   // 标题 + × / □，四边可拉伸
+            capClose = Theme.BorderlessChrome(this, true, true);   // 标题 + × / □，四边可拉伸
+            // 2026-12-01 用户要求：进下载页时右上角的 × 换成「← 返回」。
+            // 同一位置、同一尺寸、同一画法，不另外占一行，也不新增一条顶部按钮行。
+            capBack = new CaptionButton();
+            capBack.Button = CaptionButton.Kind.Back;
+            capBack.SetBounds(ClientSize.Width - 44, 0, 44, 30);
+            capBack.Click += delegate { if (downsMode) ShowDowns(false); };
+            capBack.Visible = false;
+            Controls.Add(capBack);
+            Resize += delegate { capBack.Left = ClientSize.Width - 44; };
             Icon = Theme.WindowIcon("shop");            // 任务栏单独一个图标，跟下载管理区分开
 
             // ---- 顶部：找 ----
@@ -452,10 +463,19 @@ namespace Installer
             cboSort.Visible = !dm; btnUpdates.Visible = !dm;
             btnTop.Visible = !dm; btnPrevPage.Visible = !dm; btnNextPage.Visible = !dm;
             txtJump.Visible = !dm; lblJump.Visible = !dm; lblStatus.Visible = !dm;
+            // 下载页不再给「← 创意工坊」单留一行（那一行中间全是空白）：返回走右上角那颗键，
+            // 整块内容往上顶 42px，列表直接多出近两行的高度。
+            btnDowns.Visible = !dm;
             host.Visible = !dm;
             if (dm) detail.Visible = false;
             downsPage.Visible = dm;
-            int pageTop = S(56) + S(34);
+            if (capClose != null) capClose.Visible = !dm;
+            if (capBack != null)
+            {
+                capBack.Visible = dm;
+                if (dm) capBack.BringToFront();
+            }
+            int pageTop = dm ? S(14) + S(34) : S(56) + S(34);
             downsPage.SetBounds(m, pageTop, W - 2 * m, Math.Max(S(200), H - pageTop - S(12)));
 
             // 底部状态 + 翻页
@@ -1904,8 +1924,7 @@ namespace Installer
         private void UpdateDownsCaption()
         {
             int run = WorkshopDownloads.RunningCount;
-            btnDowns.Text = downsMode ? Lang.S("← 创意工坊")
-                : (run > 0 ? Lang.F("我的下载 ({0})", run) : Lang.S("我的下载"));
+            btnDowns.Text = run > 0 ? Lang.F("我的下载 ({0})", run) : Lang.S("我的下载");
             if (downsMode && downsPage != null && downsPage.Visible) downsPage.RefreshPage();
         }
 

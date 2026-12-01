@@ -422,9 +422,9 @@ namespace Installer
         /// 窗口顶部 44px 可拖动，Shown 时补 DWM 投影（无边框窗口默认没有阴影）。
         /// 只用于固定尺寸的对话框；可缩放窗口还要自己处理四条边，别直接套。
         /// </summary>
-        public static void BorderlessChrome(Form f)
+        public static CaptionButton BorderlessChrome(Form f)
         {
-            if (f == null) return;
+            if (f == null) return null;
             f.FormBorderStyle = FormBorderStyle.None;
             CaptionButton close = new CaptionButton();
             close.Button = CaptionButton.Kind.Close;
@@ -441,12 +441,13 @@ namespace Installer
                 close.BringToFront();
                 Native.AddShadow(f.Handle);
             };
+            return close;         // 交给调用方：需要时把它改画成「← 返回」（下载页就是）
         }
 
         /// <summary>同上，但窗口自带一条 34px 标题条（标题文字 + 底部 1px 线）。内容要自己整体下移 34px。</summary>
-        public static void BorderlessChrome(Form f, bool withTitle, bool withMax = false)
+        public static CaptionButton BorderlessChrome(Form f, bool withTitle, bool withMax = false)
         {
-            BorderlessChrome(f);
+            CaptionButton close = BorderlessChrome(f);
             if (withMax)
             {
                 CaptionButton max = new CaptionButton();
@@ -461,7 +462,7 @@ namespace Installer
                 max.BringToFront();
                 f.Resize += delegate { max.Left = f.ClientSize.Width - 88; };
             }
-            if (!withTitle) return;
+            if (!withTitle) return close;
             Label t = new Label();
             t.Text = f.Text;
             t.Font = Theme.UI;
@@ -483,6 +484,7 @@ namespace Installer
                 t.Width = Math.Max(120, f.ClientSize.Width - Dpi.S(200));
                 line.Width = f.ClientSize.Width;
             };
+            return close;
         }
 
         /// <summary>
@@ -2035,7 +2037,7 @@ namespace Installer
     /// </summary>
     internal class CaptionButton : Control
     {
-        public enum Kind { Min, Max, Restore, Close }
+        public enum Kind { Min, Max, Restore, Close, Back }
 
         private Kind kind = Kind.Min;
         public Kind Button
@@ -2096,6 +2098,15 @@ namespace Installer
                     case Kind.Close:
                         g.DrawLine(p, cx, cy, cx + s - 1, cy + s - 1);
                         g.DrawLine(p, cx + s - 1, cy, cx, cy + s - 1);
+                        break;
+                    case Kind.Back:
+                        // 返回键：「←」占同样的 10×10 方框，视觉重量和 × / □ 一致
+                        {
+                            int mid = cy + s / 2;
+                            g.DrawLine(p, cx + s - 1, mid, cx + Dpi.S(1), mid);
+                            g.DrawLine(p, cx + Dpi.S(1), mid, cx + Dpi.S(5), mid - Dpi.S(4));
+                            g.DrawLine(p, cx + Dpi.S(1), mid, cx + Dpi.S(5), mid + Dpi.S(4));
+                        }
                         break;
                 }
             }

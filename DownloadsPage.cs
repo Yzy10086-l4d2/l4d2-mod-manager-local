@@ -67,6 +67,8 @@ namespace Installer
         private readonly FlatButton btnLocate = new FlatButton();
         private readonly FlatButton btnDelete = new FlatButton();
         private readonly FlatButton btnOpenDir = new FlatButton();
+        private bool emptyAll = true;                  // 一条下载记录都没有：只留「打开下载文件夹」
+        private int btnRowY, btnInnerW;                // 右栏按钮那一排的起点和可用宽度（显隐变了要重排）
         private readonly Label lblStatus = new Label();
         private readonly Label lblEmpty = new Label();
 
@@ -120,6 +122,8 @@ namespace Installer
             lblProgLeft.ForeColor = Theme.Ink2; lblProgLeft.Font = Theme.UISmall;
             lblProgRight.ForeColor = Theme.Ink3; lblProgRight.Font = Theme.UISmall;
             lblProgRight.TextAlign = ContentAlignment.MiddleRight;
+            // 这一颗是页面唯一的主操作，按设计契约「主色只用在主操作」给红底，别和三颗次要按钮长一个样
+            btnAgain.Primary = true;
             btnAgain.Text = Lang.S("重新下载"); btnAgain.Click += delegate { Redownload(); };
             btnPause.Text = Lang.S("暂停"); btnPause.Soft = true; btnPause.Click += delegate { PauseOrResume(); };
             btnCancel.Text = Lang.S("取消下载"); btnCancel.Soft = true; btnCancel.Click += delegate { CancelTask(); };
@@ -173,14 +177,19 @@ namespace Installer
             int x = m;
             foreach (FlatButton b in new FlatButton[] { btnFAll, btnFDown, btnFDone, btnFBad, btnFFav })
             {
+                if (!b.Visible) continue;             // 计数为 0 的筛选不占位，后面的自己左移
                 int w = S(84);
                 b.SetBounds(x, top, w, S(28));
                 x += w + S(6);
             }
-            cboSort.SetBounds(x + S(6), top, S(104), S(28));
+            cboSort.Visible = !emptyAll;
+            if (cboSort.Visible) cboSort.SetBounds(x + S(6), top, S(104), S(28));
+            // 「打开下载文件夹」只在一条记录都没有时露头：有记录时右栏「打开文件位置」就是这条通路，
+            // 同一件事不再给两个入口（2026-12-01 用户要求去掉多余按钮）
+            btnOpenDir.Visible = emptyAll;
             btnOpenDir.SetBounds(W - m - S(126), top, S(126), S(28));
 
-            int bodyTop = top + S(28) + S(10);
+            int bodyTop = emptyAll ? top : top + S(28) + S(10);
             int bodyH = Math.Max(S(120), H - bodyTop - S(40));
             int rightW = Math.Max(S(280), Math.Min(S(380), W * 30 / 100));
             int listW = Math.Max(S(320), W - 2 * m - S(12) - rightW);
@@ -199,11 +208,8 @@ namespace Installer
             lblProgLeft.SetBounds(S(12), ry, rw / 2, S(18));
             lblProgRight.SetBounds(S(12) + rw / 2, ry, rw / 2, S(18)); ry += S(22);
             bar.SetBounds(S(12), ry, rw, S(10)); ry += S(20);
-            btnAgain.SetBounds(S(12), ry, S(96), S(30));
-            btnPause.SetBounds(S(12) + S(100), ry, S(80), S(30));
-            btnCancel.SetBounds(S(12) + S(184), ry, S(90), S(30)); ry += S(38);
-            btnLocate.SetBounds(S(12), ry, S(112), S(30));
-            btnDelete.SetBounds(S(12) + S(118), ry, S(96), S(30));
+            btnRowY = ry; btnInnerW = rw;
+            LayoutButtons();
 
             lblStatus.SetBounds(m, H - S(30), W - 2 * m, S(22));
             scroll = ClampScroll(scroll);
@@ -295,11 +301,22 @@ namespace Installer
                 else if (st0.State == WsState.Complete) nDone++;
                 else nBad++;
             }
+            int favN = Favorites.Count();
             btnFAll.Text = Lang.S("全部") + " " + all.Count;
             btnFDown.Text = Lang.S("下载中") + " " + nDown;
             btnFDone.Text = Lang.S("已下载") + " " + nDone;
             btnFBad.Text = Lang.S("异常") + " " + nBad;
-            btnFFav.Text = Lang.S("收藏") + " " + Favorites.Count();
+            btnFFav.Text = Lang.S("收藏") + " " + favN;
+            // 2026-12-01 用户反馈「无用按钮太多」：计数为 0 的筛选不显示（有内容了自己回来），
+            // 点进去永远是空列表的入口不该摆在台面上。一条记录都没有时连「全部」也不摆。
+            btnFAll.Visible = all.Count > 0;
+            btnFDown.Visible = nDown > 0;
+            btnFDone.Visible = nDone > 0;
+            btnFBad.Visible = nBad > 0;
+            btnFFav.Visible = favN > 0;
+            // 正在用着的筛选变成 0 了（比如刚下完「下载中」清零）：退回「全部」，别把用户晾在空列表上
+            if ((filter == "down" && nDown == 0) || (filter == "done" && nDone == 0)
+                || (filter == "bad" && nBad == 0) || (filter == "fav" && favN == 0)) filter = "all";
 
             data.Clear();
             foreach (WsDownload d in all)
@@ -316,6 +333,7 @@ namespace Installer
             scroll = ClampScroll(scroll);
 
             bool empty = data.Count == 0;
+            emptyAll = all.Count == 0;
             rows.Visible = !empty;
             lblEmpty.Visible = empty;
             if (empty) lblEmpty.BringToFront();
@@ -323,6 +341,7 @@ namespace Installer
             lblStatus.Text = all.Count == 0 ? "" : "共 " + all.Count + " 条 · 已下载 " + nDone + " · 异常 " + nBad + (nDown > 0 ? " · 下载中 " + nDown : "");
             UpdateButtons();
             UpdateDetail();
+            LayoutPage();          // 筛选条 / 右栏按钮的显隐刚变过，位置要跟着重排
             rows.Invalidate();
         }
 
@@ -575,24 +594,54 @@ namespace Installer
         // ---------- 右侧详情 ----------
         private WsDownload Sel() { return selIndex >= 0 && selIndex < data.Count ? data[selIndex] : null; }
 
+        /// <summary>
+        /// 右栏按钮：按当前这条记录的状态决定「出不出来」，不再一律摆出来灰着。
+        /// 2026-12-01 用户反馈：常态 5 颗按钮里 2 颗永远点不动，看着像一堆工具其实多半没用。
+        /// 可见即能用，所以 Enabled 直接跟着 Visible 走。
+        /// </summary>
         private void UpdateButtons()
         {
             WsDownload sel = Sel();
             bool has = sel != null;
-            btnAgain.Enabled = has && sel.Url.Length > 0;
-            btnPause.Enabled = has && (sel.Running || sel.Paused);
+            bool down = has && (sel.Running || sel.Paused);
+            bool onDisk = has && sel.ExistsOnDisk;
+            btnAgain.Visible = has && sel.Url.Length > 0;
+            btnPause.Visible = down;
             btnPause.Text = sel != null && sel.Paused ? Lang.S("继续") : Lang.S("暂停");
-            btnCancel.Enabled = has && (sel.Running || sel.Paused);
-            btnLocate.Enabled = has && sel.ExistsOnDisk;
-            btnDelete.Enabled = has && sel.ExistsOnDisk;
+            btnCancel.Visible = down;
+            btnLocate.Visible = onDisk;
+            btnDelete.Visible = onDisk;
+            foreach (FlatButton b in new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnDelete })
+                b.Enabled = b.Visible;
+            LayoutButtons();
+        }
+
+        /// <summary>把可见的那几颗按钮从左往右摆，超宽就换行（宽度按各自的文字定，不硬塞两排）。</summary>
+        private void LayoutButtons()
+        {
+            if (btnInnerW <= 0) return;
+            FlatButton[] bs = new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnDelete };
+            int[] ws = new int[] { 96, 80, 90, 112, 96 };
+            int rightEdge = S(12) + btnInnerW;
+            int x = S(12), y = btnRowY, h = S(30);
+            for (int i = 0; i < bs.Length; i++)
+            {
+                FlatButton b = bs[i];
+                if (!b.Visible) continue;
+                int w = S(ws[i]);
+                if (x + w > rightEdge && x > S(12)) { x = S(12); y += h + S(8); }
+                b.SetBounds(x, y, w, h);
+                x += w + S(8);
+            }
         }
 
         private void UpdateDetail()
         {
             WsDownload sel = Sel();
             bool has = sel != null;
-            foreach (Control c in new Control[] { hero, lblTitle, lblMeta, lblState, lblPath, btnAgain, btnPause, btnCancel, btnLocate, btnDelete })
+            foreach (Control c in new Control[] { hero, lblTitle, lblMeta, lblState, lblPath })
                 c.Visible = has;
+            UpdateButtons();                     // 按钮显隐只走 UpdateButtons 一处，别在这里各改各的
             if (!has) return;
             WsState.Info st = WsState.Of(sel.Id);
             hero.Image = null;
