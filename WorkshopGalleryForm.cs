@@ -74,7 +74,7 @@ namespace Installer
         private readonly TextBox txtQuery = new TextBox();
         private readonly ComboBox cboSort = new ComboBox();
         private readonly FlatButton btnSearch = new FlatButton();
-        private readonly FlatButton btnDowns = new FlatButton();   // 「我的下载」页签（一个按钮来回切）
+        private readonly Segmented segMode = new Segmented();   // 「创意工坊 | 我的下载」两段（原来是同一颗按钮来回切）
         private readonly FlatButton btnFav = new FlatButton();     // 喜爱 / 已喜爱
         private readonly DownloadsPage downsPage;       // 并进来的「我的下载」页（2026-11-30）
         private bool fromDowns;                         // 详情页是从「我的下载」点进来的：返回要回那一页
@@ -219,10 +219,11 @@ namespace Installer
 
             // 顶部两个页签：创意工坊 / 我的下载（下载管理不再单开窗口）
             // 一个按钮来回切：画廊时写「我的下载」，进了下载页写「← 创意工坊」
-            btnDowns.Text = Lang.S("我的下载");
-            btnDowns.Soft = true;
-            btnDowns.Click += delegate { ShowDowns(!downsMode); };
-            Controls.Add(btnDowns);
+            // 2026-12-02：原来只有一颗「我的下载」按钮来回切，用户看不出自己在哪一页。
+            // 现在两段并列，当前页常驻高亮；「有几个在下」的计数挂在第二段上。
+            segMode.Items = new string[] { Lang.S("创意工坊"), Lang.S("我的下载") };
+            segMode.SelectedIndexChanged += delegate { ShowDowns(segMode.SelectedIndex == 1); };
+            Controls.Add(segMode);
 
             downsPage = new DownloadsPage(o, this);
             downsPage.Visible = false;
@@ -262,7 +263,12 @@ namespace Installer
 
             picHero.SizeMode = PictureBoxSizeMode.Zoom;     // 完整显示整张图（比例不符时两侧留底色，不裁切）
             picHero.BackColor = Theme.SurfaceAlt;
-            picHero.BorderStyle = BorderStyle.FixedSingle;
+            picHero.BorderStyle = BorderStyle.None;         // 系统 FixedSingle 是浅色蓝白线，深色下像贴纸边
+            picHero.Paint += delegate(object s, PaintEventArgs e2)
+            {
+                using (Pen p = new Pen(Theme.CardEdge))
+                    e2.Graphics.DrawRectangle(p, 0, 0, picHero.Width - 1, picHero.Height - 1);
+            };
             detail.Controls.Add(picHero);
 
             // 说明文字挂成 picHero 的子控件：父控件总把自己的子控件画在自己的图上面，
@@ -348,11 +354,12 @@ namespace Installer
             detail.Controls.Add(depList);
 
             btnOpen.Text = Lang.S("在浏览器打开");
+            btnOpen.Plain = true;      // 三档视觉重量：下载实心 / 这一颗和「配套」描边 / 喜爱与译文只做幽灵
             btnOpen.Click += delegate { OpenInBrowser(); };
             detail.Controls.Add(btnOpen);
 
             btnFav.Text = Lang.S("喜爱");
-            btnFav.Soft = true;
+            btnFav.Plain = true;
             btnFav.Click += delegate
             {
                 if (detailItem == null) return;
@@ -363,6 +370,7 @@ namespace Installer
             detail.Controls.Add(btnFav);
 
             btnLang.Text = Lang.S(WsTranslate.TranslateLabel);
+            btnLang.Plain = true;           // 同上：译文/原文是辅助动作，不抢「下载」的重量
             btnLang.Click += delegate { OnLangClick(); };
             detail.Controls.Add(btnLang);
 
@@ -442,15 +450,15 @@ namespace Installer
 
             // 顶部一行：左边找，右边去别处（整体让出 34px 自绘标题条）
             int y = S(14) + S(34);
-            lblCat.SetBounds(m, y + S(4), S(36), S(20));
-            cboCat.SetBounds(m + S(40), y, S(160), S(26));
-
+            lblCat.SetBounds(m, y + S(6), S(36), S(20));            // 2026-12-02：文字基线和 28 高的框对齐
+            cboCat.SetBounds(m + S(40), y + S(1), S(160), S(28));
+ 
             int bx = W - m;
-            btnDowns.SetBounds(bx - S(96), y, S(96), S(30)); bx -= S(96) + S(8);
-            cboSort.SetBounds(bx - S(104), y + S(2), S(104), S(26)); bx -= S(104) + S(8);
+            segMode.SetBounds(bx - S(184), y, S(184), S(30)); bx -= S(184) + S(8);
+            cboSort.SetBounds(bx - S(104), y + S(1), S(104), S(28)); bx -= S(104) + S(8);
             btnSearch.SetBounds(bx - S(64), y, S(64), S(30)); bx -= S(64) + S(8);
             int qx = m + S(40) + S(160) + S(8);
-            txtQuery.SetBounds(qx, y + S(2), Math.Max(S(120), bx - S(8) - qx), S(26));
+            txtQuery.SetBounds(qx, y + S(1), Math.Max(S(120), bx - S(8) - qx), S(28));
 
             int top = S(56) + S(34);
             int bottom = S(64);
@@ -466,7 +474,7 @@ namespace Installer
             txtJump.Visible = !dm; lblJump.Visible = !dm; lblStatus.Visible = !dm;
             // 下载页不再给「← 创意工坊」单留一行（那一行中间全是空白）：返回走右上角那颗键，
             // 整块内容往上顶 42px，列表直接多出近两行的高度。
-            btnDowns.Visible = !dm;
+            segMode.Visible = true;              // 两段始终在场：在下载页里也要能看见「自己在哪」
             host.Visible = !dm;
             if (dm) detail.Visible = false;
             downsPage.Visible = dm;
@@ -1866,6 +1874,7 @@ namespace Installer
         {
             if (downsMode == on) return;
             downsMode = on;
+            segMode.SelectedIndex = on ? 1 : 0;    // 只同步，不触发（ShowDowns 可能从返回键/状态行进来）
             ApplyLayout();                       // 先切可见性，再刷新：列表在隐藏状态下建行，WinForms 只画得出前两行
             if (on) { downsPage.RefreshPage(); downsPage.Refresh(); }
             else if (detailItem != null && !skipDetailRestore) ShowDetail(detailItem);
@@ -1958,7 +1967,11 @@ namespace Installer
         private void UpdateDownsCaption()
         {
             int run = WorkshopDownloads.RunningCount;
-            btnDowns.Text = run > 0 ? Lang.F("我的下载 ({0})", run) : Lang.S("我的下载");
+            segMode.Items = new string[]
+            {
+                Lang.S("创意工坊"),
+                run > 0 ? Lang.F("我的下载 ({0})", run) : Lang.S("我的下载")
+            };
             if (downsMode && downsPage != null && downsPage.Visible) downsPage.RefreshPage();
         }
 
@@ -2193,7 +2206,7 @@ namespace Installer
     {
         private readonly CheckedListBox lb = new CheckedListBox();
         private readonly Label hint = new Label();
-        private readonly FlatButton allOn = new FlatButton(), allOff = new FlatButton();
+        private readonly Toggle tglAll = new Toggle();     // 「全选」：原来「全选 / 全不选」两颗（2026-12-02 合并）
         private readonly FlatButton go = new FlatButton(), no = new FlatButton();
         private readonly List<Workshop.UpdateInfo> all;
         private static int S(int v) { return Dpi.S(v); }
@@ -2223,7 +2236,7 @@ namespace Installer
 
             lb.SetBounds(S(16), S(48), ClientSize.Width - S(32), ClientSize.Height - S(112));
             lb.CheckOnClick = true;
-            lb.BorderStyle = BorderStyle.FixedSingle;
+            lb.BorderStyle = BorderStyle.None;      // 系统 FixedSingle 在深色下是一圈发白的线
             lb.BackColor = Theme.Surface;
             lb.ForeColor = Theme.Ink;
             lb.Font = Theme.UI;
@@ -2234,15 +2247,14 @@ namespace Installer
             }
             Controls.Add(lb);
 
-            allOn.Text = Lang.S("全选");
-            allOn.SetBounds(S(16), ClientSize.Height - S(52), S(72), S(Theme.H));
-            allOn.Click += delegate { for (int i = 0; i < lb.Items.Count; i++) lb.SetItemChecked(i, true); };
-            Controls.Add(allOn);
-
-            allOff.Text = Lang.S("全不选");
-            allOff.SetBounds(S(96), ClientSize.Height - S(52), S(84), S(Theme.H));
-            allOff.Click += delegate { for (int i = 0; i < lb.Items.Count; i++) lb.SetItemChecked(i, false); };
-            Controls.Add(allOff);
+            tglAll.Caption = Lang.S("全选");
+            tglAll.SetBounds(S(16), ClientSize.Height - S(52), S(150), S(Theme.H));
+            tglAll.Checked = true;
+            tglAll.CheckedChanged += delegate
+            {
+                for (int i = 0; i < lb.Items.Count; i++) lb.SetItemChecked(i, tglAll.Checked);
+            };
+            Controls.Add(tglAll);
 
             go.Text = Lang.S("开始更新");
             go.Primary = true;
@@ -2279,8 +2291,7 @@ namespace Installer
             int m = S(16), by = H - S(52);
             hint.SetBounds(m, S(42), Math.Max(S(120), W - 2 * m - S(44)), S(20));
             lb.SetBounds(m, S(68), Math.Max(S(200), W - 2 * m), Math.Max(S(120), H - S(132)));
-            allOn.SetBounds(m, by, S(72), S(Theme.H));
-            allOff.SetBounds(m + S(80), by, S(84), S(Theme.H));
+            tglAll.SetBounds(m, by, S(150), S(Theme.H));
             no.SetBounds(W - m - S(92), by, S(92), S(Theme.H));
             go.SetBounds(W - m - S(112) - S(12) - S(112), by, S(112), S(Theme.H));
         }

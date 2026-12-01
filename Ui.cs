@@ -518,19 +518,19 @@ namespace Installer
             const int refreshW = 32;    // 「刷新」：常驻顶栏，和主操作同一排
             const int topGap = 8;
             // 顶栏分三组：启动项·工坊（对象操作）| 总览·设置·刷新（视图与状态）| 主操作
-            const int groupGap = 10;
+            const int groupGap = 12;
             int capX = CapStartX(W);
-            int installX = capX - Dpi.S(18) - installW;
+            int installX = capX - Dpi.S(16) - installW;
             int refreshX = installX - groupGap - refreshW;
             int settingsX = refreshX - groupGap - settingsW;
             int viewX = settingsX - groupGap - viewW;
             int wsX = viewX - groupGap - wsW;
             int findX = wsX - topGap - findW;
-            btnLaunch = new FlatButton(); btnLaunch.Plain = true; btnLaunch.Icon = "ui-bolt"; btnLaunch.Text = ""; btnLaunch.SetBounds(findX, 16, findW, Theme.H);
+            btnLaunch = new FlatButton(); btnLaunch.Plain = true; btnLaunch.Icon = "ui-bolt"; btnLaunch.Text = ""; btnLaunch.SetBounds(findX, 12, findW, Theme.H);
             btnLaunch.AccessibleName = "启动项组合";
             // 前置底座：不进分类树，像启动项一样单独一个窗口（2026-12-02 用户定）
             btnBases = new FlatButton(); btnBases.Plain = true; btnBases.Icon = "ui-stack"; btnBases.Text = "";
-            btnBases.SetBounds(findX - topGap - 32, 16, 32, Theme.H);
+            btnBases.SetBounds(findX - topGap - 32, 12, 32, Theme.H);
             btnBases.AccessibleName = "前置底座";
             btnBases.Click += delegate { using (BaseCatalogForm f = new BaseCatalogForm(this)) f.ShowDialog(this); };
             tips.SetToolTip(btnBases, "前置底座：给别的 MOD 垫底的东西（表情 / 动作 / 粒子 / 音效 / 脚本 / 框架）。\r\n这些东西不进分类树，装不装自己决定。");
@@ -540,7 +540,7 @@ namespace Installer
             Controls.Add(btnLaunch);
             // 工坊导入：入口放顶栏而不是藏在设置里 —— 这是「往库里加东西」的主路径之一
             btnWorkshop = new FlatButton(); btnWorkshop.Plain = true; btnWorkshop.Icon = "ui-shop"; btnWorkshop.Text = "";
-            btnWorkshop.SetBounds(wsX, 16, wsW, Theme.H);
+            btnWorkshop.SetBounds(wsX, 12, wsW, Theme.H);
             btnWorkshop.AccessibleName = "从创意工坊导入";
             btnWorkshop.Click += delegate { OpenWorkshop(); };
             tips.SetToolTip(btnWorkshop, "从 Steam 创意工坊导入：粘贴物品或合集链接，直接下到 MOD 库里。\r\n"
@@ -548,7 +548,7 @@ namespace Installer
             Controls.Add(btnWorkshop);
 
             btnSettings = new FlatButton(); btnSettings.Plain = true; btnSettings.Icon = "ui-tune"; btnSettings.Text = "";
-            btnSettings.SetBounds(settingsX, 16, settingsW, Theme.H);
+            btnSettings.SetBounds(settingsX, 12, settingsW, Theme.H);
             btnSettings.AccessibleName = "打开设置";
             btnSettings.Click += delegate
             {
@@ -577,7 +577,7 @@ namespace Installer
 
             // 总览 / 方案树：同一份数据的两种看法，按钮上写的是「点了会去哪种」
             btnView = new FlatButton(); btnView.Plain = true; btnView.Icon = "ui-grid"; btnView.Text = "";
-            btnView.SetBounds(viewX, 16, viewW, Theme.H);
+            btnView.SetBounds(viewX, 12, viewW, Theme.H);
             btnView.Click += delegate
             {
                 // 方案总览改成独立窗口：以前是盖在主界面上的整块看板，用户嫌「糊在原窗口上」。
@@ -616,8 +616,8 @@ namespace Installer
                 // 三个胶囊：底色按悬停换一档（原来这段贴了两遍，画出来还是同一个样子）
                 CtxChip(ep2.Graphics, chipSave, false, Lang.S("另存"), chipHover == 0);
                 CtxChip(ep2.Graphics, chipApply, false, Lang.S("套用"), chipHover == 1);
-                CtxChip(ep2.Graphics, chipUnmatch, !chipUnmatchOn,
-                    unmatchedText, chipHover == 2);
+                // 「未识别 N 个」是提示/跳转，不是和「另存/套用」同级的动作：不加边框，只用一个小红点 + 文字
+                CtxChipLink(ep2.Graphics, chipUnmatch, !chipUnmatchOn, unmatchedText, chipHover == 2);
             };
             ctxBar.MouseUp += delegate(object sp3, MouseEventArgs me3)
             {
@@ -664,7 +664,7 @@ namespace Installer
                 int bx = ctxBar.Width - Dpi.S(12);
                 if (chipUnmatchOn)
                 {
-                    int wUn = Dpi.S(Theme.FitW(unmatchedText, Theme.UI, 92, 18));   // 「未识别 62 个」放不下就整块省成「未识…」
+                    int wUn = Dpi.S(Theme.FitW(unmatchedText, Theme.UI, 92, 30));   // 30 = 左侧红点 20 + 右边距 10
                     chipUnmatch = new Rectangle(bx - wUn, Dpi.S(3), wUn, Theme.H);
                     bx -= wUn + Dpi.S(6);
                 }
@@ -725,7 +725,7 @@ namespace Installer
             txtSearch.Enter += delegate { if (lblSearchHint != null) lblSearchHint.Visible = false; };
             txtSearch.Leave += delegate { if (lblSearchHint != null) lblSearchHint.Visible = txtSearch.Visible && !txtSearch.Focused && txtSearch.Text.Length == 0; }; Theme.Dress(txtSearch); txtSearch.TextChanged += delegate { searchTimer.Stop(); searchTimer.Start(); }; Controls.Add(txtSearch);
             tips.SetToolTip(txtSearch, Lang.S("搜名字 / 替换了什么 / 位置名。Ctrl+F 快速聚焦，Esc 清空并返回方案树。\r\n停止输入 250 ms 自动筛；点搜索结果可跳回它在树里的位置。"));
-            btnClearSearch = new FlatButton(); btnClearSearch.Text = Lang.S("清空"); btnClearSearch.SetBounds(rightW - 68, 34, 56, 24);
+            btnClearSearch = new FlatButton(); btnClearSearch.Text = Lang.S("清空"); btnClearSearch.Plain = true; btnClearSearch.SetBounds(rightW - 68, 34, 56, 24);
             btnClearSearch.AccessibleName = "清空搜索并返回方案树";
             btnClearSearch.Click += delegate { txtSearch.Clear(); RefreshMods(); txtSearch.Focus(); };
             tips.SetToolTip(btnClearSearch, Lang.S("清空搜索并返回方案树（Esc）"));
@@ -782,14 +782,14 @@ namespace Installer
             btnInstall = new FlatButton(); btnInstall.Text = Lang.S("安装这套方案"); btnInstall.Primary = true;
             btnInstall.AccessibleName = "把游戏里的开关替换成当前勾选的这套";
             btnInstall.Font = new Font(Theme.UI, FontStyle.Bold);
-            btnInstall.SetBounds(installX, 16, installW, Theme.H);   // 方案 B：主操作上顶栏
+            btnInstall.SetBounds(installX, 12, installW, Theme.H);   // 方案 B：主操作上顶栏
             btnInstall.Click += delegate { DoInstall(); }; Controls.Add(btnInstall);
 
             // 快捷刷新 = 「刷新游戏现状」那个动作，常驻顶栏主操作那一排（2026-11-21 用户定：放右上看得到）。
             // 一套逻辑两个入口，不另写一份：重扫库 + 重读 addonlist + 勾选对齐游戏现状。
             btnRefreshLib = new FlatButton(); btnRefreshLib.Plain = true; btnRefreshLib.Icon = "ui-refresh";
             btnRefreshLib.Text = "";
-            btnRefreshLib.SetBounds(refreshX, 16, refreshW, Theme.H);
+            btnRefreshLib.SetBounds(refreshX, 12, refreshW, Theme.H);
             btnRefreshLib.AccessibleName = "刷新游戏现状";
             btnRefreshLib.Click += delegate { DoRefreshGame(); };
             tips.SetToolTip(btnRefreshLib, Lang.S("刷新游戏现状：重扫 MOD 库 + 重读 addons 与 addonlist.txt，\r\n勾选对齐成游戏里实际开着的那些。只读，不动游戏文件。"));
@@ -3692,6 +3692,24 @@ namespace Installer
                 | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
 
+        /// <summary>提示型条目（未识别计数）：不描边、不填底，左侧一个小红点，和右侧两颗动作胶囊分开。</summary>
+        private void CtxChipLink(Graphics g, Rectangle r, bool hidden, string text, bool hover)
+        {
+            if (hidden || r.Width <= 0 || string.IsNullOrEmpty(text)) return;
+            if (hover)
+            {
+                using (System.Drawing.Drawing2D.GraphicsPath gp = Theme.Round(r, Theme.R))
+                using (SolidBrush b = new SolidBrush(Theme.BtnHover)) g.FillPath(b, gp);
+            }
+            int dot = Dpi.S(6);
+            using (SolidBrush db = new SolidBrush(Theme.Accent))
+                g.FillEllipse(db, r.Left + Dpi.S(8), r.Top + (r.Height - dot) / 2, dot, dot);
+            TextRenderer.DrawText(g, text, Theme.UI,
+                new Rectangle(r.Left + Dpi.S(20), r.Top, Math.Max(0, r.Width - Dpi.S(24)), r.Height),
+                Theme.Ink2, TextFormatFlags.Left | TextFormatFlags.VerticalCenter
+                | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+
         /// <summary>鼠标落在哪个胶囊里：0 另存 / 1 套用 / 2 未识别 / -1 都不在。</summary>
         private int ChipAt(Point p)
         {
@@ -3968,8 +3986,8 @@ namespace Installer
 
                 // 底部动作区同理：Anchor 只在「距底多远」这一维上跟，自检里连着改几档尺寸时
                 // 会一路漂（窗口缩回 900 却还停在 200% 的位置），所以每次按设计值钉死。
-                btnInstall.Top = Dpi.S(16);
-                btnInstall.Left = Dpi.S(CapStartX(W) - 18) - Dpi.S(W >= 1240 ? Theme.FitW(Lang.S("安装这套方案"), Theme.UIBold, 124, 40) : 124);   // 让开右上角三颗窗口键；窄窗仍用 124，先保搜索宽
+                btnInstall.Top = Dpi.S(12);
+                btnInstall.Left = Dpi.S(CapStartX(W) - 16) - Dpi.S(W >= 1240 ? Theme.FitW(Lang.S("安装这套方案"), Theme.UIBold, 124, 40) : 124);   // 让开右上角三颗窗口键；窄窗仍用 124，先保搜索宽
                 bar.Top = Dpi.S(H - 26);
                 btnCancel.Top = Dpi.S(H - 34);
                 // 状态行位置由 PinBottomRow 统一给（它按物理像素算，换算不会漂）
@@ -3981,10 +3999,10 @@ namespace Installer
             const int viewW = 32;
             const int wsW = 32;
             const int topGap = 8;
-            const int groupGap = 10;
+            const int groupGap = 12;      // 2026-12-02：10 不在 4 的栅格上，和 8 / 18 三种间距并存，统一到 12
             int installW = W >= 1240 ? Theme.FitW(Lang.S("安装这套方案"), Theme.UIBold, 124, 40) : 124;
             const int refreshW = 32;
-            int installX = CapStartX(W) - 18 - installW;
+            int installX = CapStartX(W) - 16 - installW;
             int refreshX = installX - groupGap - refreshW;
             int settingsX = refreshX - groupGap - settingsW;
             int viewX = settingsX - groupGap - viewW;
@@ -4021,25 +4039,27 @@ namespace Installer
                 int searchLeft = searchRight - clearW2 - Dpi.S(6) - searchW2;
                 searchCapVisible = showSearch && searchLeft - Dpi.S(40) >= schemeRight + Dpi.S(8);
                 lastSchemeLeft = schemeLeft;
-                if (btnScheme != null) btnScheme.SetBounds(schemeLeft, Dpi.S(16), schemeW2, Theme.H);
+                if (btnScheme != null) btnScheme.SetBounds(schemeLeft, Dpi.S(12), schemeW2, Theme.H);
                 if (lblSearchCap != null)
                 {
-                    lblSearchCap.SetBounds(searchLeft - Dpi.S(40), Dpi.S(22), Dpi.S(34), Dpi.S(18));
+                    lblSearchCap.SetBounds(searchLeft - Dpi.S(40), Dpi.S(18), Dpi.S(34), Dpi.S(20));
                     lblSearchCap.Visible = searchCapVisible;
                 }
                 if (txtSearch != null)
                 {
-                    txtSearch.SetBounds(searchLeft, Dpi.S(18), searchW2, Dpi.S(26));
+                    // 2026-12-02 审计：顶栏 56 高、按钮 32 高，纵向应当统一落在 12..44。
+                    // 以前输入框是 26 高放在 18、按钮放在 16，一行里两种基线和两种高度，看着发锯齿。
+                    txtSearch.SetBounds(searchLeft, Dpi.S(12), searchW2, Theme.H);
                     txtSearch.Visible = showSearch;
                 }
                 if (lblSearchHint != null && txtSearch != null)
                 {
-                    lblSearchHint.SetBounds(searchLeft + Dpi.S(6), Dpi.S(21), Math.Max(Dpi.S(12), searchW2 - clearW2 - Dpi.S(12)), Dpi.S(20));
+                    lblSearchHint.SetBounds(searchLeft + Dpi.S(10), Dpi.S(12), Math.Max(Dpi.S(12), searchW2 - clearW2 - Dpi.S(14)), Theme.H);
                     lblSearchHint.Visible = showSearch && !txtSearch.Focused && txtSearch.Text.Length == 0;
                 }
                 if (btnClearSearch != null)
                 {
-                    btnClearSearch.SetBounds(searchRight - clearW2, Dpi.S(19), clearW2, Dpi.S(24));
+                    btnClearSearch.SetBounds(searchRight - clearW2, Dpi.S(12), clearW2, Theme.H);
                     btnClearSearch.Visible = showSearch;
                 }
                 if (pnlScheme != null) pnlScheme.SetBounds(schemeLeft, Dpi.S(52), Math.Max(Dpi.S(260), schemeW2), Dpi.S(200));
@@ -4056,7 +4076,7 @@ namespace Installer
 
             // 底部：右边一组（工具 + 次要 + 主操作）
             btnInstall.Left = Dpi.S(installX);
-            btnInstall.Top = Dpi.S(16);
+            btnInstall.Top = Dpi.S(12);
             btnInstall.Width = Dpi.S(installW);
             lblStatus.Width = Dpi.S(W - 2 * Theme.M - 258);   // 右边留 4px 给「N 个 MOD · X GB」，别让两段字压在一起
             if (lblNotice != null) { lblNotice.Left = Dpi.S(W - Theme.M - 240); lblNotice.Top = lblStatus.Top; }

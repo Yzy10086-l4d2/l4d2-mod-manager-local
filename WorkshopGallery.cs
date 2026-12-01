@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -33,7 +33,7 @@ namespace Installer
         // WordBreak 文字排版），这就是滚动发卡/卡顿的主因。
         private readonly Dictionary<string, Bitmap> cardCache = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
         private int cacheW = -1;                // 缓存生成时的卡宽：宽度变了全部作废
-        private int cols = 1, cardW = 240, cardH = 200, gap = 14, imgH = 135;
+        private int cols = 1, cardW = 240, cardH = 200, gap = 12, imgH = 135;
         private int lastW = -1;
 
         /// <summary>点中一张卡。</summary>
@@ -259,7 +259,7 @@ namespace Installer
         public void Relayout()
         {
             int w = Math.Max(Dpi.S(200), Width);
-            gap = Dpi.S(14);
+            gap = Dpi.S(Theme.G);
             int minW = Dpi.S(210);
             cols = Math.Max(1, (w + gap) / (minW + gap));
             cardW = (w - gap * (cols - 1)) / cols;
@@ -505,7 +505,7 @@ namespace Installer
             if (r.Bottom < top || r.Top > top + viewH) return;
 
             bool hot = hover == -2;
-            using (GraphicsPath p = Theme.Round(r, Dpi.S(10)))
+            using (GraphicsPath p = Theme.Round(r, Dpi.S(Theme.CardR)))
             {
                 using (SolidBrush b = new SolidBrush(hot ? Theme.SurfaceAlt : Theme.Surface)) g.FillPath(b, p);
                 using (Pen pen = new Pen(hot ? Theme.Accent : Theme.CardEdge))
@@ -544,7 +544,7 @@ namespace Installer
         /// </summary>
         private void DrawSkeletonCard(Graphics g, Rectangle r, int idx)
         {
-            using (GraphicsPath p = Theme.Round(r, Dpi.S(10)))
+            using (GraphicsPath p = Theme.Round(r, Dpi.S(Theme.CardR)))
             {
                 using (SolidBrush b = new SolidBrush(Theme.Surface)) g.FillPath(b, p);
                 using (Pen pen = new Pen(Theme.CardEdge)) g.DrawPath(pen, p);
@@ -569,7 +569,7 @@ namespace Installer
             }
             // 扫光：静态骨架看起来像"卡住了"，一道走动的光才像"在加载"
             Region old = g.Clip;
-            using (GraphicsPath p = Theme.Round(r, Dpi.S(10)))
+            using (GraphicsPath p = Theme.Round(r, Dpi.S(Theme.CardR)))
             {
                 g.SetClip(p);
                 Pulse.PaintSheen(g, r);
@@ -612,7 +612,7 @@ namespace Installer
             }
 
             // 边框现场画（悬停高亮是易变状态，不进缓存）
-            using (GraphicsPath p = Theme.Round(r, Dpi.S(10)))
+            using (GraphicsPath p = Theme.Round(r, Dpi.S(Theme.CardR)))
             using (Pen pen = new Pen(Color.FromArgb(Math.Min(255, alpha + 40), hot ? Theme.Accent : Theme.CardEdge)))
                 g.DrawPath(pen, p);
         }
@@ -639,7 +639,7 @@ namespace Installer
         /// <summary>把一张卡画到 (0,0) 起点的 w×h 画布上（供缓存与预览共用）。边框不在这里画。</summary>
         private void PaintCard(Graphics g, WsItem it, int w, int h)
         {
-            using (GraphicsPath p = Theme.Round(new Rectangle(0, 0, w, h), Dpi.S(10)))
+            using (GraphicsPath p = Theme.Round(new Rectangle(0, 0, w, h), Dpi.S(Theme.CardR)))
             using (SolidBrush b = new SolidBrush(Theme.Surface))
                 g.FillPath(b, p);
 

@@ -1336,6 +1336,7 @@ namespace Installer
         private bool orderDirty;            // 用户在这个窗口里真的上移/下移过：只有这时才重排 addonlist
         private bool dirty;
         private bool loadingItems;
+        private Toggle tglAll;              // 「全部启用」：原来是「全开」「全关」两颗按钮（2026-12-02 合并）
         private Dictionary<string, bool> state = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         public int Deleted;                 // 这个窗口里删掉（真删）的个数，关窗后主窗口据此决定要不要重扫
 
@@ -1444,37 +1445,36 @@ namespace Installer
             Controls.Add(tip);
             FlatButton park = new FlatButton(); park.Text = Lang.S("清理关着的"); park.Soft = true;
             park.SetBounds(cw - Theme.M + 2 - 104, ySort, 104, Theme.H); park.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
-            park.Click += delegate { Park(); }; Controls.Add(park);
-            Resize += delegate
+            park.Click += delegate { Park(); }; Controls.Add(park);            Resize += delegate
             {
                 int tipLeft = x + 196;
                 int tipRight = park.Left - Dpi.S(8);
                 tip.Width = Math.Max(Dpi.S(60), tipRight - tipLeft);
             };
 
-            FlatButton all = new FlatButton(); all.Text = Lang.S("全开"); all.Soft = true;
-            all.SetBounds(x, yAct, 80, Theme.H); all.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
-            all.Click += delegate { SetAll(true); }; Controls.Add(all);
-            FlatButton none = new FlatButton(); none.Text = Lang.S("全关"); none.Soft = true;
-            none.SetBounds(x + 88, yAct, 80, Theme.H); none.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
-            none.Click += delegate { SetAll(false); }; Controls.Add(none);
+            // 一颗开关替代「全开 / 全关」两颗按钮：同一个状态，不该有两个入口
+            tglAll = new Toggle();
+            tglAll.Caption = Lang.S("全部启用");
+            tglAll.SetBounds(x, yAct, 150, Theme.H); tglAll.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+            tglAll.CheckedChanged += delegate { SetAll(tglAll.Checked); };
+            Controls.Add(tglAll);
             FlatButton collect = new FlatButton(); collect.Text = Lang.S("收回新 MOD"); collect.Soft = true;
-            collect.SetBounds(x + 176, yAct, 96, Theme.H); collect.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+            collect.SetBounds(x + 158, yAct, 96, Theme.H); collect.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
             collect.Click += delegate { Collect(); }; Controls.Add(collect);
             FlatButton cancel = new FlatButton(); cancel.Text = Lang.S("取消"); cancel.Soft = true;
-            cancel.SetBounds(x + 280, yAct, 72, Theme.H); cancel.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+            cancel.SetBounds(x + 262, yAct, 72, Theme.H); cancel.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
             cancel.DialogResult = DialogResult.Cancel;
             cancel.Click += delegate { dirty = false; }; Controls.Add(cancel);
             CancelButton = cancel;
             // 这两个都是「往 U 盘库搬东西」：本地模式没有库，搬过去只会进一个不参与扫描的目录，
             // 同时把游戏 addons 里那份删掉 —— MOD 于是在本地模式列表里凭空消失。按模式锁死。
+            // 2026-12-02：锁死改成直接不显示 —— 本地版里一颗永远灰着的按钮只是噪音，
+            // 取消键前移到原来「收回新 MOD」的位置，中间不留空洞。
             if (Core.IsLocal)
             {
-                collect.Enabled = false;
-                park.Enabled = false;
-                ToolTip tipLocal = new ToolTip();
-                tipLocal.SetToolTip(collect, "本地模式没有 U 盘库，这个功能用不上");
-                tipLocal.SetToolTip(park, "本地模式没有 U 盘库，这个功能用不上");
+                collect.Visible = false;
+                park.Visible = false;
+                cancel.Left = x + 158;
             }
             FlatButton ok = new FlatButton(); ok.Text = Lang.S("写入并关闭"); ok.Primary = true;
             ok.SetBounds(cw - Theme.M + 2 - 128, yAct, 128, Theme.H);
@@ -1488,6 +1488,7 @@ namespace Installer
             Controls.Add(lbl);
 
             LoadItems();
+            SyncAllToggle();
         }
 
         /// <summary>批量删除：把选中的 vpk 从游戏 addons 直接删掉，并摘掉 addonlist 登记。</summary>
@@ -1623,6 +1624,15 @@ namespace Installer
             }
             lv.EndUpdate();
             dirty = true;
+        }
+
+        /// <summary>把「全部启用」开关对齐到当前行状态：有一行没勾，开关就是关的。</summary>
+        private void SyncAllToggle()
+        {
+            if (tglAll == null) return;
+            bool anyOff = false;
+            foreach (ListViewItem li in lv.Items) if (!li.Checked) { anyOff = true; break; }
+            tglAll.Checked = lv.Items.Count > 0 && !anyOff;
         }
 
         private void Collect()

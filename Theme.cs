@@ -818,7 +818,12 @@ namespace Installer
                 Native.DarkTitleBar(root.Handle, true);
             }
             if (root.IsHandleCreated && root is ListView)
+            {
                 Native.DarkHeader(root.Handle, true);
+                // 2026-12-02 审计：只有表头换了皮，竖滚动条还是系统白 —— 1120 宽下候选列表一溢出，
+                // 右边就挂一条亮白长条，还压住「开/关」药丸。
+                Native.DarkScroll(root.Handle, true);
+            }
             for (int i = 0; i < root.Controls.Count; i++) DeepNative(root.Controls[i]);
         }
 
@@ -842,7 +847,9 @@ namespace Installer
 
         // 参照 iOS 26（Liquid Glass）的「分组列表」：卡片圆角 + 组标题在卡片外 + 内缩分隔线。
         // 触控端的 44pt 点击目标在桌面上按 26–32px 收敛；留白仍按 8 的倍数走。
-        public const int CardR = 0;     // 卡片圆角
+        // 2026-12-02 UI 审计：卡片圆角原先只有设置页走这个 0，下载页写 8、画廊写 10、
+        // 总览写 7/8/9 —— 五处各画各的。现在统一到一档 8，所有「内容卡」只认它。
+        public const int CardR = 8;     // 卡片圆角
         public const int CardPad = 16;   // 卡片内边距
         public static Color CardEdge { get { return pal.CardEdge; } }
 
@@ -911,6 +918,11 @@ namespace Installer
                 (int)Math.Round(a.G + (b.G - a.G) * t),
                 (int)Math.Round(a.B + (b.B - a.B) * t));
         }
+
+        /// <summary>「已启用」的两种底：开态的药丸、开关全用这一对，不再各处写死深绿
+        /// （原来候选行写 46,92,66 / 72,150,104，切到蓝黑、暖黑时留在石墨的色阶上）。</summary>
+        public static Color OkFill { get { return Mix(SurfaceAlt, Ok, 0.26f); } }
+        public static Color OkEdge { get { return Mix(SurfaceAlt, Ok, 0.60f); } }
 
         /// <summary>
         /// 输入框获得焦点时的边线。比结构线亮一档就够了 —— 深色下用纯白 / Ink2 画边框，
@@ -1179,6 +1191,15 @@ namespace Installer
             get { return soft; }
             set { if (soft == value) return; soft = value; Invalidate(); }
         }
+
+        private bool selected;
+        /// <summary>互斥筛选/页签的「当前项」：12% 近白底 + 近白字 + 2px 底线。
+        /// 以前下载页的五颗筛选胶囊点了完全没反馈，用户不知道自己在哪个筛选里（2026-12-02）。</summary>
+        public bool Selected
+        {
+            get { return selected; }
+            set { if (selected == value) return; selected = value; Invalidate(); }
+        }
         private readonly Timer anim;
         private Color shownFace;
         private Color animFrom, animTo;
@@ -1225,6 +1246,8 @@ namespace Installer
         /// <summary>画按钮内容：没有图标就居中文字；有图标就「图标 + 6px 间距 + 文字」整体居中。</summary>
         private void PaintLabel(Graphics g, Rectangle r, Color ink)
         {
+            // 按下时整体下沉 1px：只偏移绘制，不改 Bounds —— 2026-12-02 审计里按钮只有变色，没有「按下去」的手感
+            if (down) r = new Rectangle(r.X, r.Y + 1, r.Width, r.Height);
             if (string.IsNullOrEmpty(icon))
             {
                 TextRenderer.DrawText(g, Text, Font, r, ink,
@@ -1334,6 +1357,7 @@ namespace Installer
                 {
                     // 禁用就完全不上色：深色主题下 SurfaceAlt 和 Chip 太接近，看不出「按不动」
                     fill = !Enabled ? Color.Empty
+                         : Selected ? Mix(pbg, Theme.Mark, 0.12f)
                          : (down ? Theme.ChipDown : (hover ? Theme.ChipHover : Theme.Chip));
                 }
                 else if (Enabled && (hover || down))
@@ -1347,8 +1371,16 @@ namespace Installer
                         using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, hp);
                     }
                 }
-                Color pink = Enabled ? Theme.Ink : Theme.Ink3;
+                Color pink = Enabled ? (Selected ? Theme.Ink : Theme.Ink) : Theme.Ink3;
                 PaintLabel(g, r, pink);
+                if (Selected)
+                {
+                    // 2px 底线：不只是靠底色深浅，远看也能一眼认出当前项
+                    g.SmoothingMode = SmoothingMode.None;
+                    using (SolidBrush ub = new SolidBrush(Theme.Mark))
+                        g.FillRectangle(ub, Dpi.S(10), Height - Dpi.S(3), Math.Max(Dpi.S(8), Width - Dpi.S(20)), Dpi.S(2));
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                }
                 if (Focused && ShowFocusCues)
                     ControlPaint.DrawFocusRectangle(g, new Rectangle(3, 3, Width - 7, Height - 7), pink, pbg);
                 return;
@@ -1453,12 +1485,12 @@ namespace Installer
             // 再压一层黑只会让边缘发脏。
             if (Theme.CardShadow.A > 0)
             {
-                using (GraphicsPath sp = Theme.Round(new Rectangle(0, 2, Width - 1, Height - 1), Theme.CardR))
+                using (GraphicsPath sp = Theme.Round(new Rectangle(0, 2, Width - 1, Height - 1), Dpi.S(Theme.CardR)))
                 using (Pen sh = new Pen(Theme.CardShadow, 2f))
                     g.DrawPath(sh, sp);
             }
 
-            using (GraphicsPath p = Theme.Round(r, Theme.CardR))
+            using (GraphicsPath p = Theme.Round(r, Dpi.S(Theme.CardR)))
             {
                 using (SolidBrush b = new SolidBrush(Theme.Surface)) g.FillPath(b, p);
                 using (Pen pen = new Pen(Theme.CardEdge)) g.DrawPath(pen, p);
@@ -1636,8 +1668,17 @@ namespace Installer
         private bool on;
         private float pos;
         private readonly Timer anim;
+        private string caption = "";
 
         public event EventHandler CheckedChanged;
+
+        /// <summary>开关左侧的说明文字（空着就只画开关）。原来另有一套 SwitchBox 自己画标题，
+        /// 两套开关的尺寸、颜色、动画都不一样，2026-12-02 并进这里。</summary>
+        public string Caption
+        {
+            get { return caption; }
+            set { caption = value == null ? "" : value; AccessibleName = caption; Invalidate(); }
+        }
 
         public Toggle()
         {
@@ -1695,26 +1736,37 @@ namespace Installer
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Parent != null ? Parent.BackColor : Theme.Surface);
 
-            Color track = Enabled ? Theme.Mix(Theme.TrackOff, Theme.Mark, pos) : Theme.TrackOff;
-            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
+            // 2026-12-02 统一：开态一律用「26% 绿底 + 绿滑块」，和候选行药丸、树的状态点同一套；
+            // 不再用近白底（那套只有设置页一处，看着像另一个产品的开关）。
+            int tw = Math.Min(Width, Dpi.S(44));
+            int ox = Width - tw;
+            if (caption.Length > 0)
+            {
+                Rectangle cr = new Rectangle(0, 0, Math.Max(0, ox - Dpi.S(8)), Height);
+                TextRenderer.DrawText(g, caption, Theme.UISmall, cr, Enabled ? Theme.Ink2 : Theme.Ink3,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
+            Color track = Enabled ? Theme.Mix(Theme.TrackOff, Theme.OkFill, pos) : Theme.TrackOff;
+            Rectangle r = new Rectangle(ox, 0, tw - 1, Height - 1);
             using (GraphicsPath p = Theme.Round(r, Height / 2))
             {
                 using (SolidBrush b = new SolidBrush(track)) g.FillPath(b, p);
-                // 1px 边线跟着一起过渡：开的时候淡出（轨道已经是高对比的 Mark），关的时候交代边界
-                using (Pen edge = new Pen(Theme.Mix(Theme.TrackEdge, Theme.Mark, pos)))
+                // 1px 边线跟着一起过渡：开的时候换成绿色边，关的时候交代边界
+                using (Pen edge = new Pen(Theme.Mix(Theme.TrackEdge, Theme.OkEdge, pos)))
                     g.DrawPath(edge, p);
             }
 
             int d = Height - 6;
-            int x = 2 + (int)Math.Round(pos * (Width - d - 4));
+            int x = ox + 2 + (int)Math.Round(pos * (tw - d - 4));
             using (SolidBrush sh = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
                 g.FillEllipse(sh, x, 4, d, d);
-            using (SolidBrush b = new SolidBrush(Enabled ? Theme.ThumbOn : Theme.SurfaceAlt))
+            // 关态滑块用中灰：原来是「深灰轨道 + 更深的滑块」，像个小坑；深色下要能看清是个能推的钮
+            Color knob = Enabled ? Theme.Mix(Theme.ThumbOn, Theme.Ok, pos) : Theme.TrackEdge;
+            using (SolidBrush b = new SolidBrush(knob))
                 g.FillEllipse(b, x, 3, d, d);
 
             if (Focused && ShowFocusCues)
-                ControlPaint.DrawFocusRectangle(g, new Rectangle(0, 0, Width, Height), Theme.Ink, Theme.Surface);
-        }
+                ControlPaint.DrawFocusRectangle(g, new Rectangle(0, 0, Width, Height), Theme.Ink, Theme.Surface);        }
 
         protected override void Dispose(bool disposing)
         {

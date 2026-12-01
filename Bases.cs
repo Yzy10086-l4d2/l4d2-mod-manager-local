@@ -261,6 +261,7 @@ namespace Installer
 
             btnGet = new FlatButton();
             btnGet.SetBounds(S(16), ClientSize.Height - S(64), S(150), S(Theme.H));
+            btnGet.Primary = true;      // 2026-12-02：四颗同重量的按钮里，只有这颗是主操作，得看得出来
             btnGet.Text = "下载勾选的";
             btnGet.Click += delegate { DownloadChecked(); };
             Controls.Add(btnGet);

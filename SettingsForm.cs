@@ -24,10 +24,10 @@ namespace Installer
         private Label lblKeyState;
         private Label lblUpd;                 // 程序更新：当前版本 / 检查结果
         private FlatButton btnUpdCheck, btnUpdNow;
-        private CheckBox chkUpd;
+        private Toggle chkUpd;
         private UpdateInfo foundUpdate;       // 已经查到的新版本（null = 没有）
-        private CheckBox chkSteam, chkGb;
-        private CheckBox chkAutoSync;
+        private Toggle chkSteam, chkGb;
+        private Toggle chkAutoSync;
         private TextBox txtApiKey;
         private FlatButton btnGameBrowse, btnGameFind, btnSave;
         private FlatButton btnImport;
@@ -298,7 +298,7 @@ namespace Installer
         /// </summary>
         private void BuildGameDir()
         {
-            Card s = AddGroup(Lang.S("游戏目录"), 328, 112);
+            Card s = AddGroup(Lang.S("游戏目录"), 320, 112);
 
             RowTitle(s, Lang.S("游戏根目录"), 16, 8, 200);
 
@@ -333,18 +333,18 @@ namespace Installer
         /// </summary>
         private void BuildWorkshop()
         {
-            Card s = AddGroup(Lang.S("MOD 来源"), 480, 156);
+            Card s = AddGroup(Lang.S("MOD 来源"), 464, 156);
 
             // 左：Steam 工坊 + key
             RowTitle(s, Lang.S("Steam 创意工坊"), 16, 8, 250);
-            chkSteam = new CheckBox();
-            chkSteam.Text = Lang.S("启用");
-            chkSteam.SetBounds(16, 30, 240, 22);
-            chkSteam.Font = Theme.UI;
+            // 2026-12-02：原生 CheckBox 在深色下是系统蓝勾 + 浅色方框，和全站开关两套语言。
+            // 上面已经有「Steam 创意工坊」这个标题，勾选框那句「启用」是重复的，直接换成开关。
+            chkSteam = new Toggle();
+            chkSteam.SetBounds(16, 30, 44, 24);
             chkSteam.Checked = Core.Cfg.SteamEnabled;
             s.Controls.Add(chkSteam);
 
-            RowNote(s, Lang.S("全站搜索必须填 key；不填只能按 ID / 合集导入"), 16, 54, 250);
+            RowNote(s, Lang.S("全站搜索必须填 key；不填只能按 ID / 合集导入"), 16, 56, 250);
 
             txtApiKey = new TextBox();
             txtApiKey.SetBounds(16, 76, 168, 26);
@@ -367,14 +367,12 @@ namespace Installer
 
             // 右：GameBanana
             RowTitle(s, Lang.S("GameBanana"), 292, 8, 250);
-            chkGb = new CheckBox();
-            chkGb.Text = Lang.S("启用");
-            chkGb.SetBounds(292, 30, 240, 22);
-            chkGb.Font = Theme.UI;
+            chkGb = new Toggle();
+            chkGb.SetBounds(292, 30, 44, 24);
             chkGb.Checked = Sources.IsEnabled("gb");
             s.Controls.Add(chkGb);
 
-            RowNote(s, Lang.S("第三方站点，非 Steam 生态；L4D2 约 1800 个 MOD。默认关闭，Steam 不通时可当兜底"), 292, 54, 250);
+            RowNote(s, Lang.S("第三方站点，非 Steam 生态；L4D2 约 1800 个 MOD。默认关闭，Steam 不通时可当兜底"), 292, 56, 250);
 
         }
 
@@ -416,7 +414,7 @@ namespace Installer
 
         private void BuildDiagnostics()
         {
-            Card s = AddGroup(Lang.S("位置与诊断"), 660, 120);
+            Card s = AddGroup(Lang.S("位置与诊断"), 652, 120);
 
             lblCfg = new Label();
             lblCfg.SetBounds(16, 8, 548, 16);
@@ -710,7 +708,7 @@ namespace Installer
         /// </summary>
         private void BuildUpdate()
         {
-            Card s = AddGroup(Lang.S("程序更新"), 806, 124);
+            Card s = AddGroup(Lang.S("程序更新"), 804, 124);
 
             lblUpd = new Label();
             lblUpd.SetBounds(16, 8, 548, 16);
@@ -727,20 +725,20 @@ namespace Installer
             btnUpdNow.Visible = false;
             btnUpdNow.Click += delegate { ApplyUpdateClicked(); };
 
-            chkUpd = new CheckBox();
-            chkUpd.Text = Lang.S("启动时检查更新（只查，不自动装）");
-            chkUpd.SetBounds(228, 33, 330, 22);
-            chkUpd.Font = Theme.UISmall;
+            chkUpd = new Toggle();
+            chkUpd.Caption = Lang.S("启动时检查更新（只查，不自动装）");
+            int updW = Dpi.S(44 + 8) + TextRenderer.MeasureText(chkUpd.Caption, Theme.UISmall).Width;
+            chkUpd.SetBounds(228, 33, updW, 24);
             chkUpd.Checked = Core.Cfg.UpdateCheck;
             chkUpd.CheckedChanged += delegate { Core.Cfg.UpdateCheck = chkUpd.Checked; Core.SaveConfig(); };
             s.Controls.Add(chkUpd);
 
             // 启动时对齐：扫完库后按游戏 addons + addonlist.txt 回填勾选。
             // 以前这个开关在已撤掉的左栏里，功能还在，入口挪到设置。
-            chkAutoSync = new CheckBox();
-            chkAutoSync.Text = Lang.S("启动时自动回填");
-            chkAutoSync.SetBounds(16, 66, 548, 22);
-            chkAutoSync.Font = Theme.UISmall;
+            chkAutoSync = new Toggle();
+            chkAutoSync.Caption = Lang.S("启动时自动回填");
+            int syncW = Dpi.S(44 + 8) + TextRenderer.MeasureText(chkAutoSync.Caption, Theme.UISmall).Width;
+            chkAutoSync.SetBounds(16, 66, syncW, 24);
             chkAutoSync.Checked = Core.Cfg.AutoSync;
             chkAutoSync.CheckedChanged += delegate { Core.Cfg.AutoSync = chkAutoSync.Checked; Core.SaveConfig(); };
             s.Controls.Add(chkAutoSync);

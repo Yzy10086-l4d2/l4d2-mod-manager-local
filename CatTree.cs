@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -1025,64 +1025,6 @@ namespace Installer
     // ============================================================
     //  方案树视图
     // ============================================================
-    /// <summary>一个 18px 高的小开关（pill + 圆钮）：模式类选项用它，比复选框更符合规范。</summary>
-    internal sealed class SwitchBox : Control
-    {
-        private bool on;
-        private string caption = "";
-        public event EventHandler Toggled;
-        public SwitchBox()
-        {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
-                   | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
-            BackColor = Color.Transparent;
-            Cursor = Cursors.Hand;
-            Font = Theme.UISmall;
-            Height = Dpi.S(22);
-        }
-        public bool Checked
-        {
-            get { return on; }
-            set
-            {
-                if (on == value) return;
-                on = value;
-                Invalidate();
-                if (Toggled != null) Toggled(this, EventArgs.Empty);
-            }
-        }
-        public string Caption
-        {
-            get { return caption; }
-            set { caption = value ?? ""; Invalidate(); }
-        }
-        protected override void OnClick(EventArgs e)
-        {
-            Checked = !Checked;
-            base.OnClick(e);
-        }
-        public override Size GetPreferredSize(Size proposedSize)
-        {
-            int tw = TextRenderer.MeasureText(caption, Font).Width;
-            return new Size(Dpi.S(34) + 8 + tw + 4, Dpi.S(22));
-        }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            Graphics g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            int w = Dpi.S(34), h = Dpi.S(18);
-            int y = (Height - h) / 2;
-            using (SolidBrush b = new SolidBrush(on ? Theme.Info : Color.FromArgb(206, 212, 220)))
-                g.FillPath(b, Theme.Round(new Rectangle(0, y, w, h), h / 2));
-            int kd = h - Dpi.S(4);
-            int kx = on ? w - kd - Dpi.S(2) : Dpi.S(2);
-            using (SolidBrush b = new SolidBrush(Color.White))
-                g.FillEllipse(b, kx, y + Dpi.S(2), kd, kd);
-            int tx = w + Dpi.S(8);
-            TextRenderer.DrawText(g, caption, Font, new Rectangle(tx, 0, Width - tx, Height),
-                Theme.Ink2, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-        }
-    }
     internal sealed class CatTree : UserControl
     {
         private readonly MainForm mf;
@@ -1116,7 +1058,7 @@ namespace Installer
         private readonly ToolTip tipExtra;                 // 「可叠加的扩展」小标题的悬停说明
         private readonly ToolTip tipRow = new ToolTip();    // 列表行悬停：用 ItemMouseHover 触发，比 MouseMove 可靠
         private int tipShownAt = -1;                        // 当前挂着的那一行（-1 = 没挂）：换行要先收旧的
-        private SwitchBox chkMulti;                        // 「允许多选」：这个位置可以同时开好几个 MOD（模式类选项，用开关）
+        private Toggle chkMulti;                           // 「允许多选」：这个位置可以同时开好几个 MOD（模式类选项，用开关）
         private bool applyingMulti;                        // 程序自己改勾选时别触发联动
         private CoverPeek peek;                            // 封面预览：两列时是候选区上方的横条，三列时是右侧详情栏
         private int peekIdx = -2;                          // 当前预览的是第几行（-2 = 还没算过，-1 = 没悬停）
@@ -1287,6 +1229,7 @@ namespace Installer
 
             btnDOpen = new FlatButton();
             btnDOpen.Font = Theme.UISmall;     // 默认描边样式：Soft 的胶囊底和详情栏底色太接近，看不出是按钮
+            btnDOpen.Plain = true;             // 2026-12-02：两处「去哪里看」都是辅助出口，做成幽灵，不和大封面抢重量
             btnDOpen.Text = Lang.S("打开文件位置");
             btnDOpen.Visible = false;
             btnDOpen.Click += delegate
@@ -1301,6 +1244,7 @@ namespace Installer
 
             btnDShop = new FlatButton();
             btnDShop.Font = Theme.UISmall;
+            btnDShop.Plain = true;
             btnDShop.Text = Lang.S("在工坊查看");
             btnDShop.Visible = false;
             btnDShop.Click += delegate
@@ -1427,10 +1371,10 @@ namespace Installer
             lblCur.AutoEllipsis = true;
             Controls.Add(lblCur);
 
-            chkMulti = new SwitchBox();
+            chkMulti = new Toggle();
             chkMulti.Caption = Lang.S("允许多选");
             chkMulti.Visible = false;
-            chkMulti.Toggled += delegate
+            chkMulti.CheckedChanged += delegate
             {
                 Slot s = Current;
                 if (s == null || applyingMulti) return;
@@ -1656,15 +1600,24 @@ namespace Installer
                     e.Bounds.Top + (e.Bounds.Height - sh2) / 2, sw2, sh2);
                 using (GraphicsPath gp = Theme.Round(pill, sh2 / 2))
                 {
-                    using (SolidBrush pb = new SolidBrush(swOn
-                        ? Color.FromArgb(46, 92, 66) : Theme.SurfaceAlt)) g2.FillPath(pb, gp);
-                    using (Pen pp = new Pen(swOn ? Color.FromArgb(72, 150, 104) : Theme.Line)) g2.DrawPath(pp, gp);
+                    // 2026-12-02：开态改用 Theme.OkFill / OkEdge —— 原来写死深绿，切底盘后不跟着变
+                    using (SolidBrush pb = new SolidBrush(swOn ? Theme.OkFill : Theme.SurfaceAlt)) g2.FillPath(pb, gp);
+                    using (Pen pp = new Pen(swOn ? Theme.OkEdge : Theme.Line)) g2.DrawPath(pp, gp);
                 }
                 int kw = sh2 - Dpi.S(6);
                 Rectangle knob = new Rectangle(swOn ? pill.Right - kw - Dpi.S(3) : pill.Left + Dpi.S(3),
                     pill.Top + Dpi.S(3), kw, kw);
                 using (GraphicsPath kp = Theme.Round(knob, kw / 2))
-                using (SolidBrush kb = new SolidBrush(swOn ? Theme.Ok : Theme.Ink3)) g2.FillPath(kb, kp);
+                using (SolidBrush kb = new SolidBrush(swOn ? Theme.Ok : Theme.Ink3))
+                    g2.FillPath(kb, kp);
+                // 药丸右边补「开启 / 关闭」两个字：只有形状没有字时，红绿色盲用户分不出开还是关。
+                // 列宽放得下才画（本地模式这列就是唯一的状态列，放不下就只留药丸）。
+                string lab = swOn ? Lang.S("开启") : Lang.S("关闭");
+                Rectangle tr = new Rectangle(pill.Right + Dpi.S(4), e.Bounds.Top,
+                    Math.Max(0, e.Bounds.Right - pill.Right - Dpi.S(6)), e.Bounds.Height);
+                if (TextRenderer.MeasureText(lab, Theme.UISmall).Width <= tr.Width)
+                    TextRenderer.DrawText(g2, lab, Theme.UISmall, tr, swOn ? Theme.Ok : Theme.Ink3,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 return;
             }
 
@@ -1779,7 +1732,7 @@ namespace Installer
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.Clear(Color.Transparent);
-                using (Pen p = new Pen(on ? Theme.Mark : Color.FromArgb(96, 103, 112), Math.Max(1f, 1.5f * k)))
+                using (Pen p = new Pen(on ? Theme.Mark : Theme.TrackEdge, Math.Max(1f, 1.5f * k)))
                     g.DrawEllipse(p, 2.5f * k, 2.5f * k, 8f * k, 8f * k);
                 if (on)
                     using (SolidBrush br = new SolidBrush(Theme.Mark))
@@ -4310,8 +4263,19 @@ namespace Installer
         {
             Panel p = new Panel();
             p.Width = Dpi.S(6);
-            p.BackColor = Theme.LineSoft;
+            // 2026-12-02 审计：原来整块 6px 铺 LineSoft，深色下和背景只差 6 个亮度，等于没有分隔线。
+            // 现在 6px 只作为「能抓的区域」，真正看见的是中间 1px 线；鼠标进来才提亮。
+            p.BackColor = Theme.Surface;
             p.Cursor = Cursors.SizeWE;
+            bool hot = false;
+            p.Paint += delegate(object s, PaintEventArgs ep)
+            {
+                int cx = p.Width / 2;
+                using (Pen pen = new Pen(hot ? Theme.Ink3 : Theme.Line))
+                    ep.Graphics.DrawLine(pen, cx, 0, cx, p.Height - 1);
+            };
+            p.MouseEnter += delegate { hot = true; p.Invalidate(); };
+            p.MouseLeave += delegate { hot = false; p.Invalidate(); };
             p.MouseDown += delegate(object s, MouseEventArgs e2)
             {
                 if (e2.Button != MouseButtons.Left) return;
@@ -4431,7 +4395,7 @@ namespace Installer
             }
             curDetailW = detailW;
             int candW = rightW - (detailW > 0 ? detailW + Theme.G : 0);
-            int pad = Theme.CardPad;
+            int pad = Dpi.S(12);      // 列内边距：列表行里的缩略图从 4+8=12 起，标题也对到 12 才是一条直线
             int actH = Theme.H;
             int by = H - actH - Theme.S;                   // 底部动作行的顶边
             int top = 42;                                  // 头部并成一行后，列表跟着上移
@@ -4465,7 +4429,7 @@ namespace Installer
             if (lblCur != null) lblCur.SetBounds(mainX + pad + Dpi.S(102), 13, Math.Max(60, mainW - 2 * pad - 102 - 118), 18);
             if (chkMulti != null)
             {
-                chkMulti.SetBounds(mainX + Math.Max(Dpi.S(60), mainW - Dpi.S(112)), 9, Dpi.S(106), 22);
+                chkMulti.SetBounds(mainX + Math.Max(Dpi.S(60), mainW - Dpi.S(136)), 9, Dpi.S(130), Dpi.S(22));
                 chkMulti.BringToFront();
             }
 
@@ -4474,14 +4438,14 @@ namespace Installer
                 if (detailW > 0)
                 {
                     int dx = x + candW + Theme.G;
-                    // 预览图从卡片最上沿开始；底部留 32px 给「打开文件位置 / 在工坊查看」
-                    int actH3 = Dpi.S(32), gap3 = Dpi.S(6);   // 契约 v1：左「在工坊查看」右「打开文件位置」
-                    int dW = Math.Max(Dpi.S(220), detailW);
-                    int by3 = H - Dpi.S(2) - actH3;
-                    peek.SetBounds(dx, 2, dW, Math.Max(Dpi.S(240), by3 - Dpi.S(6)));
+                    // 预览图从卡片内边距起步，右侧和窗口边留同样的 12；底部留 32px 给「打开文件位置 / 在工坊查看」
+                    int actH3 = Dpi.S(32), gap3 = Dpi.S(8), in3 = Dpi.S(12);
+                    int dW = Math.Max(Dpi.S(220), detailW - 2 * in3);
+                    int by3 = H - in3 - actH3;
+                    peek.SetBounds(dx + in3, 0, dW, Math.Max(Dpi.S(240), by3 - in3));
                     int half = (dW - gap3) / 2;
-                    btnDShop.SetBounds(dx, by3, half, actH3);
-                    btnDOpen.SetBounds(dx + half + gap3, by3, half, actH3);
+                    btnDShop.SetBounds(dx + in3, by3, half, actH3);
+                    btnDOpen.SetBounds(dx + in3 + half + gap3, by3, half, actH3);
                     btnDOpen.Visible = btnDShop.Visible = lv != null && lv.Visible;
                     ModItem leadNow = LeadItemOf(peekGroup);
                     btnDShop.Enabled = leadNow != null && !string.IsNullOrEmpty(leadNow.WorkshopId);
@@ -4589,7 +4553,11 @@ namespace Installer
                     }
                     else
                     {
-                        int listWant = lv.Items.Count * Dpi.S(Theme.RowH) + Dpi.S(headH) + Dpi.S(10);
+                        // 2026-12-02：listWant 原来用 Theme.RowH（那是*树*的行高 32），候选行实际 57，
+                        // 于是三条候选只申请到 140px，列表被压出滚动条、第三行副行还被推荐区盖住。
+                        int rowH0 = Dpi.S(57);
+                        if (lv.Items.Count > 0) { try { rowH0 = lv.GetItemRect(0).Height; } catch { } }
+                        int listWant = lv.Items.Count * rowH0 + Dpi.S(headH) + Dpi.S(10);
                         int listMin = Dpi.S(140);
                         int listMax = Math.Max(listMin, whole - Dpi.S(24) - 2 * Dpi.S(pitch) - Dpi.S(6));
                         candH = Math.Min(Math.Max(listMin, listWant), listMax);
@@ -4605,9 +4573,16 @@ namespace Installer
                         // 推荐区**贴列底**：行数封顶 4 行，多出来的高度全给候选列表。
                         // 以前是「列表按内容收高 + 推荐区紧跟其后」，于是推荐区下方留一大块空地
                         // （2026-11-26 用户两次提这一点）。
-                        int recTop = Math.Max(lv.Top + Dpi.S(120), bottom - recH);
-                        lv.Height = Math.Max(Dpi.S(100), recTop - lv.Top - Dpi.S(6));
-                        recPanel.SetBounds(lv.Left, recTop, lv.Width, recH);
+                        // 2026-12-02 审计：这里原来一律「推荐区贴列底、列表让到最后 120px」，
+                        // 结果 1120 宽下三条候选只露得出两条半，第三条的副行被推荐区标题压住。
+                        // 修根因：listWant 用错了行高（见上），candH 已经是「放得下就全给列表」的结果。
+                        // 列表按内容收高（candH），推荐区紧跟其后往上贴，剩下的高度全给推荐：
+                        // 以前固定「推荐贴列底」，列表只剩 120px，三条候选要滚，第三条还被标题压住。
+                        lv.Height = Math.Max(Dpi.S(100), Math.Min(candH, bottom - lv.Top - Dpi.S(120) - Dpi.S(6)));
+                        int recTop = lv.Top + lv.Height + Dpi.S(6);
+                        int recH2 = Math.Min(recH, Math.Max(Dpi.S(40), bottom - recTop));
+                        recH = recH2;
+                        recPanel.SetBounds(lv.Left, recTop, lv.Width, recH2);
                         recPanel.Visible = true;
                         int sw = Dpi.S(Theme.FitW(btnRecShuffle.Text, Theme.UISmall, compact ? 76 : 64, 18));   // 「立即重试」比「换一换」长，按文字量宽
                         if (compact)
@@ -4639,7 +4614,10 @@ namespace Installer
                 if (recPanel != null && recPanel.Visible) areaBottom = Math.Min(areaBottom, recPanel.Top - Dpi.S(6));
                 areaBottom = Math.Min(areaBottom, by - Dpi.S(4));
                 int freeH = areaBottom - (lv == null ? 0 : lv.Top) - usedH;
-                bool show = lv != null && lv.Visible && freeH >= Dpi.S(148);
+                // 2026-12-02：列表改成「按内容收高、推荐紧跟其后」后，空位时列表只占 140px，
+                // 原来 148 的门槛会让空状态整块不显示（自检报「空位没有显示可操作空状态」）。
+                // 空状态实际内容 28+40+14+32＝114，留 124 就够，门槛跟着放宽。
+                bool show = lv != null && lv.Visible && freeH >= Dpi.S(124);
                 candEmpty.Visible = show;
                 if (show)
                 {
@@ -4694,7 +4672,10 @@ namespace Installer
             bool actions = candEmptyShop.Visible || candEmptyRetry.Visible;
             int titleH = Dpi.S(28), hintH = Dpi.S(40), actionH = Dpi.S(32);
             int total = titleH + hintH + (actions ? actionH + Dpi.S(14) : 0);
-            int y = Math.Max(Dpi.S(8), (h - total) / 2);
+            // 列表里已经有内容时，空态紧跟最后一行（居中的话上面会浮一大块空白，像还没加载完）；
+            // 一行都没有时才整块居中。
+            int rowsNow = lv == null ? 0 : lv.Items.Count;
+            int y = rowsNow > 0 ? Dpi.S(8) : Math.Max(Dpi.S(8), (h - total) / 2);
             candEmptyTitle.SetBounds(pad, y, Math.Max(Dpi.S(80), w - pad * 2), titleH);
             candEmptyHint.SetBounds(pad, y + titleH, Math.Max(Dpi.S(80), w - pad * 2), hintH);
             if (actions)
@@ -5149,6 +5130,8 @@ namespace Installer
             Cols(lvExtra);
             // 列宽已经按客户区算好，不需要横向滚动；系统那条亮色滚动条只会破坏深色
             if (lv != null && lv.IsHandleCreated) Native.HideHScroll(lv.Handle);
+            // 竖滚动条也换深色：只在 Theme.DressForm 那趟给表头换了皮，列表的竖条还是系统白
+            if (lv != null && lv.IsHandleCreated) Native.DarkScroll(lv.Handle, true);
             if (lvExtra != null && lvExtra.IsHandleCreated) Native.HideHScroll(lvExtra.Handle);
             if (headMain != null) headMain.Invalidate();
             if (headExtra != null) headExtra.Invalidate();

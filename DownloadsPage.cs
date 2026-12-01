@@ -43,6 +43,8 @@ namespace Installer
         private readonly List<WsState.Info> rowState = new List<WsState.Info>();  // 每行状态：BuildRows 算一次，绘制只读，滚动时不再碰磁盘
         private volatile bool dirty;                   // 有新的下载记录变动待刷新
         private System.Windows.Forms.Timer drip;       // 合并刷新的节流定时器
+        private System.Windows.Forms.Timer barAnim;    // 进度条追帧：把 300ms 一跳的分段补成平滑推进
+        private int barTarget;
         private int scroll;
 
         private readonly FlatButton btnFAll = new FlatButton();
@@ -100,6 +102,21 @@ namespace Installer
             };
             drip.Start();
             Disposed += delegate { drip.Stop(); drip.Dispose(); };
+            // 2026-12-02：进度条之前每 300ms 直接跳一格，像秒表；这里按帧追上去（最多 8 格/帧，200ms 内追平）
+            barAnim = new System.Windows.Forms.Timer();
+            barAnim.Interval = 40;
+            barAnim.Tick += delegate
+            {
+                try
+                {
+                    int delta = barTarget - bar.Value;
+                    if (delta <= 0) { if (delta < 0) bar.Value = barTarget; barAnim.Stop(); return; }
+                    bar.Value = Math.Min(100, bar.Value + Math.Max(1, delta / 5));
+                    if (bar.Value >= barTarget) barAnim.Stop();
+                }
+                catch { barAnim.Stop(); }
+            };
+            Disposed += delegate { barAnim.Stop(); barAnim.Dispose(); };
 
             SetupChip(btnFAll, "全部", "all");
             SetupChip(btnFDown, "下载中", "down");
@@ -149,7 +166,7 @@ namespace Installer
             btnPause.Text = Lang.S("暂停"); btnPause.Soft = true; btnPause.Click += delegate { PauseOrResume(); };
             btnCancel.Text = Lang.S("取消下载"); btnCancel.Soft = true; btnCancel.Click += delegate { CancelTask(); };
             btnLocate.Text = Lang.S("打开文件位置"); btnLocate.Soft = true; btnLocate.Click += delegate { Locate(); };
-            btnDelete.Text = Lang.S("从磁盘删除"); btnDelete.Soft = true; btnDelete.Click += delegate { DeleteFile(); };
+            btnDelete.Text = Lang.S("从磁盘删除"); btnDelete.Soft = false; btnDelete.Danger = true; btnDelete.Click += delegate { DeleteFile(); };
             // 归错位置了能自己改：复用「设置 MOD 分类」那个窗口，改完重扫建树（12-02 用户要求）
             btnSlot.Text = Lang.S("改位置");
             btnSlot.Soft = true;
@@ -189,7 +206,18 @@ namespace Installer
         {
             b.Text = Lang.S(text);
             b.Soft = true;
+            b.Tag = key;
             b.Click += delegate { filter = key; scroll = 0; RefreshPage(); };
+        }
+
+        /// <summary>五颗筛选胶囊的「当前项」：点了没反馈是 2026-12-02 审计里最实的一个 bug。</summary>
+        private void MarkChips()
+        {
+            btnFAll.Selected = filter == "all";
+            btnFDown.Selected = filter == "down";
+            btnFDone.Selected = filter == "done";
+            btnFBad.Selected = filter == "bad";
+            btnFFav.Selected = filter == "fav";
         }
 
         private void OnChanged()
@@ -233,16 +261,17 @@ namespace Installer
             right.SetBounds(m + listW + S(12), bodyTop, rightW, bodyH);
 
             int rw = rightW - S(24), ry = S(12);
-            lblPrevHead.SetBounds(S(12), ry, rw, S(16)); ry += S(18);
-            hero.SetBounds(S(12), ry, rw, Math.Max(S(100), rw * 52 / 100)); ry += hero.Height + S(8);
-            lblInfoHead.SetBounds(S(12), ry, rw, S(16)); ry += S(18);
+            // 2026-12-02：行高改回 4 的倍数（20 / 24），原来 18 / 22 / 26 / 38 混着走，右栏看着一块一块的。
+            lblPrevHead.SetBounds(S(12), ry, rw, S(16)); ry += S(20);
+            hero.SetBounds(S(12), ry, rw, Math.Max(S(100), rw * 56 / 100)); ry += hero.Height + S(12);
+            lblInfoHead.SetBounds(S(12), ry, rw, S(16)); ry += S(20);
             lblTitle.SetBounds(S(12), ry, rw, S(22)); ry += S(26);
             lblMeta.SetBounds(S(12), ry, rw, S(18)); ry += S(22);
-            lblState.SetBounds(S(12), ry, rw, S(20)); ry += S(26);
-            lblPath.SetBounds(S(12), ry, rw, S(34)); ry += S(38);
+            lblState.SetBounds(S(12), ry, rw, S(20)); ry += S(24);
+            lblPath.SetBounds(S(12), ry, rw, S(32)); ry += S(36);
             lblProgLeft.SetBounds(S(12), ry, rw / 2, S(18));
             lblProgRight.SetBounds(S(12) + rw / 2, ry, rw / 2, S(18)); ry += S(22);
-            bar.SetBounds(S(12), ry, rw, S(10)); ry += S(20);
+            bar.SetBounds(S(12), ry, rw, S(8)); ry += S(8);
             btnRowY = ry; btnInnerW = rw;
             LayoutButtons();
 
@@ -367,12 +396,14 @@ namespace Installer
             // 点进去永远是空列表的入口不该摆在台面上。一条记录都没有时连「全部」也不摆。
             btnFAll.Visible = all.Count > 0;
             btnFDown.Visible = nDown > 0;
-            btnFDone.Visible = nDone > 0;
+            // 「全部 15 / 已下载 15」两个同数胶囊并排，等于一颗点了没差别的按钮：数字一样就只留「全部」。
+            btnFDone.Visible = nDone > 0 && nDone != all.Count;
             btnFBad.Visible = nBad > 0;
             btnFFav.Visible = favN > 0;
             // 正在用着的筛选变成 0 了（比如刚下完「下载中」清零）：退回「全部」，别把用户晾在空列表上
-            if ((filter == "down" && nDown == 0) || (filter == "done" && nDone == 0)
+            if ((filter == "down" && nDown == 0) || (filter == "done" && (nDone == 0 || nDone == all.Count))
                 || (filter == "bad" && nBad == 0) || (filter == "fav" && favN == 0)) filter = "all";
+            MarkChips();
 
             data.Clear();
             foreach (WsDownload d in all)
@@ -413,12 +444,14 @@ namespace Installer
                 if (levelOf[s0] != 0) continue;
                 int e0 = s0;
                 while (e0 + 1 < data.Count && levelOf[e0 + 1] == 1) e0++;
-                int top0 = yOf[s0] - scroll - S(4);
-                int hh = (yOf[e0] + hOf[e0]) - yOf[s0] + S(8);
+                // 2026-12-02 审计：卡片左边距原来是 2、右边 10，一张卡左右不对称；卡与卡之间只有 8。
+                // 统一成左右各 8、卡间 10（上下各 5 由行高补足）。
+                int top0 = yOf[s0] - scroll - S(5);
+                int hh = (yOf[e0] + hOf[e0]) - yOf[s0] + S(10);
                 if (top0 + hh > 0 && top0 < h)
                 {
-                    Rectangle cr = new Rectangle(S(2), top0, w - S(10), hh);
-                    using (GraphicsPath p = Round(cr, S(8)))
+                    Rectangle cr = new Rectangle(S(8), top0, Math.Max(S(80), w - S(16)), hh);
+                    using (GraphicsPath p = Round(cr, S(Theme.CardR)))
                     using (SolidBrush fb = new SolidBrush(Theme.Surface))
                     using (Pen pen = new Pen(Theme.Line))
                     {
@@ -436,14 +469,18 @@ namespace Installer
                 int indent = levelOf[i] == 0 ? 0 : S(34);
                 WsDownload d = data[i];
                 bool sel = i == selIndex;
+                // 选中：左 2px 主色条 + 12% 底，和方案树/候选行同一种语言。
+                // 以前是整块红框套在卡上，两套选中语言并存。
                 if (sel)
+                {
+                    Rectangle sr = new Rectangle(S(8), y + S(5), Math.Max(S(40), w - S(16)), rh - S(10));
                     using (SolidBrush rb = new SolidBrush(Theme.TreeSel))
-                        g.FillRectangle(rb, S(4), y + S(3), w - S(8), rh - S(6));
-                if (sel)
-                    using (Pen p = new Pen(Theme.Accent, 1))
-                        g.DrawRectangle(p, S(4), y + S(3), w - S(9), rh - S(7));
+                        g.FillRectangle(rb, sr);
+                    using (SolidBrush ab = new SolidBrush(Theme.Accent))
+                        g.FillRectangle(ab, sr.Left, sr.Top, Dpi.S(2), sr.Height);
+                }
 
-                int tx = S(12);
+                int tx = S(16);
                 int th = levelOf[i] == 0 ? rh - S(12) : rh - S(14), tw = th * 16 / 10;
                 Image img = Cover(d);
                 Rectangle tr = new Rectangle(tx + indent, y + (rh - th) / 2, tw, th);
@@ -683,7 +720,7 @@ namespace Installer
             bool has = sel != null;
             bool down = has && (sel.Running || sel.Paused);
             bool onDisk = has && sel.ExistsOnDisk;
-            btnAgain.Visible = has && sel.Url.Length > 0;
+            btnAgain.Visible = has && sel.Url.Length > 0 && !(sel.Running || sel.Paused);
             btnPause.Visible = down;
             btnPause.Text = sel != null && sel.Paused ? Lang.S("继续") : Lang.S("暂停");
             btnCancel.Visible = down;
@@ -702,18 +739,31 @@ namespace Installer
         }
 
         /// <summary>把可见的那几颗按钮从左往右摆，超宽就换行（宽度按各自的文字定，不硬塞两排）。</summary>
+        /// <summary>进度目标值：开了「减少动态效果」就直接到位，否则交给 barAnim 追。</summary>
+        private void SetBarTarget(int pct)
+        {
+            barTarget = pct;
+            if (!Theme.MotionEnabled)
+            {
+                try { bar.Value = pct; } catch { }
+                barAnim.Stop();
+                return;
+            }
+            if (!barAnim.Enabled) barAnim.Start();
+        }
+
         private void LayoutButtons()
         {
             if (btnInnerW <= 0) return;
             FlatButton[] bs = new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnSlot, btnDelete };
-            int[] ws = new int[] { 96, 80, 90, 112, 88, 96 };
             int rightEdge = S(12) + btnInnerW;
             int x = S(12), y = btnRowY, h = S(30);
             for (int i = 0; i < bs.Length; i++)
             {
                 FlatButton b = bs[i];
                 if (!b.Visible) continue;
-                int w = S(ws[i]);
+                // 宽度按文字量算（原来写死 96/80/90/112/88/96，换个语言或字号就截字）
+                int w = S(Theme.FitW(b.Text ?? "", Theme.UI, 76, 26));
                 if (x + w > rightEdge && x > S(12)) { x = S(12); y += h + S(8); }
                 b.SetBounds(x, y, w, h);
                 x += w + S(8);
@@ -744,7 +794,7 @@ namespace Installer
             if (running)
             {
                 int pct = sel.Size > 0 ? (int)Math.Min(100, sel.Got * 100 / sel.Size) : 0;
-                try { bar.Value = Math.Max(0, Math.Min(100, pct)); } catch { }
+                SetBarTarget(Math.Max(0, Math.Min(100, pct)));
                 lblProgLeft.Text = Core.Human(sel.Got) + " / " + Core.Human(sel.Size);
                 lblProgRight.Text = pct + "%" + (sel.Paused ? " · 已中断" : "");
             }
