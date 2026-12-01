@@ -39,6 +39,7 @@ namespace Installer
         private readonly List<int> yOf = new List<int>();
         private readonly Dictionary<string, Image> covers = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
         private int selIndex = -1;
+        private string lastHitId = "";                 // 上次点过的卡片 Id：同一条再点一次才进详情页
         private int scroll;
 
         private readonly FlatButton btnFAll = new FlatButton();
@@ -586,15 +587,14 @@ namespace Installer
             UpdateDetail();
             rows.Invalidate();
             // 2026-12-01 用户要求：点卡片跳 mod 详情页（联网查看），详情页的「← 我的下载」再回来。
-            // 同日又反馈：一点就跳、没有二次确认，误触一下列表就没了 —— 先问一句，默认「否」。
-            if (host != null)
+            // 2026-12-02 用户反馈：不要弹窗。改成「点一次只选中、再点同一条才进详情」，防误触又不打扰。
+            string clickId = data[hit].Id;
+            bool second = (clickId == lastHitId);
+            lastHitId = clickId;
+            if (host != null && second)
             {
-                string ask = "打开这个 MOD 的工坊详情页？\r\n\r\n"
-                    + "· 会离开「我的下载」列表，正在跑的下载不会停\r\n"
-                    + "· 详情页左上角「← 我的下载」可以回来";
-                if (MessageBox.Show(this, ask, "打开工坊详情页", MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
-                    host.OpenDetailFromDowns(data[hit].Id, data[hit].Title);
+                lastHitId = "";                        // 从详情页回来后的第一次点击只选中，不立刻再跳
+                host.OpenDetailFromDowns(data[hit].Id, data[hit].Title);
             }
         }
 
