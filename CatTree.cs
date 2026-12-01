@@ -3580,6 +3580,15 @@ namespace Installer
             bool allOn = true;
             foreach (ModItem p in ins) if (!p.AddonOn) { allOn = false; break; }
             bool target = !allOn;
+            // 2026-12-02 用户反馈「同一个位置换 MOD 不会关掉其他的」：点开关列走的是「只翻这一个」，
+            // 单选位置里就绕过互斥了。单选位置打开某一个 = 换 MOD，必须走和点行同一套（关掉同位置别的）。
+            Slot cur = Current;
+            if (target && cur != null && !cur.Pile && !IsMulti(cur) && cur.Items.Contains(g))
+            {
+                Choose(g);
+                lblFoot.Text = "已开启「" + g.Name + "」（单选位置，同位置其它已关）";
+                return;
+            }
             Dictionary<string, bool> st = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             foreach (ModItem p in ins) st[p.Name] = target;
             if (!mf.ApplySwitches(st)) return;
