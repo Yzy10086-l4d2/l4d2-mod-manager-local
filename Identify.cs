@@ -1232,11 +1232,31 @@ namespace Installer
                     if (p.IndexOf("materials/vgui/", StringComparison.Ordinal) >= 0)
                     { cat = "杂项"; sub = "UI 界面"; return true; }
 
-                // 弹道（子弹色 / 曳光）只改 materials/effects/spark，和「枪口火光、手电」不是一回事；
-                // 单独一栏，免得它去跟特效套装抢同一个单选槽。
+                // 弹道（子弹色 / 曳光 / 弹痕）：只换子弹本身那几样 —— effects/spark 材质、
+                // particles 里的 tracer / bullet 粒子、materials/decals 的弹孔。
+                // 判据要求「整包只有这些」：一套特效里恰好带个 tracer 粒子不能被整包搬走，
+                // 否则 +Ultra 那种套装会被拆成两半（2026-12-02 加）。
+                bool tracerOnly = ps.Count > 0;
+                bool tracerHit = false;
                 foreach (string p in ps)
-                    if (p.IndexOf("materials/effects/spark", StringComparison.Ordinal) >= 0)
-                    { cat = "杂项"; sub = "弹道"; return true; }
+                {
+                    if (p.EndsWith(".txt", StringComparison.Ordinal)) continue;
+                    bool hit = p.IndexOf("materials/effects/spark", StringComparison.Ordinal) >= 0
+                        || p.IndexOf("tracer", StringComparison.Ordinal) >= 0
+                        || p.IndexOf("bullet", StringComparison.Ordinal) >= 0
+                        || p.IndexOf("particles/impact", StringComparison.Ordinal) >= 0
+                        || p.IndexOf("materials/effects/impact", StringComparison.Ordinal) >= 0
+                        || p.IndexOf("弹道", StringComparison.Ordinal) >= 0
+                        || p.IndexOf("弹痕", StringComparison.Ordinal) >= 0
+                        || p.IndexOf("曳光", StringComparison.Ordinal) >= 0
+                        || p.IndexOf("弹孔", StringComparison.Ordinal) >= 0;
+                    // 血 / 肢解也有 impact，那不是弹道，别抢
+                    if (p.IndexOf("blood", StringComparison.Ordinal) >= 0
+                        || p.IndexOf("gore", StringComparison.Ordinal) >= 0) hit = false;
+                    if (hit) tracerHit = true;
+                    else { tracerOnly = false; break; }
+                }
+                if (tracerOnly && tracerHit) { cat = "杂项"; sub = "弹道"; return true; }
 
                 foreach (string p in ps)
                     if (p.IndexOf("particles/", StringComparison.Ordinal) >= 0

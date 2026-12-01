@@ -1322,6 +1322,18 @@ namespace Installer
                     it.Category = it.Cat;
                 }
             }
+            // 2026-12-02 用户反馈：弹道包认出来了（杂项 · 弹道），却还是挂在「未识别」里。
+            // 原因：这类包没有模型、没有可指名的本体，Subject 是空的，建树时按「名字认不出」整包丢掉。
+            // 小分类本身就是一个标准位置名（弹道 / 地面细节 这类），就直接拿它当位置。
+            if (it.Cat == CAT_MISC && string.IsNullOrEmpty((it.Subject ?? "").Trim()))
+            {
+                Positions.Row plc = Positions.Find(it.Sub);
+                if (plc != null && plc.Sub == it.Sub)
+                {
+                    it.Subject = plc.Name;
+                    it.SubjectLevel = "整类";
+                }
+            }
             // 整套替换的三栏（界面 / 特效 / 音效）：包里没有可指名的本体，用栏名兜一个对象名。
             // 这一步必须放在识别之后 —— 识别会把 Subject 整个覆盖掉（这类包读不出模型名），
             // 在 Classify 里补的会被冲成空串，SlotIndex 再按「名字都认不出」整包丢掉，
@@ -2465,6 +2477,17 @@ namespace Installer
                     "整套 HUD 里夹一张枪图标，仍算整套界面");
                 bad += RecogCheck(Classified(new string[] { "particles/blood.pcf" }, "杂项", "特效"),
                     "纯粒子归特效");
+                // 弹道 / 弹痕（2026-12-02）：只换子弹本身那几样才算弹道，特效套装里顺带的曳光粒子不能拆包
+                bad += RecogCheck(Classified(new string[] { "particles/tracer_rifle.pcf" }, "杂项", "弹道"),
+                    "纯曳光粒子归弹道");
+                bad += RecogCheck(Classified(new string[] { "materials/effects/spark.vmt", "materials/effects/spark.vtf" }, "杂项", "弹道"),
+                    "只改 spark 材质（子弹火花）归弹道");
+                bad += RecogCheck(Classified(new string[] { "particles/bullet_impact.pcf", "materials/effects/bullet_hit.vtf" }, "杂项", "弹道"),
+                    "子弹命中粒子 + 命中贴图归弹道");
+                bad += RecogCheck(Classified(new string[] { "particles/tracer_rifle.pcf", "particles/explosion.pcf" }, "杂项", "特效"),
+                    "特效套装里顺带的曳光粒子仍归特效（不拆套装）");
+                bad += RecogCheck(Classified(new string[] { "particles/blood_impact_01.pcf" }, "杂项", "特效"),
+                    "血液 impact 不算弹道");
                 bad += RecogCheck(Classified(new string[] { "sound/music/theme.wav" }, "杂项", "音效"),
                     "全局音效归音效");
                 bad += RecogCheck(Classified(new string[] { "sound/weapons/ak47/gunfire.wav" }, "杂项", "音效"),
