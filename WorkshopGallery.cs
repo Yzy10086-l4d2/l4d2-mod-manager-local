@@ -61,6 +61,8 @@ namespace Installer
         public event Action<WsItem> CheckChanged;
         /// <summary>全部一次上墙：不等封面一张张到位（前置底座那种以文字为主的墙用）。</summary>
         public bool ShowAll;
+        /// <summary>数据还没回来：没封面地址的卡先写「加载中…」，别一打开就满墙「无预览图」。</summary>
+        public bool LoadingHint;
 
         /// <summary>骨架屏：>0 时在真实卡片后面铺这么多张占位卡（搜索中 / 翻页中）。</summary>
         public int SkeletonCount;
@@ -658,7 +660,7 @@ namespace Installer
             else
             {
                 using (SolidBrush b = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(b, ir);
-                TextRenderer.DrawText(g, it.Preview.Length == 0 ? "无预览图" : "加载中…",
+                TextRenderer.DrawText(g, (it.Preview.Length == 0 && !LoadingHint) ? "无预览图" : "加载中…",
                     Theme.UISmall, ir, Theme.Ink3,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }

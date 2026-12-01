@@ -286,6 +286,7 @@ namespace Installer
             LoadItems();
             SyncStatus();
             grid.ShowAll = true;         // 21 条一次全上墙，封面到了再逐张补
+            grid.LoadingHint = true;     // 工坊数据没回来前，没封面的先写「加载中…」
             grid.SetItems(items);
             host.Relayout();
             UpdateFoot();
@@ -387,6 +388,8 @@ namespace Installer
                 {
                     BeginInvoke((MethodInvoker)delegate()
                     {
+                        // 数据回来了（成功或失败）：有地址的写「加载中…」，确实没图的写「无预览图」
+                        grid.LoadingHint = false;
                         grid.Invalidate();
                         grid.PrimeThumbs(items);
                     });

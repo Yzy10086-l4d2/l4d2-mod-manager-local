@@ -1195,6 +1195,9 @@ namespace Installer
                 bf.TopMost = true;
                 bf.Show();
                 Application.DoEvents();
+                System.Threading.Thread.Sleep(450);
+                Application.DoEvents();
+                ShotCopy(bf, "bases-open");
                 System.Threading.Thread.Sleep(2000);
                 Application.DoEvents();
                 Shot(bf, "bases");
