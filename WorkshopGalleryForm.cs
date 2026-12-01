@@ -203,7 +203,7 @@ namespace Installer
 
             btnUpdates.Text = Lang.S("检查更新");
             btnUpdates.Click += delegate { CheckUpdatesClicked(); };
-            Controls.Add(btnUpdates);
+            // 「检查更新」按钮已撤：启动后会自动查一次（2026-12-01 用户要求），方法留着给自动流程参考
 
             // 顶部两个页签：创意工坊 / 我的下载（下载管理不再单开窗口）
             // 一个按钮来回切：画廊时写「我的下载」，进了下载页写「← 创意工坊」
@@ -435,7 +435,6 @@ namespace Installer
 
             int bx = W - m;
             btnDowns.SetBounds(bx - S(96), y, S(96), S(30)); bx -= S(96) + S(8);
-            btnUpdates.SetBounds(bx - S(96), y, S(96), S(30)); bx -= S(96) + S(8);
             cboSort.SetBounds(bx - S(104), y + S(2), S(104), S(26)); bx -= S(104) + S(8);
             btnSearch.SetBounds(bx - S(64), y, S(64), S(30)); bx -= S(64) + S(8);
             int qx = m + S(40) + S(160) + S(8);

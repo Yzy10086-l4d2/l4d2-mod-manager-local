@@ -56,6 +56,8 @@ namespace Installer
         private readonly Label lblMeta = new Label();
         private readonly Label lblState = new Label();
         private readonly Label lblPath = new Label();
+        private readonly Label lblPrevHead = new Label();      // 右栏：「预览图」标题
+        private readonly Label lblInfoHead = new Label();      // 右栏：「mod 详情」标题
         private readonly Label lblProgLeft = new Label();
         private readonly Label lblProgRight = new Label();
         private readonly ProgressBar bar = new ProgressBar();
@@ -123,6 +125,15 @@ namespace Installer
             btnCancel.Text = Lang.S("取消下载"); btnCancel.Soft = true; btnCancel.Click += delegate { CancelTask(); };
             btnLocate.Text = Lang.S("打开文件位置"); btnLocate.Soft = true; btnLocate.Click += delegate { Locate(); };
             btnDelete.Text = Lang.S("从磁盘删除"); btnDelete.Soft = true; btnDelete.Click += delegate { DeleteFile(); };
+            lblPrevHead.Text = Lang.S("预览图");
+            lblInfoHead.Text = Lang.S("mod 详情");
+            foreach (Label head in new Label[] { lblPrevHead, lblInfoHead })
+            {
+                head.Font = Theme.UISmall;
+                head.ForeColor = Theme.Ink3;
+                head.AutoSize = false;
+                right.Controls.Add(head);
+            }
             right.Controls.AddRange(new Control[] { lblTitle, lblMeta, lblState, lblPath, bar, lblProgLeft, lblProgRight, btnAgain, btnPause, btnCancel, btnLocate, btnDelete });
             Controls.Add(right);
 
@@ -178,7 +189,9 @@ namespace Installer
             right.SetBounds(m + listW + S(12), bodyTop, rightW, bodyH);
 
             int rw = rightW - S(24), ry = S(12);
-            hero.SetBounds(S(12), ry, rw, Math.Max(S(110), rw * 56 / 100)); ry += hero.Height + S(10);
+            lblPrevHead.SetBounds(S(12), ry, rw, S(16)); ry += S(18);
+            hero.SetBounds(S(12), ry, rw, Math.Max(S(100), rw * 52 / 100)); ry += hero.Height + S(8);
+            lblInfoHead.SetBounds(S(12), ry, rw, S(16)); ry += S(18);
             lblTitle.SetBounds(S(12), ry, rw, S(22)); ry += S(26);
             lblMeta.SetBounds(S(12), ry, rw, S(18)); ry += S(22);
             lblState.SetBounds(S(12), ry, rw, S(20)); ry += S(26);
@@ -260,7 +273,7 @@ namespace Installer
             int y = 0;
             for (int i = 0; i < data.Count; i++)
             {
-                int h = levelOf[i] == 0 ? S(64) : S(46);
+                int h = levelOf[i] == 0 ? S(64) : S(56);      // 附加行也给足高度，才放得下小预览图
                 hOf.Add(h); yOf.Add(y); y += h;
             }
             totalHeight = y;
@@ -319,22 +332,44 @@ namespace Installer
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int w = rows.Width, h = rows.Height;
             using (SolidBrush bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, 0, 0, w, h);
+            // 先铺「一个大卡」：主 mod 和它的附加 mod 在同一个卡里（2026-12-01 用户草图）
+            for (int s0 = 0; s0 < data.Count; s0++)
+            {
+                if (levelOf[s0] != 0) continue;
+                int e0 = s0;
+                while (e0 + 1 < data.Count && levelOf[e0 + 1] == 1) e0++;
+                int top0 = yOf[s0] - scroll - S(4);
+                int hh = (yOf[e0] + hOf[e0]) - yOf[s0] + S(8);
+                if (top0 + hh > 0 && top0 < h)
+                {
+                    Rectangle cr = new Rectangle(S(2), top0, w - S(10), hh);
+                    using (GraphicsPath p = Round(cr, S(8)))
+                    using (SolidBrush fb = new SolidBrush(Theme.Surface))
+                    using (Pen pen = new Pen(Theme.Line))
+                    {
+                        g.FillPath(fb, p);
+                        g.DrawPath(pen, p);
+                    }
+                }
+                s0 = e0;
+            }
             for (int i = 0; i < data.Count; i++)
             {
                 int y = yOf[i] - scroll;
                 int rh = hOf[i];
                 if (y + rh < 0 || y > h) continue;
-                int indent = levelOf[i] == 0 ? 0 : S(26);
+                int indent = levelOf[i] == 0 ? 0 : S(34);
                 WsDownload d = data[i];
                 bool sel = i == selIndex;
-                using (SolidBrush rb = new SolidBrush(sel ? Theme.TreeSel : (i % 2 == 0 ? Theme.Surface : Theme.Bg)))
-                    g.FillRectangle(rb, S(4), y + S(3), w - S(8), rh - S(6));
+                if (sel)
+                    using (SolidBrush rb = new SolidBrush(Theme.TreeSel))
+                        g.FillRectangle(rb, S(4), y + S(3), w - S(8), rh - S(6));
                 if (sel)
                     using (Pen p = new Pen(Theme.Accent, 1))
                         g.DrawRectangle(p, S(4), y + S(3), w - S(9), rh - S(7));
 
                 int tx = S(12);
-                int th = rh - S(12), tw = th * 16 / 10;
+                int th = levelOf[i] == 0 ? rh - S(12) : rh - S(14), tw = th * 16 / 10;
                 Image img = Cover(d);
                 Rectangle tr = new Rectangle(tx + indent, y + (rh - th) / 2, tw, th);
                 try { g.DrawImage(img != null ? img : Placeholder(), tr); } catch { }
