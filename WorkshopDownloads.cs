@@ -235,8 +235,29 @@ namespace Installer
             d.Time = DateTime.Now;
             lock (gate)
             {
-                // 同一个 ID 又在下了：把旧的运行中 / 暂停中的记录顶掉，别同时挂两条
-                items.RemoveAll(delegate(WsDownload x) { return (x.Running || x.Status == "paused") && x.Id == d.Id; });
+                // 同一个 ID 重新下载：复用原来那条记录，列表里不该多出一条
+                // （以前只顶掉「运行中/暂停中」的，旧的「已下载」记录留了下来，重下一次失败就多一条异常）
+                WsDownload reuse = null;
+                for (int i = items.Count - 1; i >= 0; i--)
+                {
+                    WsDownload x = items[i];
+                    if (x.Id != d.Id) continue;
+                    items.RemoveAt(i);
+                    if (x.Running) continue;               // 旧的那条还在跑：直接拿掉，别两条一起动
+                    if (reuse == null) reuse = x;
+                }
+                if (reuse != null)
+                {
+                    reuse.Title = d.Title;
+                    reuse.Url = d.Url;
+                    reuse.Dir = d.Dir;
+                    reuse.Status = "downloading";
+                    reuse.Time = d.Time;
+                    reuse.Got = 0;
+                    reuse.Error = "";
+                    reuse.Path = "";
+                    d = reuse;
+                }
                 items.Insert(0, d);
             }
             Fire();

@@ -3462,8 +3462,18 @@ namespace Installer
                 note = "下到的文件不是标准 vpk/压缩包（未知格式），先原样留着";
             }
 
-            if (File.Exists(dest)) File.Delete(dest);
-            File.Move(part, dest);
+            // 落盘：原来是「先删同名旧文件，再 File.Move 过来」——重新下载时这一步必然报
+            // 「当文件已存在时，无法创建该文件」，下载白跑一趟（用户 2026-12-02 反馈）。
+            // 改成覆盖式复制：目标在不在都能写，写完再删 .part；复制失败则 .part 留着，下次还能续。
+            try
+            {
+                File.Copy(part, dest, true);
+            }
+            catch (Exception exCopy)
+            {
+                throw new IOException("写进 addons 失败（" + exCopy.Message + "）：多半是游戏还开着、这个 vpk 正被占用，关掉游戏再试");
+            }
+            try { File.Delete(part); } catch { }
             savedPath = dest;
         }
 
