@@ -179,6 +179,13 @@ namespace Installer
             catch (Exception ex) { return ex.Message; }
         }
 
+        /// <summary>把工坊给的更新时间记进缓存（预览/详情那次请求顺手带回的也算，省一次查询）。</summary>
+        public static void RememberRemote(string id, long updated)
+        {
+            if (id == null || id.Length == 0 || updated <= 0) return;
+            remote[id] = updated;
+        }
+
         /// <summary>取一条的直链（下载前现查，接口给的链接有时效）。</summary>
         public static string UrlOf(BaseItem b, out string err)
         {
@@ -208,6 +215,7 @@ namespace Installer
         private FlatButton btnGet, btnAll, btnClear, btnCheck;
         private Label hint, foot;
         private System.Windows.Forms.Timer tick;
+        private MainForm ui;          // 双击开详情要用它当详情页的父窗口
 
         private List<WsItem> items = new List<WsItem>();
         private Dictionary<string, BaseItem> byId = new Dictionary<string, BaseItem>(StringComparer.Ordinal);
@@ -216,6 +224,7 @@ namespace Installer
 
         public BaseCatalogForm(MainForm ownerUi)
         {
+            ui = ownerUi;
             Text = "前置底座";
             Theme.UseDpi(this);
             ClientSize = Dpi.Sz(980, 700);
@@ -233,7 +242,7 @@ namespace Installer
             hint.SetBounds(S(16), S(12), ClientSize.Width - S(70), S(20));
             hint.Font = Theme.UISmall;
             hint.ForeColor = Theme.Ink2;
-            hint.Text = "这些是给别的 MOD 垫底的前置，自己不替换游戏里的任何东西。点卡片勾上，底下一起下；不装也行。";
+            hint.Text = "这些是给别的 MOD 垫底的前置，自己不替换游戏里的任何东西。点卡片勾上，底下一起下；双击卡片看工坊详情（勾选不动）。";
             Controls.Add(hint);
 
             host.BackColor = Theme.Bg;
@@ -243,6 +252,8 @@ namespace Installer
             grid.CheckMode = true;
             grid.BackColor = Theme.Bg;
             grid.CheckChanged += delegate(WsItem it) { UpdateFoot(); };
+            // 双击卡片 = 开这一条的工坊详情（2026-12-02 用户要求）
+            grid.Activated += delegate(WsItem it) { OpenDetail(it); };
             grid.MouseMove += delegate(object s, MouseEventArgs e)
             {
                 WsItem hi = grid.At(e.Location);
@@ -364,6 +375,39 @@ namespace Installer
             btnGet.Enabled = canN > 0;
         }
 
+        /// <summary>双击卡片：开这一条的工坊详情页（详情没取全就后台补一次再开）。</summary>
+        private void OpenDetail(WsItem it)
+        {
+            if (it == null) return;
+            if (it.DetailsLoaded) { OpenDetailWindow(it); return; }
+            WsItem seed = it;
+            Thread t = new Thread(delegate()
+            {
+                WsItem full = null;
+                try
+                {
+                    List<WsItem> got = Workshop.Fetch(new string[] { seed.Id });
+                    if (got != null && got.Count > 0) full = got[0];
+                }
+                catch { }
+                if (full == null || full.Title.Length == 0) full = seed;
+                try { BeginInvoke((MethodInvoker)delegate() { OpenDetailWindow(full); }); } catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void OpenDetailWindow(WsItem it)
+        {
+            try
+            {
+                GalleryForm f = new GalleryForm(ui);
+                f.Show();
+                f.ShowItem(it);
+            }
+            catch (Exception ex) { foot.Text = Lang.S("详情页没打开：") + ex.Message; }
+        }
+
         /// <summary>后台把工坊的封面 / 订阅数补到卡片上（封面走卡片墙自己的取图队列）。</summary>
         private void LoadThumbs()
         {
@@ -371,6 +415,7 @@ namespace Installer
             {
                 List<string> ids = new List<string>();
                 foreach (WsItem it in items) ids.Add(it.Id);
+                int retitled = 0, resized = 0;
                 try
                 {
                     List<WsItem> got = Workshop.Fetch(ids);
@@ -383,19 +428,28 @@ namespace Installer
                             if (!string.Equals(it.Id, g.Id, StringComparison.Ordinal)) continue;
                             it.Preview = g.Preview;
                             it.Subs = g.Subs;
+                            // 2026-12-02 用户问「卡片是不是实时最新版」：标题和体积以前是写死的
+                            // （2026-12-02 查的那一份，作者改标题/换包就过时）。接口回了就用接口的，
+                            // 只有接口那条查不到（物品下架 / 没网络）时才留着清单里那份当兜底。
+                            if (g.Title.Length > 0 && g.Title != it.Title) { it.Title = g.Title; retitled++; }
+                            if (g.Size > 0 && g.Size != it.Size) { it.Size = g.Size; resized++; }
+                            if (g.Updated > 0) Bases.RememberRemote(g.Id, g.Updated);
                             break;
                         }
                     }
                 }
                 catch { }
+                // 一目了然的证据：这次工坊数据把几条卡的标题 / 体积换掉了（0 = 用的还是清单兜底那份）
+                Core.Log("INFO", "BASES 工坊数据回来：标题按工坊改 " + retitled + " 条，体积改 " + resized + " 条");
                 try
                 {
                     BeginInvoke((MethodInvoker)delegate()
                     {
                         // 数据回来了（成功或失败）：有地址的写「加载中…」，确实没图的写「无预览图」
                         grid.LoadingHint = false;
-                        grid.Invalidate();
+                        grid.RefreshCards();     // 标题/体积换成了工坊的，卡片位图得重铺
                         grid.PrimeThumbs(items);
+                        SyncStatus();
                     });
                 }
                 catch { }

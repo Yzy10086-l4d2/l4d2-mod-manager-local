@@ -2290,7 +2290,7 @@ namespace Installer
                 {
                     f.Show();
                     Application.DoEvents();
-                    f.ShowItemForTest(one[0]);
+                    f.ShowItem(one[0]);
                     for (int i = 0; i < 60; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
                     Shot(f, "gallery-real-detail");
                     Core.Log("INFO", "GALSHOT 探针 " + f.DetailProbe());

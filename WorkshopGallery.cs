@@ -398,6 +398,16 @@ namespace Installer
                 if (hit >= 0)
                 {
                     string id = items[hit].Id;
+                    // 双击 = 打开这一条的详情页（2026-12-02 用户要求）。
+                    // 双击的第一下已经把勾翻了，这里再翻一次抵掉 —— 看详情不该顺手改勾选。
+                    if (e.Clicks >= 2)
+                    {
+                        if (CheckedIds.Contains(id)) CheckedIds.Remove(id); else CheckedIds.Add(id);
+                        Invalidate();
+                        if (CheckChanged != null) CheckChanged(items[hit]);
+                        if (Activated != null) Activated(items[hit]);
+                        return;
+                    }
                     if (CheckedIds.Contains(id)) CheckedIds.Remove(id); else CheckedIds.Add(id);
                     Invalidate();
                     if (CheckChanged != null) CheckChanged(items[hit]);

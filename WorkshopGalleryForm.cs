@@ -2199,7 +2199,8 @@ namespace Installer
             catch (Exception ex) { return "ERR " + ex.Message; }
         }
 
-        internal void ShowItemForTest(WsItem it)
+        /// <summary>外部（前置底座卡片双击等）直接开某一条的详情，不经过搜索。</summary>
+        internal void ShowItem(WsItem it)
         {
             if (it == null) return;
             ShowDetail(it);
