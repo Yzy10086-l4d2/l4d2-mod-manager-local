@@ -82,11 +82,9 @@ namespace Installer
         internal bool DetailOnly;                       // 只当详情页用（前置底座右键开的）：返回 = 关窗口
         private bool skipDetailRestore;                 // 切页时别顺手把上一次的详情拉回来（下面 OpenDetailFromDowns 用）
         private CaptionButton capClose;                 // 自绘窗框右上角的 ×（画廊页用）
-        private CaptionButton capBack;                  // 同一位置的 ←（下载页用，点了回画廊）
 
         private bool downsMode;                        // true = 整个窗口切到「我的下载」
         private bool startDowns;                       // 开窗就停下载页（顶栏「我的下载」图标进来）
-        private bool downsOnly;                        // 从主界面直接进下载页：点 ← 就关窗回主界面，不再绕回画廊
         private readonly FlatButton btnTop = new FlatButton();       // 回到顶部
         private readonly FlatButton btnPrevPage = new FlatButton();  // 上一页（替换式定位）
         private readonly FlatButton btnNextPage = new FlatButton();  // 下一页（替换式定位）
@@ -155,22 +153,8 @@ namespace Installer
             MinimizeBox = false;
             ShowInTaskbar = true;
             capClose = Theme.BorderlessChrome(this, true, true);   // 标题 + × / □，四边可拉伸
-            // 2026-12-01 用户要求：进下载页时右上角的 × 换成「← 返回」。
-            // 同一位置、同一尺寸、同一画法，不另外占一行，也不新增一条顶部按钮行。
-            capBack = new CaptionButton();
-            capBack.Button = CaptionButton.Kind.Back;
-            capBack.SetBounds(ClientSize.Width - 44, 0, 44, 30);
-            capBack.Click += delegate
-            {
-                if (!downsMode) return;
-                // 从主界面顶栏「我的下载」进来的：这里是唯一一页，点 ← 直接关窗回主界面。
-                // 2026-12-02 用户要求，别再绕一趟工坊画廊。
-                if (downsOnly) { Close(); return; }
-                ShowDowns(false);
-            };
-            capBack.Visible = false;
-            Controls.Add(capBack);
-            Resize += delegate { capBack.Left = ClientSize.Width - 44; };
+            // 2026-12-02 用户要求：两个页签（创意工坊 / 我的下载）右上角统一只留 ×（关闭）。
+            // 原来下载页那颗「←」删掉 —— 关窗就是回主界面，不用再分「返回哪一页」。
             Icon = Theme.WindowIcon("shop");            // 任务栏单独一个图标，跟下载管理区分开
 
             // ---- 顶部：找 ----
@@ -452,7 +436,7 @@ namespace Installer
             // 打开画廊就预载第一页，别让用户面对一面空墙自己找按钮
             Shown += delegate
             {
-                if (startDowns) { startDowns = false; downsOnly = true; ShowDowns(true); return; }   // 顶栏「我的下载」进来：直接停下载页，不白跑一次搜索
+                if (startDowns) { startDowns = false; ShowDowns(true); return; }   // 顶栏「我的下载」进来：直接停下载页，不白跑一次搜索
                 if (!sampleMode && grid.Items.Count == 0 && !busy) DoSearch(1);
             };
             ready = true;       // 构造里 SelectedIndex=0 也会触发分类事件，置位放在最后防误触发
@@ -462,7 +446,7 @@ namespace Installer
         internal void StartOnDownloads() { startDowns = true; }
 
         /// <summary>已经开着窗时再点顶栏图标：只切页签，不重开窗。</summary>
-        internal void ShowDownloads() { downsOnly = true; ShowDowns(true); }
+        internal void ShowDownloads() { ShowDowns(true); }
 
         /// <summary>搜索框灰字提示（系统 cue banner）。</summary>
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -517,12 +501,7 @@ namespace Installer
             host.Visible = !dm;
             if (dm) detail.Visible = false;
             downsPage.Visible = dm;
-            if (capClose != null) capClose.Visible = !dm;
-            if (capBack != null)
-            {
-                capBack.Visible = dm;
-                if (dm) capBack.BringToFront();
-            }
+            if (capClose != null) capClose.Visible = true;   // 两页都留 ×：下载页也不再换「←」
             int pageTop = dm ? S(14) + S(34) : S(56) + S(34);
             downsPage.SetBounds(m, pageTop, W - 2 * m, Math.Max(S(200), H - pageTop - S(12)));
 
@@ -1972,7 +1951,6 @@ namespace Installer
         {
             if (downsMode == on) return;
             downsMode = on;
-            if (!on) downsOnly = false;          // 切回画廊页签就不再是「单页模式」，返回键恢复成回画廊
             segMode.SelectedIndex = on ? 1 : 0;    // 只同步，不触发（ShowDowns 可能从返回键/状态行进来）
             ApplyLayout();                       // 先切可见性，再刷新：列表在隐藏状态下建行，WinForms 只画得出前两行
             if (on) { downsPage.RefreshPage(); downsPage.Refresh(); }
