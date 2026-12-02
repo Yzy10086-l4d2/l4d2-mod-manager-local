@@ -559,9 +559,11 @@ namespace Installer
                 {
                     if (cacheOnly) return null;          // 只看缓存：这里就停，不联网
                     // 走联网层 + Steam 服务端缩放参数（避免每张缩略图都去拉几 MB 的 4K 原图）
-                    // 缩略图（≤320px 那档）超时收成 8 秒：一线慢图最多挡 8 秒，别把整墙拖到 15 秒。
+                    // 缩略图超时收成 8 秒：一线慢图最多挡 8 秒，别把整墙拖到 15 秒。
+                    // 2026-12-02：画廊的卡是 480 宽那档，以前判定只认 ≤320，480 也按 15 秒算，
+                    // 慢图一占车道就是 15 秒，后面全排队 —— 这里把缩略图档放到 640 宽。
                     // 详情页大图仍给 15 秒（体积大，慢网下 8 秒容易误杀）。DNS 一次 4~6 秒，8 秒刚够。
-                    int timeoutMs = (maxW <= 320 && maxH <= 320) ? 8000 : 15000;
+                    int timeoutMs = (maxW <= 640 && maxH <= 640) ? 8000 : 15000;
                     data = WsNet.GetBytes(Workshop.ThumbUrl(url, maxW, maxH), Ua, timeoutMs);
                     if (data == null || data.Length < 64) return null;
                     try

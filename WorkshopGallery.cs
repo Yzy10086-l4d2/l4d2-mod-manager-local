@@ -26,6 +26,10 @@ namespace Installer
         private readonly Dictionary<string, Image> imgs = new Dictionary<string, Image>(StringComparer.Ordinal);
         private readonly HashSet<string> pending = new HashSet<string>(StringComparer.Ordinal);
         private readonly Queue<WsItem> queue = new Queue<WsItem>();
+        /// <summary>视口内的加急队列：先出这一队，再出预扫那队（2026-12-02）。</summary>
+        private readonly Queue<WsItem> hot = new Queue<WsItem>();
+        /// <summary>已经查过本地缓存的 id：命中就进了 imgs，没命中再排联网，别每帧重查。</summary>
+        private readonly HashSet<string> cacheTried = new HashSet<string>(StringComparer.Ordinal);
         private readonly object gate = new object();   // imgs / pending / queue 共用：跨线程读写必须同一把锁
         private int hover = -1;
         // 卡片位图缓存：每张卡渲染一次成位图，滚动/重绘时只贴图。
@@ -143,6 +147,8 @@ namespace Installer
                 imgs.Clear();
                 pending.Clear();
                 queue.Clear();
+                hot.Clear();
+                cacheTried.Clear();      // 换搜索结果：缓存标记一起清，新的一批重新查
             }
             Relayout();
         }
@@ -444,21 +450,17 @@ namespace Installer
             int top = -Top;
             int viewH = Parent != null ? Parent.ClientSize.Height : Height;
 
+            FillVisibleFromCache(top, viewH);    // 缓存里的先上图（毫秒级），联网的随后补
+
             int total = TotalCount;
-            // 严格按顺序出现：先算"第一张还没图的卡"作为前沿，前沿之后即使图到了也先不画
-            int front = ShowAll ? total : 0;
-            while (front < items.Count)
-            {
-                WsItem fi = items[front];
-                if (fi == null || string.IsNullOrEmpty(fi.Preview) || ThumbOf(fi.Id) != null) { front++; continue; }
-                break;
-            }
             bool drewSk = false;      // 渐进式：整墙只留一个"下一张"骨架位（2026-12-01 用户定）
             for (int i = 0; i < total; i++)
             {
                 Rectangle r = CardRect(i);
                 if (r.Bottom < top - Dpi.S(40) || r.Top > top + viewH + Dpi.S(40)) continue;
-                if (i > front) continue;                 // 前沿之后先不画，保证一张张按顺序出现
+                // 2026-12-02 用户反馈：以前这里只画到「第一张还没图的位置」为止（front 门闩），
+                // 结果后面已经下好的卡全被压着不显示 —— 一张慢图堵住整墙。
+                // 现在每张卡各自就绪各自出现，没图的那张画「加载中…」占位，不挡别人。
                 if (i >= items.Count)
                 {
                     if (!drewSk) { DrawSkeletonCard(g, r, i); drewSk = true; }
@@ -736,7 +738,7 @@ namespace Installer
             }
         }
 
-        /// <summary>把视口内的卡片排进下载队列（一次只跑一个线程，图上不来就画占位）。</summary>
+        /// <summary>把视口内的卡片排进下载队列。命中缓存的那批不走线程，直接上图（见 FillVisibleFromCache）。</summary>
         private void QueueVisible(int top, int viewH)
         {
             if (SampleMode) return;
@@ -750,12 +752,38 @@ namespace Installer
                 lock (gate)
                 {
                     if (imgs.ContainsKey(it.Id) || pending.Contains(it.Id)) continue;
-                    queue.Enqueue(it);
+                    hot.Enqueue(it);          // 视口内的插队（队头优先），别排在一整页预扫图的后面
                     pending.Add(it.Id);
                 }
                 added = true;
             }
             if (added) EnsureWorker();
+        }
+
+        /// <summary>
+        /// 缓存优先（2026-12-02 用户反馈「后面的图都下好了却排队不显示」）：
+        /// 视口内的卡片先本地读盘，毫秒级上墙，不必排在慢网图的后面干等。
+        /// 每张只查一次（cacheTried），别每帧都去读盘。
+        /// </summary>
+        private void FillVisibleFromCache(int top, int viewH)
+        {
+            if (SampleMode) return;
+            for (int i = 0; i < items.Count; i++)
+            {
+                Rectangle r = CardRect(i);
+                if (r.Bottom < top - Dpi.S(80) || r.Top > top + viewH + Dpi.S(80)) continue;
+                WsItem it = items[i];
+                if (it.Preview.Length == 0) continue;
+                lock (gate)
+                {
+                    if (imgs.ContainsKey(it.Id) || pending.Contains(it.Id) || cacheTried.Contains(it.Id)) continue;
+                    cacheTried.Add(it.Id);
+                }
+                Image im = null;
+                try { im = WsThumb.FromCache(it.Id, ThumbW, ThumbH, false); } catch { }
+                if (im == null) continue;
+                lock (gate) { imgs[it.Id] = im; }
+            }
         }
 
         // 取图并行度：4 路。2 路时一页 50 张要十几秒才补齐，看着像"只加载了 20 个"；
@@ -767,7 +795,7 @@ namespace Installer
         {
             lock (gate)
             {
-                if (queue.Count == 0) return;
+                if (hot.Count == 0 && queue.Count == 0) return;
                 while (workers < WorkerCount)
                 {
                     workers++;
@@ -786,8 +814,9 @@ namespace Installer
                 WsItem it = null;
                 lock (gate)
                 {
-                    if (queue.Count == 0) { workers--; return; }
-                    it = queue.Dequeue();
+                    if (hot.Count > 0) it = hot.Dequeue();            // 视口内的先来
+                    else if (queue.Count > 0) it = queue.Dequeue();
+                    else { workers--; return; }
                 }
                 Image img = null;
                 try { img = WsThumb.Load(it.Preview, it.Id, ThumbW, ThumbH); }
