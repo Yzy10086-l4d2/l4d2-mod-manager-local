@@ -78,6 +78,7 @@ namespace Installer
         private readonly FlatButton btnFav = new FlatButton();     // 喜爱 / 已喜爱
         private readonly DownloadsPage downsPage;       // 并进来的「我的下载」页（2026-11-30）
         private bool fromDowns;                         // 详情页是从「我的下载」点进来的：返回要回那一页
+        internal bool DetailOnly;                       // 只当详情页用（前置底座右键开的）：返回 = 关窗口
         private bool skipDetailRestore;                 // 切页时别顺手把上一次的详情拉回来（下面 OpenDetailFromDowns 用）
         private CaptionButton capClose;                 // 自绘窗框右上角的 ×（画廊页用）
         private CaptionButton capBack;                  // 同一位置的 ←（下载页用，点了回画廊）
@@ -961,6 +962,9 @@ namespace Installer
 
         private void ShowGallery()
         {
+            // 只显示一条详情的窗口（前置底座右键开的）：没有卡片墙可回，返回就是关掉它，
+            // 让焦点回到底下那层（前置底座 / 主界面）。2026-12-02 用户报「返回跑回工坊画廊」。
+            if (DetailOnly) { Close(); return; }
             // 从「我的下载」点卡片进来的详情页：返回应该回下载页，不是回卡片墙
             if (fromDowns)
             {
@@ -1018,7 +1022,7 @@ namespace Installer
             if (it == null) return;
             detailItem = it;
             int token = ++detailToken;
-            btnBack.Text = fromDowns ? Lang.S("← 我的下载") : Lang.S("← 返回");
+            btnBack.Text = DetailOnly ? Lang.S("← 关闭") : (fromDowns ? Lang.S("← 我的下载") : Lang.S("← 返回"));
             host.Visible = false;
             detail.Visible = true;
             detail.BringToFront();

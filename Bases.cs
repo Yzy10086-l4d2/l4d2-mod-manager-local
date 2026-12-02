@@ -242,7 +242,7 @@ namespace Installer
             hint.SetBounds(S(16), S(12), ClientSize.Width - S(70), S(20));
             hint.Font = Theme.UISmall;
             hint.ForeColor = Theme.Ink2;
-            hint.Text = "这些是给别的 MOD 垫底的前置，自己不替换游戏里的任何东西。点卡片勾上，底下一起下；双击卡片看工坊详情（勾选不动）。";
+            hint.Text = "这些是给别的 MOD 垫底的前置，自己不替换游戏里的任何东西。左键点卡片勾上，底下一起下；右键卡片看工坊详情（勾选不动）。";
             Controls.Add(hint);
 
             host.BackColor = Theme.Bg;
@@ -252,14 +252,16 @@ namespace Installer
             grid.CheckMode = true;
             grid.BackColor = Theme.Bg;
             grid.CheckChanged += delegate(WsItem it) { UpdateFoot(); };
-            // 双击卡片 = 开这一条的工坊详情（2026-12-02 用户要求）
+            // 右键卡片 = 开这一条的工坊详情（2026-12-02 用户定：双击跟勾选打架，改成右键）
             grid.Activated += delegate(WsItem it) { OpenDetail(it); };
             grid.MouseMove += delegate(object s, MouseEventArgs e)
             {
                 WsItem hi = grid.At(e.Location);
                 if (hi == null) { FootStat(); return; }
                 BaseItem b;
-                if (byId.TryGetValue(hi.Id, out b) && b.Note.Length > 0) foot.Text = b.Note;
+                string tip = Lang.S("右键打开详情页");
+                if (byId.TryGetValue(hi.Id, out b) && b.Note.Length > 0) foot.Text = b.Note + "   ·   " + tip;
+                else foot.Text = tip;
             };
             grid.MouseLeave += delegate { FootStat(); };
             host.Attach(grid);
@@ -402,6 +404,7 @@ namespace Installer
             try
             {
                 GalleryForm f = new GalleryForm(ui);
+                f.DetailOnly = true;         // 从这张卡开的：详情页的「← 返回」= 关掉它，回前置底座
                 f.Show();
                 f.ShowItem(it);
             }

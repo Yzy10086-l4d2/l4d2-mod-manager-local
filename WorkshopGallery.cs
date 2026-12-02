@@ -391,7 +391,8 @@ namespace Installer
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left) return;
+            // 勾选模式多一条右键（开详情，2026-12-02）；其它模式仍然只认左键
+            if (e.Button != MouseButtons.Left && !(CheckMode && e.Button == MouseButtons.Right)) return;
             Focus();                                   // 点了就把焦点拿过来，滚轮/键盘才有落点
             if (FooterText.Length > 0 && FooterClickable && FooterRect().Contains(e.Location))
             {
@@ -404,16 +405,14 @@ namespace Installer
                 if (hit >= 0)
                 {
                     string id = items[hit].Id;
-                    // 双击 = 打开这一条的详情页（2026-12-02 用户要求）。
-                    // 双击的第一下已经把勾翻了，这里再翻一次抵掉 —— 看详情不该顺手改勾选。
-                    if (e.Clicks >= 2)
+                    // 右键 = 打开这一条的详情页（2026-12-02 用户定：双击会和「点卡片=勾选」打架，
+                    // 第一下必然把勾翻了，所以改成右键，左键只管勾选）。
+                    if (e.Button == MouseButtons.Right)
                     {
-                        if (CheckedIds.Contains(id)) CheckedIds.Remove(id); else CheckedIds.Add(id);
-                        Invalidate();
-                        if (CheckChanged != null) CheckChanged(items[hit]);
                         if (Activated != null) Activated(items[hit]);
                         return;
                     }
+                    if (e.Button != MouseButtons.Left) return;
                     if (CheckedIds.Contains(id)) CheckedIds.Remove(id); else CheckedIds.Add(id);
                     Invalidate();
                     if (CheckChanged != null) CheckChanged(items[hit]);
