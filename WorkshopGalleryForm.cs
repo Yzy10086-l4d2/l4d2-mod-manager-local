@@ -1977,6 +1977,13 @@ namespace Installer
             ApplyLayout();                       // 先切可见性，再刷新：列表在隐藏状态下建行，WinForms 只画得出前两行
             if (on) { downsPage.RefreshPage(); downsPage.Refresh(); }
             else if (detailItem != null && !skipDetailRestore) ShowDetail(detailItem);
+            else if (!sampleMode && grid.Items.Count == 0 && !busy && pagesLoaded == 0)
+            {
+                // 从顶栏「我的下载」单页进来的：开窗时压根没跑过搜索（Shown 里直接 return），
+                // 这时切回「创意工坊」会是一面空墙（2026-12-02 实测：一个 MOD 都不显示）。
+                // 这里补一次第一页，行为跟普通开窗一致。
+                DoSearch(1);
+            }
             UpdateDownsCaption();
         }
 
