@@ -85,6 +85,7 @@ namespace Installer
         private CaptionButton capBack;                  // 同一位置的 ←（下载页用，点了回画廊）
 
         private bool downsMode;                        // true = 整个窗口切到「我的下载」
+        private bool startDowns;                       // 开窗就停下载页（顶栏「我的下载」图标进来）
         private readonly FlatButton btnTop = new FlatButton();       // 回到顶部
         private readonly FlatButton btnPrevPage = new FlatButton();  // 上一页（替换式定位）
         private readonly FlatButton btnNextPage = new FlatButton();  // 下一页（替换式定位）
@@ -443,10 +444,17 @@ namespace Installer
             // 打开画廊就预载第一页，别让用户面对一面空墙自己找按钮
             Shown += delegate
             {
+                if (startDowns) { startDowns = false; ShowDowns(true); return; }   // 顶栏「我的下载」进来：直接停下载页，不白跑一次搜索
                 if (!sampleMode && grid.Items.Count == 0 && !busy) DoSearch(1);
             };
             ready = true;       // 构造里 SelectedIndex=0 也会触发分类事件，置位放在最后防误触发
         }
+
+        /// <summary>开窗后直接停在「我的下载」页（主界面顶栏那颗图标走这条）。</summary>
+        internal void StartOnDownloads() { startDowns = true; }
+
+        /// <summary>已经开着窗时再点顶栏图标：只切页签，不重开窗。</summary>
+        internal void ShowDownloads() { ShowDowns(true); }
 
         /// <summary>搜索框灰字提示（系统 cue banner）。</summary>
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -669,14 +677,27 @@ namespace Installer
         /// <summary>按工坊 ID 直接开详情（链接解析 / 单条打开都用它）。查不到就退回普通搜索。</summary>
         private void OpenById(string id)
         {
-            lblStatus.Text = Lang.S("正在解析链接…");
+            // 加载态要看得见：铺一屏骨架卡 + 按钮变「解析中…」+ 底部一句话。
+            // 只写底部一行字用户会以为没点上（2026-12-02 反馈）。
             WsItem it = null;
+            string oldBtn = btnSearch.Text;
             try
             {
+                grid.SetItems(new List<WsItem>());
+                grid.ShowSkeletonFit();
+                lblStatus.Text = Lang.S("正在解析 Steam 链接，请稍候…");
+                btnSearch.Text = Lang.S("解析中…");
+                btnSearch.Enabled = false;
+                Application.DoEvents();       // 立刻把骨架和灰按钮画出来，别等网络回来才刷
                 List<WsItem> got = Workshop.Fetch(new List<string>(new string[] { id }));
                 if (got != null && got.Count > 0) it = got[0];
             }
             catch { }
+            finally
+            {
+                btnSearch.Text = oldBtn;
+                btnSearch.Enabled = true;
+            }
             if (it == null || it.Title.Length == 0)
             {
                 // 解析失败：当普通搜索词用，别让人以为按了没反应

@@ -13,7 +13,7 @@ namespace Installer
         private string gameRoot = "";
         private FlatButton btnLaunch, btnBases, btnSettings, btnInstall, btnCancel, btnClearSearch, btnRefreshLib;
         private FlatButton btnView;               // 顶部：方案总览
-        private FlatButton btnWorkshop;           // 顶部：从创意工坊导入
+        private FlatButton btnWorkshop;           // 顶部：我的下载（快捷入口，开画廊的下载页）
         private readonly List<string> profileNames = new List<string>();
         private string selectedProfile = "";      // 空 = 没选方案（看当前勾选）
         // 最近套用/保存过的方案名（空=没套方案）：自检结果写回它
@@ -515,7 +515,7 @@ namespace Installer
             const int settingsW = 32;
             const int viewW = 32;       // 总览（图标 + 文字）（原「方案管理」，四个字在 1080 宽下太占地方）
             const int wsW = 32;         // 工坊导入
-            const int installW = 124;   // 「工坊」：主操作上顶栏最右（构造期给初值，宽窗下由 ApplyResponsive 按文字量放宽）
+            const int installW = 124;   // 「安装这套方案」：主操作上顶栏最右（构造期给初值，宽窗下由 ApplyResponsive 按文字量放宽）
             const int refreshW = 32;    // 「刷新」：常驻顶栏，和主操作同一排
             const int topGap = 8;
             // 顶栏分三组：启动项·工坊（对象操作）| 总览·设置·刷新（视图与状态）| 主操作
@@ -539,13 +539,14 @@ namespace Installer
             btnLaunch.Click += delegate { using (LaunchCatalogForm f = new LaunchCatalogForm()) f.ShowDialog(this); };
             tips.SetToolTip(btnLaunch, "自己组合启动项：勾要用的开关，一键复制组合，去 Steam 里粘。\r\n找游戏目录仍在「设置」里（自动找 / 浏览…）。");
             Controls.Add(btnLaunch);
-            // 工坊导入：入口放顶栏而不是藏在设置里 —— 这是「往库里加东西」的主路径之一
+            // 2026-12-02：这颗图标原来开「从创意工坊导入」，改成「我的下载」快捷入口 ——
+            // 主按钮回到「安装这套方案」后，下载进度需要一个一眼能看到的地方。
             btnWorkshop = new FlatButton(); btnWorkshop.Plain = true; btnWorkshop.Icon = "ui-shop"; btnWorkshop.Text = "";
             btnWorkshop.SetBounds(wsX, 12, wsW, Theme.H);
-            btnWorkshop.AccessibleName = "从创意工坊导入";
-            btnWorkshop.Click += delegate { OpenWorkshop(); };
-            tips.SetToolTip(btnWorkshop, "从 Steam 创意工坊导入：粘贴物品或合集链接，直接下到 MOD 库里。\r\n"
-                + "L4D2 的物品都是单个 vpk，能直接下，不需要 Steam 登录。");
+            btnWorkshop.AccessibleName = "我的下载";
+            btnWorkshop.Click += delegate { OpenWorkshop(true); };
+            tips.SetToolTip(btnWorkshop, "我的下载：正在下、下完了、下失败的 MOD 都在这儿。\r\n"
+                + "点一下直接开工坊窗口的「我的下载」页；要搜新 MOD 走同一窗口的「创意工坊」页签。");
             Controls.Add(btnWorkshop);
 
             btnSettings = new FlatButton(); btnSettings.Plain = true; btnSettings.Icon = "ui-tune"; btnSettings.Text = "";
@@ -810,13 +811,11 @@ namespace Installer
             // 本地版这个按钮不「安装」任何文件：它把游戏里每个位置的开关换成当前勾选的那套。
             // 叫「开始安装」会让人以为要复制文件，语义对不上。
             // 按钮的动作是「把游戏换成某个方案」，不是「装文件」：没选方案就没得替换。
-            // 2026-12-02 用户要求：右上角那颗主按钮换成「工坊」（本地版不装文件，用户更常用的是找 MOD）。
-            // 原来的「把游戏里的开关换成当前勾选这套」没删，挪进了「当前选择 ▾」弹层的第一行。
-            btnInstall = new FlatButton(); btnInstall.Text = Lang.S("工坊"); btnInstall.Primary = true;
-            btnInstall.AccessibleName = "打开创意工坊（搜索 / 下载 / 订阅）";
+            btnInstall = new FlatButton(); btnInstall.Text = Lang.S("安装这套方案"); btnInstall.Primary = true;
+            btnInstall.AccessibleName = "把游戏里的开关换成当前勾选的这套";
             btnInstall.Font = new Font(Theme.UI, FontStyle.Bold);
             btnInstall.SetBounds(installX, 12, installW, Theme.H);   // 方案 B：主操作上顶栏
-            btnInstall.Click += delegate { OpenWorkshop(); }; Controls.Add(btnInstall);
+            btnInstall.Click += delegate { DoInstall(); }; Controls.Add(btnInstall);
 
             // 快捷刷新 = 「刷新游戏现状」那个动作，常驻顶栏主操作那一排（2026-11-21 用户定：放右上看得到）。
             // 一套逻辑两个入口，不另写一份：重扫库 + 重读 addonlist + 勾选对齐游戏现状。
@@ -2588,14 +2587,23 @@ namespace Installer
             return closed;
         }
 
-        private void OpenWorkshop()
+        private void OpenWorkshop() { OpenWorkshop(false); }
+
+        /// <summary>downloads=true：开窗后直接停在「我的下载」页（顶栏那颗图标进来走这条）。</summary>
+        private void OpenWorkshop(bool downloads)
         {
             // 分类下拉要用方案树的位置表；树还没建的话这里先补上，否则下拉只有「全部物品」
             EnsureTree();
             treeView.Rebuild();
 
-            if (galleryWindow != null && !galleryWindow.IsDisposed) { galleryWindow.Activate(); return; }
+            if (galleryWindow != null && !galleryWindow.IsDisposed)
+            {
+                galleryWindow.Activate();
+                if (downloads) galleryWindow.ShowDownloads();
+                return;
+            }
             galleryWindow = new GalleryForm(this);
+            if (downloads) galleryWindow.StartOnDownloads();
             galleryWindow.FormClosed += delegate
             {
                 galleryWindow = null;
@@ -2607,6 +2615,7 @@ namespace Installer
                 try { if (Workshop.HasApiKey) Workshop.SearchItems("", "trend", 1); } catch { }
             });
             galleryWindow.Show();
+            if (downloads) galleryWindow.ShowDownloads();
         }
 
         /// <summary>
@@ -3563,34 +3572,22 @@ namespace Installer
                 pnlScheme.Controls.Add(none);
                 y += 24;
             }
-            // 弹层顶部：把游戏换成当前勾选这套（写 addonlist）。原来是顶栏那颗主按钮，2026-12-02
-            // 主按钮改成「工坊」后，这个动作落到这里，功能一点没少。
-            {
-                Label go = new Label();
-                go.Text = Lang.S("▶ 把游戏换成这套（写 addonlist）");
-                go.SetBounds(12, y + 2, pnlScheme.Width - 20, 22);
-                go.Font = Theme.UIBold;
-                go.ForeColor = Theme.Accent;
-                go.Cursor = Cursors.Hand;
-                go.Click += delegate { HideSchemeMenu(); DoInstall(); };
-                pnlScheme.Controls.Add(go);
-                y += 28;
-            }
             foreach (string name in ps)
             {
                 Profile p = ProfileStore.Load(name);
                 int mods = p == null ? 0 : p.Mods.Count;
                 int slots = ProfileSlotsCovered(p);
                 bool on = string.Equals(name, appliedProfile, StringComparison.Ordinal);
+                bool sel = string.Equals(name, selectedProfile, StringComparison.Ordinal);
                 bool same = p != null && !CurrentSelectionDiffersFrom(p);
 
                 Panel row = new Panel();
                 row.SetBounds(4, y, pnlScheme.Width - 10, 36);
-                row.BackColor = on ? Theme.RowOn : Theme.Surface;
+                row.BackColor = (on || sel) ? Theme.RowOn : Theme.Surface;
                 row.Cursor = Cursors.Hand;
 
                 Label nm = new Label();
-                nm.Text = (on ? "● " : "") + name + (same ? "" : " *");
+                nm.Text = (on ? "● " : "") + name + (sel ? "　✓ 当前" : "") + (same ? "" : " *");
                 nm.SetBounds(8, 2, row.Width - 16, 18);
                 nm.Font = Theme.UIBold;
                 nm.ForeColor = Theme.Ink;
@@ -3607,7 +3604,7 @@ namespace Installer
                 EventHandler pick = delegate
                 {
                     HideSchemeMenu();
-                    SelectProfile(captured);
+                    SwitchToProfile(captured);
                 };
                 row.Click += pick; nm.Click += pick; mt.Click += pick;
 
@@ -3649,6 +3646,25 @@ namespace Installer
             SyncSchemeButton();
             if (selectedProfile.Length > 0)
                 Log("正在对照方案「" + selectedProfile + "」，点「套用」才会替换当前勾选");
+        }
+
+        /// <summary>
+        /// 点方案行 = 直接把勾选换成这套（不是只选中做对照）。
+        /// 2026-12-02 用户反馈「两个方案来回点，切换不了」：原来点行只改「对照对象」，
+        /// 还要再点一次「套用」才动勾选，而两套的差异数又一样，看着就像点了没反应。
+        /// 这里只改内存勾选，磁盘要等点「安装这套方案」才写 —— 点错了再点另一套就回来。
+        /// </summary>
+        private void SwitchToProfile(string name)
+        {
+            Profile p = ProfileStore.Load(name);
+            if (p == null) { SelectProfile(name); return; }
+            selectedProfile = name;
+            LoadSchemeKeys();
+            LoadProfileIntoUi(p, true, false);
+            RefreshMods();
+            UpdateSchemeDiff();
+            SyncSchemeButton();
+            Log("已切到方案「" + name + "」：勾选换成 " + p.Mods.Count + " 个 MOD（游戏要等点「安装这套方案」才改）");
         }
 
         private void ApplyProfile()
@@ -4046,7 +4062,7 @@ namespace Installer
                 // 底部动作区同理：Anchor 只在「距底多远」这一维上跟，自检里连着改几档尺寸时
                 // 会一路漂（窗口缩回 900 却还停在 200% 的位置），所以每次按设计值钉死。
                 btnInstall.Top = Dpi.S(12);
-                btnInstall.Left = Dpi.S(CapStartX(W) - 16) - Dpi.S(W >= 1240 ? Theme.FitW(Lang.S("工坊"), Theme.UIBold, 124, 40) : 124);   // 让开右上角三颗窗口键；窄窗仍用 124，先保搜索宽
+                btnInstall.Left = Dpi.S(CapStartX(W) - 16) - Dpi.S(W >= 1240 ? Theme.FitW(Lang.S("安装这套方案"), Theme.UIBold, 124, 40) : 124);   // 让开右上角三颗窗口键；窄窗仍用 124，先保搜索宽
                 bar.Top = Dpi.S(H - 26);
                 btnCancel.Top = Dpi.S(H - 34);
                 // 状态行位置由 PinBottomRow 统一给（它按物理像素算，换算不会漂）
@@ -4059,7 +4075,7 @@ namespace Installer
             const int wsW = 32;
             const int topGap = 8;
             const int groupGap = 12;      // 2026-12-02：10 不在 4 的栅格上，和 8 / 18 三种间距并存，统一到 12
-            int installW = W >= 1240 ? Theme.FitW(Lang.S("工坊"), Theme.UIBold, 124, 40) : 124;
+            int installW = W >= 1240 ? Theme.FitW(Lang.S("安装这套方案"), Theme.UIBold, 124, 40) : 124;
             const int refreshW = 32;
             int installX = CapStartX(W) - 16 - installW;
             int refreshX = installX - groupGap - refreshW;
