@@ -1970,8 +1970,34 @@ namespace Installer
             return ids;
         }
 
-        // ---------------------------------------------------------- 浏览 / 搜索
+        /// <summary>
+        /// 搜索框里粘的如果是「一条工坊链接」（网页链接 / steam:// 协议 / 纯物品号），给出那条 ID；
+        /// 不是链接就返回空 —— 调用方当普通搜索词用。2026-12-02 用户要求：粘链接点搜索直接开详情。
+        /// </summary>
+        public static string IdFromLink(string s)
+        {
+            if (s == null) return "";
+            s = s.Trim();
+            if (s.Length == 0) return "";
+            bool looksLink = RxNum.IsMatch(s)
+                || s.IndexOf("steamcommunity.com", StringComparison.OrdinalIgnoreCase) >= 0
+                || s.IndexOf("steam://", StringComparison.OrdinalIgnoreCase) >= 0
+                || s.IndexOf("filedetails", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!looksLink) return "";
+            List<string> ids = ParseIds(s);
+            if (ids.Count == 1) return ids[0];
+            if (ids.Count > 1) return "";                       // 一次贴多条：交给「从工坊导入」，别只开一条
+            Match m = RxCfP.Match(s);                            // steam://url/CommunityFilePage/12345
+            if (m.Success) return m.Groups[1].Value;
+            m = RxAnyId.Match(s);                                // workshop/filedetails/?id= 这类没带 sharedfiles 的
+            if (m.Success) return m.Groups[1].Value;
+            return "";
+        }
 
+        static readonly Regex RxCfP = new Regex(@"CommunityFilePage/(\d{4,})", RegexOptions.IgnoreCase);
+        static readonly Regex RxAnyId = new Regex(@"[?&]id=(\d{4,})", RegexOptions.IgnoreCase);
+
+        // ---------------------------------------------------------- 浏览 / 搜索
         static readonly Regex RxAnchor = new Regex(@"<a\s[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         static readonly Regex RxId = new Regex(@"[?&]id=(\d+)");
         // 新版工坊页是 JS 渲染：结果在一段转义 JSON 里，形如 \"publishedfileid\":\"3832210318\"
@@ -4319,6 +4345,15 @@ namespace Installer
             { bad++; Core.Log("FAIL", "WS 把垃圾文本认成了 ID：" + string.Join(",", c.ToArray())); }
             else Core.Log("INFO", "WS 垃圾文本被正确忽略");
 
+            // 画廊搜索框「粘链接直接开详情」：只有确实是链接/物品号才认，普通搜索词不能被吞
+            CheckLink(ref bad, "https://steamcommunity.com/sharedfiles/filedetails/?id=3062523298&searchtext=x", "3062523298");
+            CheckLink(ref bad, "https://steamcommunity.com/workshop/filedetails/?id=3062523298", "3062523298");
+            CheckLink(ref bad, "steam://url/CommunityFilePage/3062523298", "3062523298");
+            CheckLink(ref bad, "3062523298", "3062523298");
+            CheckLink(ref bad, "  https://steamcommunity.com/sharedfiles/filedetails/?id=3062523298  ", "3062523298");
+            CheckLink(ref bad, "AK-47 皮肤", "");
+            CheckLink(ref bad, "3832308538 3834851144", "");
+
             CheckName(ref bad, "Hello/World: test?", "Hello World test.vpk");
             CheckName(ref bad, "", "workshop_123.vpk");
             CheckName(ref bad, "  ..  ", "workshop_123.vpk");
@@ -4568,6 +4603,17 @@ namespace Installer
             }
 
             return bad;
+        }
+
+        static void CheckLink(ref int bad, string text, string want)
+        {
+            string got = IdFromLink(text);
+            if (got != want)
+            {
+                bad++;
+                Core.Log("FAIL", "WS 链接解析「" + text + "」得到「" + got + "」，应为「" + want + "」");
+            }
+            else Core.Log("INFO", "WS 链接解析 = 「" + got + "」");
         }
 
         static void CheckName(ref int bad, string title, string want)

@@ -72,6 +72,7 @@ namespace Installer
         private readonly ComboBox cboCat = new ComboBox();
         private bool syncCat;                        // 程序自己改分类选择时，别触发一次搜索
         private readonly TextBox txtQuery = new TextBox();
+        // 搜索框占位提示走系统 cue banner，见 SetQueryCue()
         private readonly ComboBox cboSort = new ComboBox();
         private readonly FlatButton btnSearch = new FlatButton();
         private readonly Segmented segMode = new Segmented();   // 「创意工坊 | 我的下载」两段（原来是同一颗按钮来回切）
@@ -194,6 +195,9 @@ namespace Installer
                 e.SuppressKeyPress = true;
             };
             Controls.Add(txtQuery);
+            // 占位提示：这里不用覆盖 Label（实测被输入框压住、整条看不见），改用系统自带的
+            // cue banner（EM_SETCUEBANNER）：空着时由输入框自己画灰字，打字自然消失。
+            txtQuery.HandleCreated += delegate { SetQueryCue(); };
 
             btnSearch.Text = Lang.S("搜索");
             btnSearch.Click += delegate { SearchFromBox(); };
@@ -444,23 +448,41 @@ namespace Installer
             ready = true;       // 构造里 SelectedIndex=0 也会触发分类事件，置位放在最后防误触发
         }
 
+        /// <summary>搜索框灰字提示（系统 cue banner）。</summary>
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+        const int EM_SETCUEBANNER = 0x1501;
+
+        private void SetQueryCue()
+        {
+            try
+            {
+                SendMessage(txtQuery.Handle, EM_SETCUEBANNER, (IntPtr)1, Lang.S("搜名称，或粘贴 Steam 网页链接（支持网页链接解析）"));
+            }
+            catch { }
+        }
+
         private void ApplyLayout()
         {
             int W = ClientSize.Width, H = ClientSize.Height;
             int m = S(M);
 
             // 顶部一行：左边找，右边去别处（整体让出 34px 自绘标题条）
+            // 2026-12-02 用户提「搜索框大小比例不对」：这一行原来 28 / 30 / 32 三种高度混着，
+            // 输入框 28 高、按钮 30 高、下拉 28 高，看着参差。现在统一成契约里的 32 高，
+            // 分类下拉收成 150（原来 160，比搜索框矮一截还更宽），搜索按钮 68。
+            const int RH = 32;
             int y = S(14) + S(34);
-            lblCat.SetBounds(m, y + S(6), S(36), S(20));            // 2026-12-02：文字基线和 28 高的框对齐
-            cboCat.SetBounds(m + S(40), y + S(1), S(160), S(28));
- 
-            int bx = W - m;
-            segMode.SetBounds(bx - S(184), y, S(184), S(30)); bx -= S(184) + S(8);
-            cboSort.SetBounds(bx - S(104), y + S(1), S(104), S(28)); bx -= S(104) + S(8);
-            btnSearch.SetBounds(bx - S(64), y, S(64), S(30)); bx -= S(64) + S(8);
-            int qx = m + S(40) + S(160) + S(8);
-            txtQuery.SetBounds(qx, y + S(1), Math.Max(S(120), bx - S(8) - qx), S(28));
+            lblCat.SetBounds(m, y + S(6), S(36), S(20));            // 文字基线和 32 高的框对齐
+            cboCat.SetBounds(m + S(40), y, S(150), S(RH));
 
+            int bx = W - m;
+            segMode.SetBounds(bx - S(184), y, S(184), S(RH)); bx -= S(184) + S(8);
+            cboSort.SetBounds(bx - S(104), y, S(104), S(RH)); bx -= S(104) + S(8);
+            btnSearch.SetBounds(bx - S(68), y, S(68), S(RH)); bx -= S(68) + S(8);
+            int qx = m + S(40) + S(150) + S(8);
+            txtQuery.SetBounds(qx, y, Math.Max(S(120), bx - S(8) - qx), S(RH));
+            
             int top = S(56) + S(34);
             int bottom = S(64);
             int bodyH = Math.Max(S(160), H - top - bottom);
@@ -628,16 +650,42 @@ namespace Installer
 
         /// <summary>
         /// 搜索框里打字点搜索 = 全站搜，不受分类下拉限制：先把分类悄悄切回「全部物品」，再按框里的词搜。
+        /// 2026-12-02 新增：框里粘的是 Steam 网页链接（或直接是物品 ID / steam:// 协议）时，
+        /// 不搜索，直接开那一条在我们自己程序里的详情页。
         /// </summary>
         private void SearchFromBox()
         {
             string q = txtQuery.Text.Trim();
+            string oneId = Workshop.IdFromLink(q);
+            if (oneId.Length > 0) { OpenById(oneId); return; }
             if (q.Length > 0 && cboCat.SelectedIndex > 0)
             {
                 syncCat = true;
                 try { cboCat.SelectedIndex = 0; } finally { syncCat = false; }
             }
             DoSearch(1);
+        }
+
+        /// <summary>按工坊 ID 直接开详情（链接解析 / 单条打开都用它）。查不到就退回普通搜索。</summary>
+        private void OpenById(string id)
+        {
+            lblStatus.Text = Lang.S("正在解析链接…");
+            WsItem it = null;
+            try
+            {
+                List<WsItem> got = Workshop.Fetch(new List<string>(new string[] { id }));
+                if (got != null && got.Count > 0) it = got[0];
+            }
+            catch { }
+            if (it == null || it.Title.Length == 0)
+            {
+                // 解析失败：当普通搜索词用，别让人以为按了没反应
+                lblStatus.Text = Lang.S("链接里的物品没查到（可能已下架），按关键词搜一次");
+                DoSearch(1);
+                return;
+            }
+            lblStatus.Text = "";
+            ShowDetail(it);
         }
 
         private void DoSearch(int p)

@@ -515,7 +515,7 @@ namespace Installer
             const int settingsW = 32;
             const int viewW = 32;       // 总览（图标 + 文字）（原「方案管理」，四个字在 1080 宽下太占地方）
             const int wsW = 32;         // 工坊导入
-            const int installW = 124;   // 「安装这套方案」：主操作上顶栏最右（构造期给初值，宽窗下由 ApplyResponsive 按文字量放宽）
+            const int installW = 124;   // 「工坊」：主操作上顶栏最右（构造期给初值，宽窗下由 ApplyResponsive 按文字量放宽）
             const int refreshW = 32;    // 「刷新」：常驻顶栏，和主操作同一排
             const int topGap = 8;
             // 顶栏分三组：启动项·工坊（对象操作）| 总览·设置·刷新（视图与状态）| 主操作
@@ -810,11 +810,13 @@ namespace Installer
             // 本地版这个按钮不「安装」任何文件：它把游戏里每个位置的开关换成当前勾选的那套。
             // 叫「开始安装」会让人以为要复制文件，语义对不上。
             // 按钮的动作是「把游戏换成某个方案」，不是「装文件」：没选方案就没得替换。
-            btnInstall = new FlatButton(); btnInstall.Text = Lang.S("安装这套方案"); btnInstall.Primary = true;
-            btnInstall.AccessibleName = "把游戏里的开关替换成当前勾选的这套";
+            // 2026-12-02 用户要求：右上角那颗主按钮换成「工坊」（本地版不装文件，用户更常用的是找 MOD）。
+            // 原来的「把游戏里的开关换成当前勾选这套」没删，挪进了「当前选择 ▾」弹层的第一行。
+            btnInstall = new FlatButton(); btnInstall.Text = Lang.S("工坊"); btnInstall.Primary = true;
+            btnInstall.AccessibleName = "打开创意工坊（搜索 / 下载 / 订阅）";
             btnInstall.Font = new Font(Theme.UI, FontStyle.Bold);
             btnInstall.SetBounds(installX, 12, installW, Theme.H);   // 方案 B：主操作上顶栏
-            btnInstall.Click += delegate { DoInstall(); }; Controls.Add(btnInstall);
+            btnInstall.Click += delegate { OpenWorkshop(); }; Controls.Add(btnInstall);
 
             // 快捷刷新 = 「刷新游戏现状」那个动作，常驻顶栏主操作那一排（2026-11-21 用户定：放右上看得到）。
             // 一套逻辑两个入口，不另写一份：重扫库 + 重读 addonlist + 勾选对齐游戏现状。
@@ -3561,6 +3563,19 @@ namespace Installer
                 pnlScheme.Controls.Add(none);
                 y += 24;
             }
+            // 弹层顶部：把游戏换成当前勾选这套（写 addonlist）。原来是顶栏那颗主按钮，2026-12-02
+            // 主按钮改成「工坊」后，这个动作落到这里，功能一点没少。
+            {
+                Label go = new Label();
+                go.Text = Lang.S("▶ 把游戏换成这套（写 addonlist）");
+                go.SetBounds(12, y + 2, pnlScheme.Width - 20, 22);
+                go.Font = Theme.UIBold;
+                go.ForeColor = Theme.Accent;
+                go.Cursor = Cursors.Hand;
+                go.Click += delegate { HideSchemeMenu(); DoInstall(); };
+                pnlScheme.Controls.Add(go);
+                y += 28;
+            }
             foreach (string name in ps)
             {
                 Profile p = ProfileStore.Load(name);
@@ -4031,7 +4046,7 @@ namespace Installer
                 // 底部动作区同理：Anchor 只在「距底多远」这一维上跟，自检里连着改几档尺寸时
                 // 会一路漂（窗口缩回 900 却还停在 200% 的位置），所以每次按设计值钉死。
                 btnInstall.Top = Dpi.S(12);
-                btnInstall.Left = Dpi.S(CapStartX(W) - 16) - Dpi.S(W >= 1240 ? Theme.FitW(Lang.S("安装这套方案"), Theme.UIBold, 124, 40) : 124);   // 让开右上角三颗窗口键；窄窗仍用 124，先保搜索宽
+                btnInstall.Left = Dpi.S(CapStartX(W) - 16) - Dpi.S(W >= 1240 ? Theme.FitW(Lang.S("工坊"), Theme.UIBold, 124, 40) : 124);   // 让开右上角三颗窗口键；窄窗仍用 124，先保搜索宽
                 bar.Top = Dpi.S(H - 26);
                 btnCancel.Top = Dpi.S(H - 34);
                 // 状态行位置由 PinBottomRow 统一给（它按物理像素算，换算不会漂）
@@ -4044,7 +4059,7 @@ namespace Installer
             const int wsW = 32;
             const int topGap = 8;
             const int groupGap = 12;      // 2026-12-02：10 不在 4 的栅格上，和 8 / 18 三种间距并存，统一到 12
-            int installW = W >= 1240 ? Theme.FitW(Lang.S("安装这套方案"), Theme.UIBold, 124, 40) : 124;
+            int installW = W >= 1240 ? Theme.FitW(Lang.S("工坊"), Theme.UIBold, 124, 40) : 124;
             const int refreshW = 32;
             int installX = CapStartX(W) - 16 - installW;
             int refreshX = installX - groupGap - refreshW;
