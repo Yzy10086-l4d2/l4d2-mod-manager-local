@@ -3831,7 +3831,7 @@ namespace Installer
                 EventHandler pick = delegate
                 {
                     HideSchemeMenu();
-                    SwitchToProfile(captured);
+                    SwitchAndApplyToProfile(captured);   // 2026-12-04：点一套 = 换勾选 + 直接写进游戏
                 };
                 row.Click += pick; nm.Click += pick; mt.Click += pick;
                 // 删除这套方案（2026-12-03 用户要的）：× 平时不显示，鼠标停在这一行才浮出来，
@@ -3874,17 +3874,6 @@ namespace Installer
                 add.Cursor = Cursors.Hand;
                 add.Click += delegate { HideSchemeMenu(); SaveProfile(); };
                 pnlScheme.Controls.Add(add);
-                y += 28;
-
-                // 「另存/套用」两颗胶囊删掉后，落盘（写 addonlist）就在这儿：跟另存并排，一样的轻量入口。
-                Label apply = new Label();
-                apply.Text = Lang.S("✔ 把游戏换成这套（写 addonlist）");
-                apply.SetBounds(12, y + 4, pnlScheme.Width - 20, 20);
-                apply.Font = Theme.UISmall;
-                apply.ForeColor = Theme.Ink2;
-                apply.Cursor = Cursors.Hand;
-                apply.Click += delegate { HideSchemeMenu(); ApplyProfile(); };
-                pnlScheme.Controls.Add(apply);
                 y += 28;
             }
             pnlScheme.Height = Math.Min(360, y + 6);
@@ -3966,25 +3955,33 @@ namespace Installer
             RefreshMods();
             UpdateSchemeDiff();
             SyncSchemeButton();
-            Log("已切到方案「" + name + "」：勾选换成 " + p.Mods.Count + " 个 MOD；点「套用」才写进游戏");
+            Log("已切到方案「" + name + "」：勾选换成 " + p.Mods.Count + " 个 MOD");
         }
 
         /// <summary>
-        /// 「套用」：把游戏换成选中的这套。2026-12-02 改为一件事做完 ——
-        /// 以前它只换内存里的勾选，还要再点「安装这套方案」才写 addonlist，用户以为没生效；
-        /// 现在主按钮改成「工坊」，这里就是整套方案唯一的落盘入口：换勾选 + 走 DoInstall。
+        /// 点一套方案 = 一步到位：换勾选 + 立刻写进游戏（只翻 addonlist 的 1/0，不动 vpk）。
+        /// 2026-12-04 用户定：原来「点方案（只换勾选）」和「再点一次（才写盘）」看着像重复按钮，
+        /// 合并成一次点击；点错了再点另一套就回来，磁盘上只改那几行的开关值。
         /// </summary>
-        private void ApplyProfile()
+        private void SwitchAndApplyToProfile(string name)
         {
+            SwitchToProfile(name);
             if (string.IsNullOrEmpty(selectedProfile)) return;
-            string name = selectedProfile;
-            Profile p = ProfileStore.Load(name);
-            if (p == null) { MessageBox.Show("找不到这个方案（文件可能被删了）。"); return; }
-            LoadSchemeKeys();
-            LoadProfileIntoUi(p, true, false);
-            RefreshMods();
-            DoInstall();          // 只翻 addonlist 的开关（本地版不复制文件），游戏开着会提示
+            // 只写 addonlist 的 1/0：同步、毫秒级、不扫库、不弹进度条；游戏开着也不打断（状态行会说明「下次加载生效」）
+            // 只写「游戏里已经有这条」或「本来就装进 addons 了」的：库里没装的别往 addonlist 里塞新行
+            Dictionary<string, bool> was = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            try { was = AddonList.Read(gameRoot.Trim()); } catch { }
+            Dictionary<string, bool> st = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (ModGroup g0 in Catalog.Groups)
+                foreach (ModItem p0 in g0.Parts)
+                {
+                    if (!was.ContainsKey(p0.Name) && !p0.Installed && !p0.FromGame) continue;
+                    st[p0.Name] = checkedKeys.Contains(p0.Key);
+                }
+            if (st.Count == 0) return;
+            if (ApplySwitches(st)) Log("已切到方案「" + name + "」并写进游戏：" + st.Count + " 条开关");
         }
+
 
         /// <summary>
         /// 方案行右侧的差异摘要：当前勾选 vs 选中的方案，各差几个。
