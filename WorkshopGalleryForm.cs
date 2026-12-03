@@ -35,6 +35,7 @@ namespace Installer
         private readonly Panel descBox = new Panel();          // 正文的容器：给 TextBox 补内边距 + 一圈细边
         private readonly Panel descPics = new Panel();         // 正文里 [img] 图片的缩略带（贴在正文框底部）
         private readonly List<string> descPicUrls = new List<string>();
+        private readonly HashSet<string> descPicDead = new HashSet<string>();   // 取不到的图：本进程里不再重试
         private readonly Label lblHeroHint = new Label();      // 大图没加载出来时的说明（空白块看不出是没图还是坏了）
         private readonly FlatButton btnBack = new FlatButton();
         private readonly FlatButton btnOpen = new FlatButton();
@@ -1675,7 +1676,8 @@ namespace Installer
             try
             {
                 List<string> got = WsText.Images(bb);
-                for (int i = 0; i < got.Count && i < 8; i++) descPicUrls.Add(got[i]);
+                for (int i = 0; i < got.Count && i < 8; i++)
+                    if (!descPicDead.Contains(got[i])) descPicUrls.Add(got[i]);
             }
             catch { }
             RebuildDescPics();
@@ -1730,7 +1732,22 @@ namespace Installer
                     img = WsThumb.LoadShot(url, key, S(96) * 2, S(54) * 2, false, out anim);
                 }
                 catch { img = null; }
-                if (img == null) Core.Log("WARN", "正文图片没取到（点开用浏览器看）：" + url);
+                if (img == null)
+                {
+                    Core.Log("WARN", "正文图片没取到（换台能上的网/挂代理再看）：" + url);
+                    try
+                    {
+                        Ui(delegate()
+                        {
+                            if (pb.IsDisposed) return;
+                            if (!descPicDead.Contains(url)) descPicDead.Add(url);
+                            descPicUrls.Remove(url);
+                            RebuildDescPics();          // 图都取不到就别占着正文的地方
+                        });
+                    }
+                    catch { }
+                    return;
+                }
                 if (img == null) return;
                 try
                 {
