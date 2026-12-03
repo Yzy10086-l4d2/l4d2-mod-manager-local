@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -121,6 +121,7 @@ namespace Installer
             BuildWorkshop();
             BuildDiagnostics();
             BuildUpdate();
+            BuildAbout();
             BuildFooter();
 
             syncing = false;
@@ -128,6 +129,24 @@ namespace Installer
 
             Load += delegate { Theme.ApplyChrome(this); };
             Shown += delegate { Theme.ApplyChrome(this); Theme.DeepNative(this); };
+        }
+
+        /// <summary>自检用：把正文滚到底，好让截图看得到最下面的卡片。</summary>
+        internal void TestScrollBottom()
+        {
+            if (content == null) return;
+            content.AutoScrollPosition = new Point(0, Math.Max(0, content.VerticalScroll.Maximum));
+            Application.DoEvents();
+            content.PerformLayout();
+            Application.DoEvents();
+        }
+
+        /// <summary>自检用：作者卡现在到底是什么样（昵称 + 头像有没有真的载入）。</summary>
+        internal string AuthorState()
+        {
+            string n = (lblAuthorName == null ? "(无控件)" : lblAuthorName.Text);
+            string a = (picAuthor != null && picAuthor.Image != null) ? "头像已载入" : "头像未载入";
+            return n + " · " + a;
         }
 
         internal string LayoutProblem()
@@ -142,6 +161,18 @@ namespace Installer
             if (accept.Bottom > footer.ClientSize.Height || cancel.Bottom > footer.ClientSize.Height)
                 return "保存/取消超出页脚";
             if (!content.VerticalScroll.Visible) return "矮屏设置正文没有出现滚动条";
+            foreach (Control c in content.Controls)
+            {
+                Card card = c as Card;
+                if (card == null) continue;
+                foreach (Control k in card.Controls)
+                {
+                    if (k.Left < 0 || k.Right > card.Width - 8)
+                        return "设置卡片内控件越右边界：" + k.GetType().Name + " right=" + k.Right + " / 卡宽 " + card.Width;
+                    if (k.Bottom > card.Height - 4)
+                        return "设置卡片内控件越下边界：" + k.GetType().Name + " bottom=" + k.Bottom + " / 卡高 " + card.Height;
+                }
+            }
             return null;
         }
 
@@ -178,11 +209,11 @@ namespace Installer
             return l;
         }
 
-        private Label RowNote(Control parent, string text, int x, int y, int w)
+        private Label RowNote(Control parent, string text, int x, int y, int w, int h = 16)
         {
             Label l = new Label();
             l.Text = text;
-            l.SetBounds(x, y, w, 16);
+            l.SetBounds(x, y, w, h);
             l.Font = Theme.UISmall;
             l.ForeColor = Theme.Ink3;
             l.BackColor = Color.Transparent;
@@ -298,7 +329,7 @@ namespace Installer
         /// </summary>
         private void BuildGameDir()
         {
-            Card s = AddGroup(Lang.S("游戏目录"), 320, 112);
+            Card s = AddGroup(Lang.S("游戏目录"), 320, 148);
 
             RowTitle(s, Lang.S("游戏根目录"), 16, 8, 200);
 
@@ -325,6 +356,16 @@ namespace Installer
             s.Controls.Add(lblGameState);
 
             RowNote(s, Lang.S("选里面有 left4dead2.exe 的那一层；本地模式只扫这里的 left4dead2\\addons。"), 16, 88, 548);
+
+            // 启动回填：扫完库后按 addons + addonlist.txt 把勾选对回来。
+            // 原来挂在「程序更新」卡片里，那颗开关跟更新一点关系没有，看着就像放错了地方 —— 挪到它描述的对象旁边。
+            chkAutoSync = new Toggle();
+            chkAutoSync.Caption = Lang.S("启动时按 addonlist 自动回填勾选");
+            int syncW = Dpi.S(44 + 8) + TextRenderer.MeasureText(chkAutoSync.Caption, Theme.UISmall).Width;
+            chkAutoSync.SetBounds(16, 112, syncW, 24);
+            chkAutoSync.Checked = Core.Cfg.AutoSync;
+            chkAutoSync.CheckedChanged += delegate { Core.Cfg.AutoSync = chkAutoSync.Checked; Core.SaveConfig(); };
+            s.Controls.Add(chkAutoSync);
         }
 
         /// <summary>
@@ -333,7 +374,7 @@ namespace Installer
         /// </summary>
         private void BuildWorkshop()
         {
-            Card s = AddGroup(Lang.S("MOD 来源"), 464, 156);
+            Card s = AddGroup(Lang.S("MOD 来源"), 500, 176);
 
             // 左：Steam 工坊 + key
             RowTitle(s, Lang.S("Steam 创意工坊"), 16, 8, 250);
@@ -344,21 +385,23 @@ namespace Installer
             chkSteam.Checked = Core.Cfg.SteamEnabled;
             s.Controls.Add(chkSteam);
 
-            RowNote(s, Lang.S("全站搜索必须填 key；不填只能按 ID / 合集导入"), 16, 56, 250);
+            RowNote(s, Lang.S("全站搜索必须填 key；不填只能按 ID / 合集导入"), 16, 56, 268, 40);
 
             txtApiKey = new TextBox();
-            txtApiKey.SetBounds(16, 76, 168, 26);
+            txtApiKey.SetBounds(16, 104, 168, 26);
             txtApiKey.BorderStyle = BorderStyle.FixedSingle;
             txtApiKey.Font = Theme.UI;
             txtApiKey.Text = Core.Cfg.WsApiKey ?? "";
             Theme.Dress(txtApiKey);
+            // 无边框输入框和卡片同色，空着的时候整行看着像不存在（错位感有一半来自这里）：垫一档底色
+            txtApiKey.BackColor = Theme.SurfaceAlt;
             s.Controls.Add(txtApiKey);
 
-            FlatButton help = SoftButton(s, Lang.S("怎么拿 key"), 192, 76, 76, 26);
+            FlatButton help = SoftButton(s, Lang.S("怎么拿 key"), 192, 104, 76, 26);
             help.Click += delegate { ShowApiKeyHelp(); };
 
             lblKeyState = new Label();
-            lblKeyState.SetBounds(16, 108, 250, 18);
+            lblKeyState.SetBounds(16, 138, 268, 18);
             lblKeyState.Font = Theme.UISmall;
             lblKeyState.ForeColor = Theme.Ink3;
             lblKeyState.AutoEllipsis = true;
@@ -372,7 +415,7 @@ namespace Installer
             chkGb.Checked = Sources.IsEnabled("gb");
             s.Controls.Add(chkGb);
 
-            RowNote(s, Lang.S("第三方站点，非 Steam 生态；L4D2 约 1800 个 MOD。默认关闭，Steam 不通时可当兜底"), 292, 56, 250);
+            RowNote(s, Lang.S("第三方站点，非 Steam 生态；L4D2 约 1800 个 MOD。默认关闭，Steam 不通时可当兜底"), 292, 56, 268, 40);
 
         }
 
@@ -414,7 +457,7 @@ namespace Installer
 
         private void BuildDiagnostics()
         {
-            Card s = AddGroup(Lang.S("位置与诊断"), 652, 120);
+            Card s = AddGroup(Lang.S("位置与诊断"), 708, 132);
 
             lblCfg = new Label();
             lblCfg.SetBounds(16, 8, 548, 16);
@@ -436,22 +479,22 @@ namespace Installer
             // 这一栏在本地版里没有意义，整块去掉。
             s.Separate(48);
 
-            FlatButton openCfg = SoftButton(s, Lang.S("打开配置文件夹"), 16, 52, 124, 28);
+            FlatButton openCfg = SoftButton(s, Lang.S("打开配置文件夹"), 16, 58, 124, 28);
             openCfg.Click += delegate { OpenConfigFolder(); };
 
-            FlatButton openLog = SoftButton(s, Lang.S("打开日志"), 148, 52, 84, 28);
+            FlatButton openLog = SoftButton(s, Lang.S("打开日志"), 148, 58, 84, 28);
             openLog.Click += delegate { OpenFolder(Core.LogDir); };
 
-            FlatButton env = SoftButton(s, Lang.S("环境自检"), 240, 52, 88, 28);
+            FlatButton env = SoftButton(s, Lang.S("环境自检"), 240, 58, 88, 28);
             env.Click += delegate { if (owner != null) owner.ShowEnv(); };
 
-            btnImport = SoftButton(s, Lang.S("导入压缩包…"), 336, 52, 116, 28);
+            btnImport = SoftButton(s, Lang.S("导入压缩包…"), 16, 94, 128, 28);
             btnImport.Click += delegate { ImportFromDialog(); };
 
-            FlatButton lines = SoftButton(s, Lang.S("测工坊线路"), 460, 52, 108, 28);
+            FlatButton lines = SoftButton(s, Lang.S("测工坊线路"), 152, 94, 108, 28);
             lines.Click += delegate { TestLines(); };
 
-            FlatButton covers = SoftButton(s, Lang.S("补封面"), 460, 88, 108, 28);
+            FlatButton covers = SoftButton(s, Lang.S("补封面"), 268, 94, 88, 28);
             covers.Click += delegate { BackfillCovers(); };
         }
 
@@ -529,6 +572,158 @@ namespace Installer
 
         // 安装选项整块已删除：严格校验 / 跳过·覆盖重装 / 换整套 都是复制或切换时代的开关，
         // 本地版只把勾选写成 addonlist 的 1/0，这三项都没意义。
+
+        // ---------------------------------------------------------- 作者与仓库
+
+        private PictureBox picAuthor;
+        private Label lblAuthorName, lblAuthorNote, lblAuthorLink, lblRepoLink;
+
+        private const string AuthorMid = "301514985";
+        private const string AuthorPage = "https://space.bilibili.com/301514985";
+        private const string AuthorCardApi = "https://api.bilibili.com/x/web-interface/card?mid=301514985";
+        private const string AuthorUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) L4D2Setup/2.53";
+        private const string RepoPage = "https://github.com/Yzy10086-l4d2/l4d2-mod-manager-local";
+
+        /// <summary>
+        /// 「作者与仓库」：B 站头像 + 昵称（后台抓，接口不通就用缓存或兜底名）+ GitHub 地址。
+        /// 三处都能点，点了交给系统浏览器 —— 窗口里不嵌浏览器（WebView2 已否决，IE 内核打不开 B 站）。
+        /// </summary>
+        private void BuildAbout()
+        {
+            Card s = AddGroup(Lang.S("作者与仓库"), 1008, 176);
+
+            RowTitle(s, Lang.S("作者"), 16, 8, 200);
+
+            picAuthor = new PictureBox();
+            picAuthor.SetBounds(16, 32, 48, 48);
+            picAuthor.SizeMode = PictureBoxSizeMode.Zoom;
+            picAuthor.BackColor = Theme.SurfaceAlt;
+            picAuthor.Cursor = Cursors.Hand;
+            picAuthor.Click += delegate { OpenUrl(AuthorPage); };
+            s.Controls.Add(picAuthor);
+
+            lblAuthorName = new Label();
+            lblAuthorName.Text = "金毛脆脆鲨Dio";        // 兜底名：头像接口不通时也不留一块空
+            lblAuthorName.SetBounds(76, 34, 300, 20);
+            lblAuthorName.Font = Theme.UIBold;
+            lblAuthorName.ForeColor = Theme.Ink;
+            lblAuthorName.BackColor = Color.Transparent;
+            lblAuthorName.Cursor = Cursors.Hand;
+            lblAuthorName.Click += delegate { OpenUrl(AuthorPage); };
+            s.Controls.Add(lblAuthorName);
+
+            lblAuthorNote = new Label();
+            lblAuthorNote.Text = Lang.S("点头像或昵称打开 B 站主页");
+            lblAuthorNote.SetBounds(76, 55, 320, 16);
+            lblAuthorNote.Font = Theme.UISmall;
+            lblAuthorNote.ForeColor = Theme.Ink3;
+            lblAuthorNote.BackColor = Color.Transparent;
+            s.Controls.Add(lblAuthorNote);
+
+            lblAuthorLink = new Label();
+            lblAuthorLink.Text = "space.bilibili.com/301514985";
+            lblAuthorLink.SetBounds(76, 73, 360, 16);
+            lblAuthorLink.Font = Theme.UISmall;
+            lblAuthorLink.ForeColor = Theme.Accent;
+            lblAuthorLink.BackColor = Color.Transparent;
+            lblAuthorLink.Cursor = Cursors.Hand;
+            lblAuthorLink.Click += delegate { OpenUrl(AuthorPage); };
+            s.Controls.Add(lblAuthorLink);
+
+            s.Separate(102);
+
+            RowTitle(s, Lang.S("GitHub 仓库"), 16, 110, 240);
+
+            lblRepoLink = new Label();
+            lblRepoLink.Text = "github.com/Yzy10086-l4d2/l4d2-mod-manager-local";
+            lblRepoLink.SetBounds(16, 132, 520, 16);
+            lblRepoLink.Font = Theme.UISmall;
+            lblRepoLink.ForeColor = Theme.Accent;
+            lblRepoLink.BackColor = Color.Transparent;
+            lblRepoLink.Cursor = Cursors.Hand;
+            lblRepoLink.Click += delegate { OpenUrl(RepoPage); };
+            s.Controls.Add(lblRepoLink);
+
+            RowNote(s, Lang.F("版本 {0} · 源码、更新日志、问题反馈都在这个仓库", AppUpdate.Current), 16, 152, 520);
+
+            LoadAuthorCard();
+        }
+
+        /// <summary>先吃本地缓存（秒出），再后台刷一遍接口；一路失败就停在兜底名和底色块上。</summary>
+        private void LoadAuthorCard()
+        {
+            string facePath = Path.Combine(Core.LogDir, "作者头像_" + AuthorMid + ".img");
+            string namePath = Path.Combine(Core.LogDir, "作者昵称_" + AuthorMid + ".txt");
+            try
+            {
+                if (File.Exists(namePath))
+                {
+                    string n = File.ReadAllText(namePath, Encoding.UTF8).Trim();
+                    if (n.Length > 0 && lblAuthorName != null) lblAuthorName.Text = n;
+                }
+                if (File.Exists(facePath))
+                {
+                    byte[] cached = File.ReadAllBytes(facePath);
+                    if (cached != null && cached.Length > 64) SetAuthorFace(cached);
+                }
+            }
+            catch { }
+
+            Thread t = new Thread(delegate()
+            {
+                byte[] raw = null;
+                try { raw = WsNet.GetBytes(AuthorCardApi, AuthorUa, 9000); } catch { }
+                if (raw == null || raw.Length < 32) return;
+                string json = "";
+                try { json = Encoding.UTF8.GetString(raw); } catch { return; }
+                string name = Pick(json, "\"name\":\"([^\"]+)\",\"approve\"");
+                string face = Pick(json, "\"face\":\"(https:[^\"]+)\"");
+                byte[] img = null;
+                if (face.Length > 0) { try { img = WsNet.GetBytes(face, AuthorUa, 9000); } catch { } }
+                if (name.Length > 0) { try { File.WriteAllText(namePath, name, Encoding.UTF8); } catch { } }
+                if (img != null && img.Length > 64) { try { File.WriteAllBytes(facePath, img); } catch { } }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate()
+                    {
+                        if (name.Length > 0 && lblAuthorName != null) lblAuthorName.Text = name;
+                        if (img != null && img.Length > 64) SetAuthorFace(img);
+                    });
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        /// <summary>头像画成 48×48 圆角方块：直角的方照片跟圆角卡片摆一起会显脏。</summary>
+        private void SetAuthorFace(byte[] bytes)
+        {
+            if (picAuthor == null || bytes == null) return;
+            try
+            {
+                Image img = Image.FromStream(new MemoryStream(bytes));
+                picAuthor.Image = img;
+                picAuthor.Region = new Region(Theme.Round(new Rectangle(0, 0, picAuthor.Width, picAuthor.Height), Dpi.S(10)));
+            }
+            catch { }
+        }
+
+        /// <summary>从接口原样文本里抠一个字段，找不到给空串，不抛。</summary>
+        private static string Pick(string s, string pattern)
+        {
+            try
+            {
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(s ?? "", pattern);
+                return m.Success ? m.Groups[1].Value : "";
+            }
+            catch { return ""; }
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try { Process.Start(url); } catch { }
+        }
 
         private void BuildFooter()
         {
@@ -708,7 +903,7 @@ namespace Installer
         /// </summary>
         private void BuildUpdate()
         {
-            Card s = AddGroup(Lang.S("程序更新"), 804, 124);
+            Card s = AddGroup(Lang.S("程序更新"), 872, 104);
 
             lblUpd = new Label();
             lblUpd.SetBounds(16, 8, 548, 16);
@@ -728,20 +923,11 @@ namespace Installer
             chkUpd = new Toggle();
             chkUpd.Caption = Lang.S("启动时检查更新（只查，不自动装）");
             int updW = Dpi.S(44 + 8) + TextRenderer.MeasureText(chkUpd.Caption, Theme.UISmall).Width;
-            chkUpd.SetBounds(228, 33, updW, 24);
+            chkUpd.SetBounds(16, 66, updW, 24);
             chkUpd.Checked = Core.Cfg.UpdateCheck;
             chkUpd.CheckedChanged += delegate { Core.Cfg.UpdateCheck = chkUpd.Checked; Core.SaveConfig(); };
             s.Controls.Add(chkUpd);
 
-            // 启动时对齐：扫完库后按游戏 addons + addonlist.txt 回填勾选。
-            // 以前这个开关在已撤掉的左栏里，功能还在，入口挪到设置。
-            chkAutoSync = new Toggle();
-            chkAutoSync.Caption = Lang.S("启动时自动回填");
-            int syncW = Dpi.S(44 + 8) + TextRenderer.MeasureText(chkAutoSync.Caption, Theme.UISmall).Width;
-            chkAutoSync.SetBounds(16, 66, syncW, 24);
-            chkAutoSync.Checked = Core.Cfg.AutoSync;
-            chkAutoSync.CheckedChanged += delegate { Core.Cfg.AutoSync = chkAutoSync.Checked; Core.SaveConfig(); };
-            s.Controls.Add(chkAutoSync);
 
             foundUpdate = owner == null ? null : owner.PendingUpdate;
             if (foundUpdate != null) ShowFound(foundUpdate);
@@ -861,6 +1047,15 @@ namespace Installer
                     bmp.Save(Path.Combine(Core.LogDir, "uitest_settings.png"), System.Drawing.Imaging.ImageFormat.Png);
                 }
                 File.WriteAllText(Path.Combine(Core.LogDir, "uitest_settings.txt"), f.LayoutDump(), new UTF8Encoding(true));
+
+                // 作者卡在最底下，一屏拍不到：滚到底再拍一张，顺手把「昵称 + 头像有没有载入」写进日志。
+                f.TestScrollBottom();
+                using (Bitmap bm2 = new Bitmap(full.Width, full.Height))
+                {
+                    f.DrawToBitmap(bm2, new Rectangle(0, 0, full.Width, full.Height));
+                    bm2.Save(Path.Combine(Core.LogDir, "uitest_settings_bottom.png"), System.Drawing.Imaging.ImageFormat.Png);
+                }
+                Core.Log("INFO", "SETTINGS 作者卡：" + f.AuthorState());
                 Core.Log("INFO", "SETTINGS 设置窗口自测完成");
             }
         }
