@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -36,6 +37,23 @@ namespace Installer
         private readonly Panel descPics = new Panel();         // 正文里 [img] 图片的缩略带（贴在正文框底部）
         private readonly List<string> descPicUrls = new List<string>();
         private readonly HashSet<string> descPicDead = new HashSet<string>();   // 取不到的图：本进程里不再重试
+
+        /// <summary>一格正在播的动图（动图 WebP 用这套自己换帧；GIF 还是交给 PictureBox 自己动）。</summary>
+        private sealed class PicAnim
+        {
+            public PictureBox Pb;
+            public WsAnim A;
+            public int Idx;
+            public int Left;      // 这一帧还要停多少毫秒
+        }
+        private readonly List<PicAnim> anims = new List<PicAnim>();
+
+        // 正文图文内联（2026-12-04）：原文里的 [img] 就地排进文本流，而不是统一堆到底部一条缩略带。
+        private readonly Panel descFlow = new Panel();
+        private readonly List<Control> flowBlocks = new List<Control>();
+        private string descRaw = "";        // 未清洗的原文：只有它还记得图在段落里的位置
+        private int flowW = 0;              // 上一次排版用的宽度，宽度变了要重排
+        private readonly System.Windows.Forms.Timer animTick = new System.Windows.Forms.Timer();
         private readonly Label lblHeroHint = new Label();      // 大图没加载出来时的说明（空白块看不出是没图还是坏了）
         private readonly FlatButton btnBack = new FlatButton();
         private readonly FlatButton btnOpen = new FlatButton();
@@ -369,6 +387,14 @@ namespace Installer
                     e2.Graphics.DrawRectangle(p, 0, 0, descBox.Width - 1, descBox.Height - 1);
             };
             descBox.Controls.Add(txtDesc);
+            // 动图心跳：40ms 一次，谁到点谁换帧。列表空时就是空转，代价可以忽略。
+            animTick.Interval = 40;
+            animTick.Tick += delegate { StepAnims(); };
+            animTick.Start();
+            descFlow.BackColor = Theme.Surface;
+            descFlow.AutoScroll = true;
+            descFlow.Visible = false;
+            descBox.Controls.Add(descFlow);
             descPics.BackColor = Theme.Surface;
             descPics.Visible = false;
             descBox.Controls.Add(descPics);
@@ -772,11 +798,13 @@ namespace Installer
             // 正文图片（2026-12-03）：正文框底部一条缩略带，96x54 一格；正文太矮就不挤它（宁可只读字）。
             // 点一格用浏览器看原图（GIF 也能动）。
             int picH = 0;
-            if (descPicUrls.Count > 0 && descH >= S(120)) picH = descH >= S(150) ? S(58) : S(48);
+            if (!descFlow.Visible && descPicUrls.Count > 0 && descH >= S(120)) picH = descH >= S(150) ? S(58) : S(48);
             int dpadL = S(12), dpadT = S(10), dpadB = S(10);
             int dinnerW = Math.Max(S(80), dw - dpadL - S(4));
             int txtH = SnapLines(txtDesc, descH - dpadT - dpadB - (picH > 0 ? picH + S(6) : 0), 0);
             txtDesc.SetBounds(dpadL, dpadT, dinnerW, Math.Max(S(40), txtH));
+            descFlow.SetBounds(dpadL, dpadT, dinnerW, Math.Max(S(40), txtH));
+            if (descFlow.Visible && Math.Abs(dinnerW - flowW) > S(8)) BuildDescFlow();   // 窗宽变了才重排，别每次布局都重建
             descPics.Visible = picH > 0;
             if (picH > 0)
             {
@@ -1421,6 +1449,7 @@ namespace Installer
             langTouched = false;
             descFail = false;
             detailClean = WsText.Clean(it.Desc);
+            descRaw = it.Desc;
             SetDescPics(it.Desc);
             depItems.Clear(); depList.Controls.Clear(); depList.Visible = false; btnDeps.Visible = false;
             lblDepHead.Text = ""; ResetShots();
@@ -1560,6 +1589,7 @@ namespace Installer
                         DetailBusy(false);
                         descFail = missed;
                         detailClean = WsText.Clean(it.Desc);      // 短介绍换成全文
+                descRaw = it.Desc;                      // 图文内联要按原文的图位置切段
                         SetDescPics(it.Desc);
                         // 全文里带着新的 time_updated：缓存要按它重判一次，别拿旧译文糊上去。
                         // 但如果用户已经自己点过「看原文」，就别替他改回来。
@@ -1650,7 +1680,7 @@ namespace Installer
         /// <summary>按当前「原文 / 译文」选择把正文填进框里。两处都要走 ToDisplay：TextBox 只认 CRLF。</summary>
         private void RenderDesc()
         {
-            if (detailItem == null) { txtDesc.Text = ""; return; }
+            if (detailItem == null) { txtDesc.Text = ""; descFlow.Visible = false; txtDesc.Visible = true; return; }
             if (showZh && detailZh != null && detailZh.Length > 0)
                 txtDesc.Text = WsText.ToDisplay(detailZh);
             else if (detailClean.Length > 0)
@@ -1664,6 +1694,198 @@ namespace Installer
             else
                 txtDesc.Text = WsText.ToDisplay("（这个物品没有写介绍）");
             try { txtDesc.SelectionStart = 0; txtDesc.SelectionLength = 0; } catch { }
+
+            // 有正文图、又在看原文：图文按原文顺序内联（译文里没有图的位置，退回纯文本）
+            bool inline = !showZh && descPicUrls.Count > 0 && descRaw.Length > 0;
+            if (inline)
+            {
+                descFlow.Visible = true;
+                txtDesc.Visible = false;
+                BuildDescFlow();
+            }
+            else
+            {
+                descFlow.Visible = false;
+                txtDesc.Visible = true;
+            }
+        }
+
+        /// <summary>
+        /// 正文图文内联：按原文里 [img] / &lt;img src&gt; 出现的位置切段，文字一块、图一块，竖着堆。
+        /// 图还没回来先占 90 高的空位，回来按真实比例撑开再重排（顺序永远跟原文一致）。
+        /// </summary>
+        private void BuildDescFlow()
+        {
+            if (detailItem == null) return;
+            descFlow.SuspendLayout();
+            for (int i = flowBlocks.Count - 1; i >= 0; i--)
+            {
+                Control c0 = flowBlocks[i];
+                PictureBox pb0 = c0 as PictureBox;
+                if (pb0 != null) StopAnim(pb0);
+                descFlow.Controls.Remove(c0);
+                c0.Dispose();
+            }
+            flowBlocks.Clear();
+
+            int w = Math.Max(S(160), descFlow.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(4));
+            flowW = descFlow.ClientSize.Width;
+            string raw = descRaw;
+            string id = detailItem.Id;
+            Regex re = new Regex(@"\[img\]([^\]]*)\[/img\]|<img[^>]*?src\s*=\s*[""']([^""']+)[""'][^>]*>",
+                RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            int last = 0, imgNo = 0;
+            foreach (Match m in re.Matches(raw))
+            {
+                AddFlowText(raw.Substring(last, m.Index - last), w);
+                last = m.Index + m.Length;
+                string u = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+                u = (u ?? "").Trim();
+                if (u.Length == 0) continue;
+                if (u.StartsWith("//")) u = "https:" + u;
+                AddFlowPic(u, id + "-dpi" + imgNo, w);
+                imgNo++;
+            }
+            AddFlowText(raw.Substring(last), w);
+            descFlow.ResumeLayout();
+            ReflowFlow();
+        }
+
+        private void AddFlowText(string seg, int w)
+        {
+            if (seg == null) return;
+            string txt = WsText.Clean(seg);
+            if (txt == null) return;
+            txt = txt.Replace("\r\n", "\n").Trim('\n', '\r', ' ');
+            if (txt.Trim().Length == 0) return;
+            Label lb = new Label();
+            lb.AutoSize = false;
+            lb.UseMnemonic = false;
+            lb.BackColor = Theme.Surface;
+            lb.ForeColor = Theme.Ink2;
+            lb.Font = Theme.UI;
+            lb.Text = txt;
+            lb.Tag = "t";
+            Size need = TextRenderer.MeasureText(txt, lb.Font, new Size(w, 10000),
+                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+            lb.Height = Math.Max(S(18), need.Height + S(6));
+            flowBlocks.Add(lb);
+            descFlow.Controls.Add(lb);
+        }
+
+        private void AddFlowPic(string url, string key, int w)
+        {
+            PictureBox pb = new PictureBox();
+            pb.SizeMode = PictureBoxSizeMode.Zoom;
+            pb.BackColor = Theme.SurfaceAlt;
+            pb.Cursor = Cursors.Hand;
+            pb.Tag = "i";
+            pb.Width = Math.Min(w, S(420));
+            pb.Height = S(90);
+            string open = url;
+            pb.Click += delegate { try { System.Diagnostics.Process.Start(open); } catch { } };
+            flowBlocks.Add(pb);
+            descFlow.Controls.Add(pb);
+            Thread th = new Thread(delegate()
+            {
+                WsAnim wa = null;
+                try { wa = WsThumb.LoadAnim(url, key, S(420) * 2, S(420) * 2); }
+                catch { wa = null; }
+                if (wa == null || wa.Frames.Count == 0)
+                {
+                    if (wa != null) wa.Dispose();
+                    Core.Log("WARN", "正文内联图没取到：" + url);
+                    Ui(delegate()
+                    {
+                        if (pb.IsDisposed) return;
+                        flowBlocks.Remove(pb);
+                        descFlow.Controls.Remove(pb);
+                        pb.Dispose();
+                        ReflowFlow();
+                    });
+                    return;
+                }
+                Image first = wa.Frames[0];
+                int fw = first.Width, fh = first.Height;
+                Ui(delegate()
+                {
+                    if (pb.IsDisposed) { wa.Dispose(); return; }
+                    pb.Image = first;
+                    int nw = Math.Min(Math.Max(S(160), descFlow.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(4)), S(420));
+                    int nh = (int)Math.Round((double)nw * fh / Math.Max(1, fw));
+                    if (nh > S(360)) { nh = S(360); nw = (int)Math.Round((double)nh * fw / Math.Max(1, fh)); }
+                    pb.Width = nw;
+                    pb.Height = nh;
+                    if (wa.IsAnim) PlayAnim(pb, wa);
+                    ReflowFlow();
+                });
+            });
+            th.IsBackground = true;
+            th.Priority = ThreadPriority.BelowNormal;
+            th.Start();
+        }
+
+        /// <summary>把内联块从上到下摆好（只摆位置，不重建）。</summary>
+        private void ReflowFlow()
+        {
+            int y = 0, gap = S(8);
+            for (int i = 0; i < flowBlocks.Count; i++)
+            {
+                Control c = flowBlocks[i];
+                if (c.IsDisposed) continue;
+                int h = c.Height;
+                int w = c is Label ? Math.Max(S(160), descFlow.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(4)) : c.Width;
+                c.SetBounds(0, y, w, h);
+                if (c is Label) c.Height = h;      // 文本块高度按建块时的宽度算好的
+                y += h + gap;
+            }
+        }
+
+        /// <summary>心跳：给每一格扣时间，到点换下一帧（帧归 WsAnim 所有，界面只借用，不 Dispose）。</summary>
+        private void StepAnims()
+        {
+            if (anims.Count == 0) return;
+            for (int i = anims.Count - 1; i >= 0; i--)
+            {
+                PicAnim pa = anims[i];
+                if (pa.Pb == null || pa.Pb.IsDisposed)
+                {
+                    if (pa.A != null) pa.A.Dispose();
+                    anims.RemoveAt(i);
+                    continue;
+                }
+                pa.Left -= animTick.Interval;
+                if (pa.Left > 0) continue;
+                pa.Idx = (pa.Idx + 1) % pa.A.Frames.Count;
+                pa.Left = pa.A.Delay(pa.Idx);
+                try { pa.Pb.Image = pa.A.Frames[pa.Idx]; } catch { }
+            }
+        }
+
+        /// <summary>让一个格子播动图：先摘掉它原来挂的，再挂新的。</summary>
+        private void PlayAnim(PictureBox pb, WsAnim a)
+        {
+            if (pb == null || a == null || !a.IsAnim) return;
+            StopAnim(pb);
+            PicAnim pa = new PicAnim();
+            pa.Pb = pb;
+            pa.A = a;
+            pa.Idx = 0;
+            pa.Left = a.Delay(0);
+            anims.Add(pa);
+        }
+
+        /// <summary>摘掉一个格子上的动画，帧袋一起收。</summary>
+        private void StopAnim(PictureBox pb)
+        {
+            for (int i = anims.Count - 1; i >= 0; i--)
+            {
+                if (anims[i].Pb == pb || anims[i].Pb == null || anims[i].Pb.IsDisposed)
+                {
+                    if (anims[i].A != null) anims[i].A.Dispose();
+                    anims.RemoveAt(i);
+                }
+            }
         }
 
         /// <summary>缩略带高度对应的缩略图高度（58 高带 → 54 图，48 高带 → 44 图）。</summary>
@@ -1692,6 +1914,7 @@ namespace Installer
                 Control c = descPics.Controls[i];
                 PictureBox pb0 = c as PictureBox;
                 descPics.Controls.RemoveAt(i);
+                if (pb0 != null) StopAnim(pb0);      // 动图的帧归 WsAnim，先摘再释放，别把还在播的帧释放掉
                 if (pb0 != null && pb0.Image != null) { Image im0 = pb0.Image; pb0.Image = null; im0.Dispose(); }
                 c.Dispose();
             }
@@ -1726,12 +1949,13 @@ namespace Installer
             Thread th = new Thread(delegate()
             {
                 Image img = null;
+                WsAnim wa = null;
                 try
                 {
-                    bool anim = false;
-                    img = WsThumb.LoadShot(url, key, S(96) * 2, S(54) * 2, false, out anim);
+                    wa = WsThumb.LoadAnim(url, key, S(96) * 2, S(54) * 2);
+                    img = wa.Frames.Count > 0 ? wa.Frames[0] : null;
                 }
-                catch { img = null; }
+                catch { img = null; wa = null; }
                 if (img == null)
                 {
                     Core.Log("WARN", "正文图片没取到（换台能上的网/挂代理再看）：" + url);
@@ -1753,8 +1977,9 @@ namespace Installer
                 {
                     Ui(delegate()
                     {
-                        if (pb.IsDisposed) { img.Dispose(); return; }
+                        if (pb.IsDisposed) { if (wa != null) wa.Dispose(); else img.Dispose(); return; }
                         pb.Image = img;
+                        if (wa != null && wa.IsAnim) PlayAnim(pb, wa);   // 动图 WebP：自己换帧
                     });
                 }
                 catch { }
@@ -1986,8 +2211,14 @@ namespace Installer
             {
                 Image img;
                 bool anim = false;
+                WsAnim wa = null;
                 if (isMain) img = WsThumb.Load(it.Preview, it.Id, pw * 2, ph * 2);
-                else img = WsThumb.LoadShot(url, key, pw * 2, ph * 2, true, out anim);
+                else
+                {
+                    wa = WsThumb.LoadAnim(url, key, pw * 2, ph * 2);
+                    img = wa.Frames.Count > 0 ? wa.Frames[0] : null;
+                    anim = wa.IsAnim;
+                }
                 if (img == null)
                 {
                     Ui(delegate()
@@ -2002,11 +2233,12 @@ namespace Installer
                 bool a2 = anim || (isMain && WsThumb.IsAnimCached(it.Id));   // 主图本身是 GIF 也要标「动图」
                 Ui(delegate()
                 {
-                    if (token != detailToken || at != shotAt) { got.Dispose(); return; }
+                    if (token != detailToken || at != shotAt) { if (wa != null) wa.Dispose(); else got.Dispose(); return; }
                     // 动图不能 Dispose：ImageAnimator 还挂着它，释放后一画就抛 GDI+ 一般性错误（12-03 真机复现）
                     if (picHero.Image != null && !heroAnim) picHero.Image.Dispose();
                     picHero.Image = got;
                     heroAnim = a2;
+                    if (wa != null && wa.IsAnim) PlayAnim(picHero, wa);   // 动图 WebP：大图上直接播
                     // 主图是动图时只挂角标、不盖说明文字（那段字会糊在图上）；其它格才提示
                     lblHeroHint.Visible = a2 && !isMain;
                     if (a2) lblHeroHint.Text = Lang.S("（这是动图：这里只播第一帧，点图用浏览器看完整版）");
@@ -3020,7 +3252,8 @@ namespace Installer
                     + " rows=" + depList.Controls.Count + " btnDeps=" + btnDeps.Visible + ":" + btnDeps.Text
                     + " descTop=" + descBox.Top
                     + " cmt=" + cmts.Count + "/" + cmtTotal + " cmtVis=" + cmtBox.Visible + " cmtH=" + cmtBox.Height + " more=" + btnCmtMore.Visible
-                    + " coll=" + colls.Count + " dpics=" + descPicUrls.Count + " descH=" + descBox.Height + " picH=" + (descPics.Visible ? descPics.Height : 0);
+                    + " coll=" + colls.Count + " dpics=" + descPicUrls.Count + " descH=" + descBox.Height + " picH=" + (descPics.Visible ? descPics.Height : 0)
+                    + " anims=" + anims.Count + " anim0=" + (anims.Count > 0 ? anims[0].Idx.ToString() : "-") + " flow=" + (descFlow.Visible ? flowBlocks.Count.ToString() : "0");
             }
             catch (Exception ex) { return "ERR " + ex.Message; }
         }

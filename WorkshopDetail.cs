@@ -471,6 +471,32 @@ namespace Installer
         }
     }
 
+    /// <summary>
+    /// 会动的图（动图 WebP）的帧袋：帧由这里持有，界面只借用，别 Dispose 单帧。
+    /// 2026-12-04：系统自带的 WPF 解码器能解动图 WebP（实测 giphy 的样本给 20 帧），
+    /// 所以不引第三方库也能播 —— GIF 仍交给 PictureBox 自己动，WebP 用这个袋子逐帧换。
+    /// </summary>
+    internal sealed class WsAnim
+    {
+        public List<Image> Frames = new List<Image>();
+        public int[] Delays = new int[0];          // 每帧停留毫秒，缺省 100
+        public string Kind = "";                   // "gif" / "webp" / ""
+        public bool IsAnim { get { return Frames.Count > 1; } }
+
+        public int Delay(int i)
+        {
+            if (Delays == null || Delays.Length == 0) return 100;
+            int v = Delays[i % Delays.Length];
+            return v <= 0 ? 100 : v;
+        }
+
+        public void Dispose()
+        {
+            for (int i = 0; i < Frames.Count; i++) { try { Frames[i].Dispose(); } catch { } }
+            Frames.Clear();
+        }
+    }
+
     /// <summary>工坊预览图：下载一次、落盘缓存，之后秒开。失败返回 null，界面画占位色块。</summary>
     internal static class WsThumb
     {
@@ -510,19 +536,14 @@ namespace Installer
             catch { }
         }
 
-        /// <summary>
-        /// 图集里的一格（2026-12-03）：按地址取图、按 key 单独缓存，跟封面缓存分开存，别互相覆盖。
-        /// GIF 单独处理 —— PictureBox 只有拿到文件路径才会逐帧播，内存里那份 Image 是死的第一帧，
-        /// 所以动图落到临时目录再用 Image.FromFile 打开。
-        /// </summary>
-        internal static Image LoadShot(string url, string key, int maxW, int maxH, bool allowAnim, out bool isAnim)
+        /// <summary>取一格的原始字节：先看 shot-*.bin 缓存，没有再联网（长宽只用来拼缩略参数）。</summary>
+        internal static byte[] Bytes(string url, string key, int maxW, int maxH)
         {
-            isAnim = false;
-            if (string.IsNullOrEmpty(url) || maxW <= 0 || maxH <= 0) return null;
-            byte[] data = null;
+            if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(key) || maxW <= 0 || maxH <= 0) return null;
             string p = Path.Combine(CacheDir, "shot-" + WsText.SafeId(key) + ".bin");
             try
             {
+                byte[] data = null;
                 if (File.Exists(p))
                 {
                     try { data = File.ReadAllBytes(p); }
@@ -539,8 +560,135 @@ namespace Installer
                     }
                     catch { }
                 }
+                return data;
             }
             catch { return null; }
+        }
+
+        /// <summary>
+        /// 动图：能给出多帧就返回整袋（动图 WebP），给不出就退回单帧（LoadShot 那一路）。
+        /// 只给单帧时 Frames 里也有一张，调用方不用判空两次。
+        /// </summary>
+        internal static WsAnim LoadAnim(string url, string key, int maxW, int maxH)
+        {
+            WsAnim a = new WsAnim();
+            byte[] data = Bytes(url, key, maxW, maxH);
+            if (data == null) return a;
+            if (IsWebp(data))
+            {
+                int[] delays = WebpDelays(data);
+                List<Image> frames = DecodeWpfFrames(data, maxW, maxH);
+                if (frames != null && frames.Count > 0)
+                {
+                    a.Frames = frames;
+                    a.Delays = delays;
+                    a.Kind = "webp";
+                    return a;
+                }
+            }
+            bool anim = false;
+            Image one = LoadShot(url, key, maxW, maxH, false, out anim);
+            if (one != null)
+            {
+                a.Frames.Add(one);
+                a.Kind = (data.Length > 3 && data[0] == 0x47 && data[1] == 0x49 && data[2] == 0x46) ? "gif" : "";
+            }
+            return a;
+        }
+
+        static bool IsWebp(byte[] d)
+        {
+            if (d == null || d.Length < 16) return false;
+            return d[0] == 0x52 && d[1] == 0x49 && d[2] == 0x46 && d[3] == 0x46
+                && d[8] == 0x57 && d[9] == 0x45 && d[10] == 0x42 && d[11] == 0x50;
+        }
+
+        /// <summary>动图 WebP 每帧停留（ANMF 里第 12~14 字节是毫秒，24 位小端）。没有就返回空。</summary>
+        internal static int[] WebpDelays(byte[] d)
+        {
+            List<int> got = new List<int>();
+            try
+            {
+                int i = 12;
+                while (i + 8 <= d.Length)
+                {
+                    bool anmf = d[i] == 0x41 && d[i + 1] == 0x4E && d[i + 2] == 0x4D && d[i + 3] == 0x46;
+                    int size = d[i + 4] | (d[i + 5] << 8) | (d[i + 6] << 16) | (d[i + 7] << 24);
+                    if (size < 0) break;
+                    if (anmf && size >= 16 && i + 24 <= d.Length)
+                    {
+                        int dur = d[i + 20] | (d[i + 21] << 8) | (d[i + 22] << 16);
+                        got.Add(dur <= 0 ? 100 : dur);
+                    }
+                    i += 8 + size + (size & 1);
+                }
+            }
+            catch { }
+            return got.ToArray();
+        }
+
+        /// <summary>把动图 WebP 的每一帧解出来，等比缩到 maxW×maxH 以内。</summary>
+        internal static List<Image> DecodeWpfFrames(byte[] data, int maxW, int maxH)
+        {
+            List<Image> got = new List<Image>();
+            if (data == null || data.Length < 64) return got;
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(data))
+                {
+                    System.Windows.Media.Imaging.BitmapDecoder dec =
+                        System.Windows.Media.Imaging.BitmapDecoder.Create(ms,
+                            System.Windows.Media.Imaging.BitmapCreateOptions.None,
+                            System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                    int n = dec.Frames.Count;
+                    for (int i = 0; i < n; i++)
+                    {
+                        System.Windows.Media.Imaging.BitmapSource fr = dec.Frames[i];
+                        Bitmap bmp = WpfToBitmap(fr);
+                        if (bmp == null) continue;
+                        double k = Math.Min((double)maxW / bmp.Width, (double)maxH / bmp.Height);
+                        if (k > 1) k = 1;
+                        int w = Math.Max(1, (int)(bmp.Width * k));
+                        int h = Math.Max(1, (int)(bmp.Height * k));
+                        if (w != bmp.Width || h != bmp.Height) { Bitmap s2 = Flatten(bmp, w, h); bmp.Dispose(); bmp = s2; }
+                        got.Add(bmp);
+                    }
+                }
+            }
+            catch { }
+            return got;
+        }
+
+        static Bitmap WpfToBitmap(System.Windows.Media.Imaging.BitmapSource src)
+        {
+            if (src == null || src.PixelWidth <= 0) return null;
+            try
+            {
+                System.Windows.Media.Imaging.FormatConvertedBitmap conv =
+                    new System.Windows.Media.Imaging.FormatConvertedBitmap(src,
+                        System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                int w = conv.PixelWidth, h = conv.PixelHeight;
+                Bitmap bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                System.Drawing.Imaging.BitmapData bd = bmp.LockBits(new Rectangle(0, 0, w, h),
+                    System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                try { conv.CopyPixels(new System.Windows.Int32Rect(0, 0, w, h), bd.Scan0, bd.Stride * h, bd.Stride); }
+                finally { bmp.UnlockBits(bd); }
+                return bmp;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// 图集里的一格（2026-12-03）：按地址取图、按 key 单独缓存，跟封面缓存分开存，别互相覆盖。
+        /// GIF 单独处理 —— PictureBox 只有拿到文件路径才会逐帧播，内存里那份 Image 是死的第一帧，
+        /// 所以动图落到临时目录再用 Image.FromFile 打开。
+        /// </summary>
+        internal static Image LoadShot(string url, string key, int maxW, int maxH, bool allowAnim, out bool isAnim)
+        {
+            isAnim = false;
+            if (string.IsNullOrEmpty(url) || maxW <= 0 || maxH <= 0) return null;
+            byte[] data = Bytes(url, key, maxW, maxH);
+            if (data == null) return null;
 
             bool gif = data.Length > 6 && data[0] == 0x47 && data[1] == 0x49 && data[2] == 0x46;
             if (gif && allowAnim)
