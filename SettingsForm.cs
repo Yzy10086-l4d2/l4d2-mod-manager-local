@@ -18,6 +18,9 @@ namespace Installer
     {
         private readonly MainForm owner;
         private Panel content, footer;
+        private Segmented segTab;             // 顶栏大选项卡
+        private Panel[] pages;                // 每页一个滚动容器，一页一屏
+        private int curPage;
         private Segmented segSkin, segLang, segName;
         private Toggle tglMotion;
         private ComboBox cboGame;
@@ -81,10 +84,32 @@ namespace Installer
 
             content = new Panel();
             content.SetBounds(0, 48, ClientSize.Width, Math.Max(120, ClientSize.Height - 128));
-            content.AutoScroll = true;
             content.BackColor = Theme.Bg;
             content.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             Controls.Add(content);
+
+            // 顶栏大选项卡：六张卡片竖着堆一屏多，滚起来还互相挤（说明被截、按钮挤出卡片都是这么来的）。
+            // 改成四页，一页一屏、各管一摊，翻页代替滚动。
+            segTab = new Segmented();
+            segTab.Items = new string[] { Lang.S("常规"), Lang.S("目录与来源"), Lang.S("诊断与更新"), Lang.S("关于") };
+            segTab.SetBounds(20, 2, Math.Max(240, content.Width - 40), 34);
+            segTab.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            segTab.SelectedIndexChanged += delegate { ShowPage(segTab.SelectedIndex); };
+            content.Controls.Add(segTab);
+
+            pages = new Panel[4];
+            for (int i = 0; i < pages.Length; i++)
+            {
+                Panel pg = new Panel();
+                pg.SetBounds(0, 44, content.Width, Math.Max(80, content.Height - 44));
+                pg.AutoScroll = true;
+                pg.BackColor = Theme.Bg;
+                pg.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+                pg.Visible = (i == 0);
+                content.Controls.Add(pg);
+                pages[i] = pg;
+            }
+            curPage = 0;
 
             Label title = new Label();
             title.Text = Lang.S("设置");
@@ -116,13 +141,34 @@ namespace Installer
             };
             Shown += delegate { Native.AddShadow(Handle); };
 
+            ShowPage(0);
             BuildGeneral();
+            ShowPage(1);
             BuildGameDir();
             BuildWorkshop();
+            ShowPage(2);
             BuildDiagnostics();
             BuildUpdate();
+            ShowPage(3);
             BuildAbout();
+            ShowPage(0);
             BuildFooter();
+
+            // 选项卡把内容拆成四页后，最高的那一页也才 380 上下：窗口跟着最高的那页收口，
+            // 不再留一屏半的空白等人去滚。
+            int needBottom = 0;
+            for (int pi = 0; pi < pages.Length; pi++)
+            {
+                foreach (Control pc in pages[pi].Controls)
+                {
+                    if (pc.Bottom > needBottom) needBottom = pc.Bottom;
+                }
+            }
+            if (needBottom > 0)
+            {
+                int fitH = Math.Max(480, Math.Min(ClientSize.Height, 48 + 44 + needBottom + 12 + 80));
+                if (fitH != ClientSize.Height) ClientSize = new Size(ClientSize.Width, fitH);
+            }
 
             syncing = false;
             UpdateGameState();
@@ -131,13 +177,13 @@ namespace Installer
             Shown += delegate { Theme.ApplyChrome(this); Theme.DeepNative(this); };
         }
 
-        /// <summary>自检用：把正文滚到底，好让截图看得到最下面的卡片。</summary>
-        internal void TestScrollBottom()
+        /// <summary>自检用：翻到第 i 页（走和鼠标点一样的事件路径），好逐页截图。</summary>
+        internal void ShowTabForTest(int i)
         {
-            if (content == null) return;
-            content.AutoScrollPosition = new Point(0, Math.Max(0, content.VerticalScroll.Maximum));
+            if (segTab == null) return;
+            segTab.PickIndex(i);
             Application.DoEvents();
-            content.PerformLayout();
+            PerformLayout();
             Application.DoEvents();
         }
 
@@ -154,23 +200,32 @@ namespace Installer
             if (content == null || footer == null || AcceptButton == null || CancelButton == null) return "设置页容器未初始化";
             Control accept = AcceptButton as Control, cancel = CancelButton as Control;
             if (accept == null || cancel == null) return "保存/取消控件无效";
-            if (!content.AutoScroll) return "设置正文没有独立滚动区";
+            if (pages == null || pages.Length < 2 || segTab == null) return "设置页没有顶栏选项卡";
             if (content.Bottom > footer.Top) return "设置正文被固定页脚遮住";
             if (footer.Bottom > ClientSize.Height) return "设置页脚跑出窗口";
             if (accept.Parent != footer || cancel.Parent != footer) return "保存/取消没有固定在页脚";
             if (accept.Bottom > footer.ClientSize.Height || cancel.Bottom > footer.ClientSize.Height)
                 return "保存/取消超出页脚";
-            if (!content.VerticalScroll.Visible) return "矮屏设置正文没有出现滚动条";
-            foreach (Control c in content.Controls)
+            for (int pi = 0; pi < pages.Length; pi++)
             {
-                Card card = c as Card;
-                if (card == null) continue;
-                foreach (Control k in card.Controls)
+                Panel pg = pages[pi];
+                if (!pg.AutoScroll) return "选项卡第 " + (pi + 1) + " 页不能滚动";
+                if (pg.Bottom > footer.Top) return "选项卡第 " + (pi + 1) + " 页伸到页脚下面";
+                foreach (Control c in pg.Controls)
                 {
-                    if (k.Left < 0 || k.Right > card.Width - 8)
-                        return "设置卡片内控件越右边界：" + k.GetType().Name + " right=" + k.Right + " / 卡宽 " + card.Width;
-                    if (k.Bottom > card.Height - 4)
-                        return "设置卡片内控件越下边界：" + k.GetType().Name + " bottom=" + k.Bottom + " / 卡高 " + card.Height;
+                    Card card = c as Card;
+                    if (card == null) continue;
+                    // 一页一屏是这次改选项卡的目的：卡片底边越过页底就说明又得靠滚动，直接报出来。
+                    // 矮屏（最小 520 高）本来就允许页内滚动，那时候不算错。
+                    if (pg.Height >= 400 && card.Bottom > pg.Height - 4)
+                        return "选项卡第 " + (pi + 1) + " 页内容超过一屏：卡底 " + card.Bottom + " / 页高 " + pg.Height;
+                    foreach (Control k in card.Controls)
+                    {
+                        if (k.Left < 0 || k.Right > card.Width - 8)
+                            return "设置卡片内控件越右边界：" + k.GetType().Name + " right=" + k.Right + " / 卡宽 " + card.Width;
+                        if (k.Bottom > card.Height - 4)
+                            return "设置卡片内控件越下边界：" + k.GetType().Name + " bottom=" + k.Bottom + " / 卡高 " + card.Height;
+                    }
                 }
             }
             return null;
@@ -181,19 +236,29 @@ namespace Installer
         /// <summary>分组标题 + 圆角卡片。标题在卡片外，是 iOS 分组列表的固定写法。</summary>
         private Card AddGroup(string caption, int top, int height)
         {
-            top -= 48;
+            Panel host = pages[curPage];
             Label head = new Label();
             head.Text = caption;
             head.SetBounds(24, top, 400, 16);
             head.Font = Theme.UI;
             head.ForeColor = Theme.Ink3;
             head.BackColor = Color.Transparent;
-            content.Controls.Add(head);
+            host.Controls.Add(head);
 
             Card card = new Card();
             card.SetBounds(20, top + 18, ClientSize.Width - 40, height);
-            content.Controls.Add(card);
+            host.Controls.Add(card);
             return card;
+        }
+
+        /// <summary>翻页：只切可见性，各页的控件都还活着（开关状态、输入框里的字不丢）。</summary>
+        private void ShowPage(int i)
+        {
+            if (pages == null || pages.Length == 0) return;
+            i = Math.Max(0, Math.Min(i, pages.Length - 1));
+            curPage = i;
+            for (int k = 0; k < pages.Length; k++) pages[k].Visible = (k == i);
+            if (segTab != null && segTab.SelectedIndex != i) segTab.SelectedIndex = i;
         }
 
         private Label RowTitle(Control parent, string text, int x, int y, int w)
@@ -236,7 +301,7 @@ namespace Installer
 
         private void BuildGeneral()
         {
-            Card s = AddGroup(Lang.S("常规"), 56, 232);
+            Card s = AddGroup(Lang.S("常规"), 0, 232);
 
             RowTitle(s, Lang.S("减少动态效果"), 16, 8, 220);
             RowNote(s, Lang.S("关掉按钮与状态切换的过渡，低配机器更轻快"), 16, 28, 320);
@@ -329,7 +394,7 @@ namespace Installer
         /// </summary>
         private void BuildGameDir()
         {
-            Card s = AddGroup(Lang.S("游戏目录"), 320, 148);
+            Card s = AddGroup(Lang.S("游戏目录"), 0, 148);
 
             RowTitle(s, Lang.S("游戏根目录"), 16, 8, 200);
 
@@ -374,7 +439,7 @@ namespace Installer
         /// </summary>
         private void BuildWorkshop()
         {
-            Card s = AddGroup(Lang.S("MOD 来源"), 500, 176);
+            Card s = AddGroup(Lang.S("MOD 来源"), 180, 176);
 
             // 左：Steam 工坊 + key
             RowTitle(s, Lang.S("Steam 创意工坊"), 16, 8, 250);
@@ -457,7 +522,7 @@ namespace Installer
 
         private void BuildDiagnostics()
         {
-            Card s = AddGroup(Lang.S("位置与诊断"), 708, 132);
+            Card s = AddGroup(Lang.S("位置与诊断"), 0, 132);
 
             lblCfg = new Label();
             lblCfg.SetBounds(16, 8, 548, 16);
@@ -590,7 +655,7 @@ namespace Installer
         /// </summary>
         private void BuildAbout()
         {
-            Card s = AddGroup(Lang.S("作者与仓库"), 1008, 176);
+            Card s = AddGroup(Lang.S("作者与仓库"), 0, 176);
 
             RowTitle(s, Lang.S("作者"), 16, 8, 200);
 
@@ -903,7 +968,7 @@ namespace Installer
         /// </summary>
         private void BuildUpdate()
         {
-            Card s = AddGroup(Lang.S("程序更新"), 872, 104);
+            Card s = AddGroup(Lang.S("程序更新"), 164, 104);
 
             lblUpd = new Label();
             lblUpd.SetBounds(16, 8, 548, 16);
@@ -1048,13 +1113,17 @@ namespace Installer
                 }
                 File.WriteAllText(Path.Combine(Core.LogDir, "uitest_settings.txt"), f.LayoutDump(), new UTF8Encoding(true));
 
-                // 作者卡在最底下，一屏拍不到：滚到底再拍一张，顺手把「昵称 + 头像有没有载入」写进日志。
-                f.TestScrollBottom();
-                using (Bitmap bm2 = new Bitmap(full.Width, full.Height))
+                // 四页选项卡各拍一张：哪一页排版坏了都逃不掉。
+                for (int ti = 0; ti < 4; ti++)
                 {
-                    f.DrawToBitmap(bm2, new Rectangle(0, 0, full.Width, full.Height));
-                    bm2.Save(Path.Combine(Core.LogDir, "uitest_settings_bottom.png"), System.Drawing.Imaging.ImageFormat.Png);
+                    f.ShowTabForTest(ti);
+                    using (Bitmap bt = new Bitmap(full.Width, full.Height))
+                    {
+                        f.DrawToBitmap(bt, new Rectangle(0, 0, full.Width, full.Height));
+                        bt.Save(Path.Combine(Core.LogDir, "uitest_settings_tab" + ti + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+                    }
                 }
+                f.ShowTabForTest(0);
                 Core.Log("INFO", "SETTINGS 作者卡：" + f.AuthorState());
                 Core.Log("INFO", "SETTINGS 设置窗口自测完成");
             }
