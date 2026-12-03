@@ -358,6 +358,7 @@ namespace Installer
                     // 主窗口要真的显示过才算「可见」，否则子控件 Visible 全是 false，审计等于空跑
                     lf.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
                     lf.Location = new System.Drawing.Point(-4000, -4000);
+                    lf.ShowInTaskbar = false;      // 自检窗口不进任务栏，别闪用户一下
                     lf.Show();
                     System.Windows.Forms.Application.DoEvents();
                     lf.ShowTree();
@@ -830,6 +831,7 @@ namespace Installer
                         Console.WriteLine("uitsize 参数看不懂: " + uiSize + "（要 1280x900 这种；0x0 表示不强制）");
                     f.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
                     f.Location = new System.Drawing.Point(-4000, -4000);
+                    f.ShowInTaskbar = false;      // 自检窗口不进任务栏，别闪用户一下
                     f.Show();
                     System.Windows.Forms.Application.DoEvents();
                     f.PerformLayout();

@@ -11,6 +11,12 @@ namespace Installer
     public partial class MainForm : Form
     {
         private string gameRoot = "";
+
+        /// <summary>自检（--mainshot / --treeshot 等）时不要在 Show() 里抢用户的前台窗口。</summary>
+        protected override bool ShowWithoutActivation
+        {
+            get { return Core.SelfTesting; }
+        }
         private FlatButton btnLaunch, btnBases, btnSettings, btnInstall, btnCancel, btnClearSearch, btnRefreshLib;
         private FlatButton btnView;               // 顶部：方案总览
         private FlatButton btnWorkshop;           // 顶部：我的下载（快捷入口，开画廊的下载页）
@@ -2141,6 +2147,7 @@ namespace Installer
                     // 换成真判断：只把第一行当成「鼠标停在这一行」来画，其它行照旧藏着
                     if (schemeDelRows.Count > 0)
                     {
+                        if (schemeHover != null) schemeHover.Stop();     // 截图期间别让轮询按真实鼠标把它覆盖掉
                         Rectangle rrA = schemeDelRows[0].RectangleToScreen(schemeDelRows[0].ClientRectangle);
                         UpdateSchemeHoverAt(new Point(rrA.Left + 30, rrA.Top + rrA.Height / 2));
                     }
@@ -3687,7 +3694,7 @@ namespace Installer
                 bool inRow = rw.RectangleToScreen(rw.ClientRectangle).Contains(screenPt);
                 bool onX = lb.RectangleToScreen(lb.ClientRectangle).Contains(screenPt);
                 if (lb.Visible != inRow) lb.Visible = inRow;
-                Color want = onX ? Theme.Warn : Theme.Ink2;
+                Color want = onX ? Theme.Warn : Theme.Ink;     // 灰的太小看不见，行内就用亮的
                 if (lb.ForeColor != want) lb.ForeColor = want;
             }
         }
@@ -3726,14 +3733,14 @@ namespace Installer
 
                 Label nm = new Label();
                 nm.Text = (on ? "● " : "") + name + (sel ? "　✓ 当前" : "") + (same ? "" : " *");
-                nm.SetBounds(8, 2, row.Width - 16, 18);
+                nm.SetBounds(8, 2, row.Width - 40, 18);   // 右侧 24px 留给 ×，别把 × 压住
                 nm.Font = Theme.UIBold;
                 nm.ForeColor = Theme.Ink;
                 nm.BackColor = Color.Transparent;
 
                 Label mt = new Label();
                 mt.Text = Lang.F("{0}/{1} 个位置 · {2} 个 MOD", slots, total, mods);
-                mt.SetBounds(8, 19, row.Width - 16, 15);
+                mt.SetBounds(8, 19, row.Width - 40, 15);
                 mt.Font = Theme.UISmall;
                 mt.ForeColor = Theme.Ink3;
                 mt.BackColor = Color.Transparent;
@@ -3760,6 +3767,9 @@ namespace Installer
                 del.Visible = false;
                 del.Click += delegate { DeleteProfile(captured); };
                 row.Controls.Add(del);
+                // WinForms 里后 Add 的控件盖在上面：del 是最先加的，会被 nm/mt 两个透明 Label
+                // 整块重绘掉（点击也命中文字），表现就是「× 看不见、点不动」。必须提到最前。
+                del.BringToFront();
                 schemeDelRows.Add(row);
                 schemeDelBtns.Add(del);
                 // 一进这行就把 × 亮出来（不等 120ms 轮询），只是隐藏交给轮询，避免 MouseLeave 抢先

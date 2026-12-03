@@ -21,6 +21,7 @@ namespace Installer
         const int WM_MOUSEWHEEL = 0x020A;
 
         private readonly MainForm owner;
+        private bool quiet;                       // 自检窗口：屏幕外、不激活
         private readonly ScrollHost host = new ScrollHost();
         private readonly WsCardGrid grid = new WsCardGrid();
         private readonly Panel detail = new Panel();
@@ -177,6 +178,14 @@ namespace Installer
             StartPosition = FormStartPosition.CenterScreen;
             MinimizeBox = false;
             ShowInTaskbar = true;
+            // 自检（--galdetail 等）不能抢用户的窗口：挪到屏幕外、不进任务栏、Show 时不激活（2026-12-03 用户要求）
+            if (Core.SelfTesting)
+            {
+                quiet = true;
+                StartPosition = FormStartPosition.Manual;
+                Location = new Point(-4000, -4000);
+                ShowInTaskbar = false;
+            }
             capClose = Theme.BorderlessChrome(this, true, true);   // 标题 + × / □，四边可拉伸
             // 2026-12-02 用户要求：两个页签（创意工坊 / 我的下载）右上角统一只留 ×（关闭）。
             // 原来下载页那颗「←」删掉 —— 关窗就是回主界面，不用再分「返回哪一页」。
@@ -572,6 +581,12 @@ namespace Installer
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
         const int EM_SETCUEBANNER = 0x1501;
+
+        /// <summary>自检窗口不激活：Show() 时不要把用户正在用的窗口切走。</summary>
+        protected override bool ShowWithoutActivation
+        {
+            get { return quiet; }
+        }
 
         private void SetQueryCue()
         {
