@@ -4790,7 +4790,7 @@ namespace Installer
             if (want == recOkKey) { ShowRecPanel(); return; }
             // 同一位置正在搜：只保证面板可见，别把在途请求再发一遍（否则先回来的那批会被作废）
             if (want == recBusyKey) { ShowRecPanel(); return; }
-            // 换位置 / 换词：自动重试计数归零（以前是全局计数，失败两次后换位置也不再自动重试）
+            // 换位置 / 换词：记住这一次要的是哪个位置（自动重试已经在 v0.6.71 整体去掉）
             if (want != recLastWant) { recLastWant = want; }
             recKey = want;
             recBusyKey = want;
@@ -7977,7 +7977,7 @@ namespace Installer
                         fadeAt[fkey] = at;
                         if (!fadeTimer.Enabled) { fadeTimerStart = DateTime.Now; fadeTimer.Start(); }
                     }
-                    double ft = animOn ? (DateTime.Now - at).TotalMilliseconds / 220.0 : 1;   // 关了动效直接出终态
+                    double ft = animOn ? (DateTime.Now - at).TotalMilliseconds / Theme.CardEnterMs : 1;   // 关了动效直接出终态
                     if (ft > 1) ft = 1;
                     if (ft >= 0)
                     {

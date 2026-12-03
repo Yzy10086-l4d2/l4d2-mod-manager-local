@@ -890,6 +890,12 @@ namespace Installer
         public static readonly Font H2 = new Font("Microsoft YaHei UI", 11.25F, FontStyle.Bold, GraphicsUnit.Point);   // 加载/空态标题
         public static readonly Font RowTitle = new Font("Microsoft YaHei UI", 10.125F, FontStyle.Regular, GraphicsUnit.Point);
 
+        /// <summary>
+        /// 卡片进场淡入的时长（毫秒）。动效配方的标准：进场 0.4~0.6 秒、ease-out，同组元素同曲线。
+        /// 2026-12-04 统一到这里：以前两个卡片墙各写 220ms，比配方快一倍，看着发紧。
+        /// </summary>
+        public const int CardEnterMs = 460;
+
         /// <summary>只在颜色变化上做很短的过渡；系统开启高对比度或用户选择减少动效时直接切到终态。</summary>
         public static bool MotionEnabled
         {

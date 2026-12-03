@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -482,7 +482,7 @@ namespace Installer
                             enterAt[ekey] = at0;
                             if (!enterTimer.Enabled) { enterTimerStart = DateTime.Now; enterTimer.Start(); }
                         }
-                        double ep = (DateTime.Now - at0).TotalMilliseconds / 220.0;
+                        double ep = (DateTime.Now - at0).TotalMilliseconds / Theme.CardEnterMs;
                         if (ep >= 0)
                         {
                             if (ep > 1) ep = 1;
