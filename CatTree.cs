@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -7954,30 +7954,29 @@ namespace Installer
                     if (!shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
                 }
                 else if (shimmer.Enabled) shimmer.Stop();
-                if (Capacity > 0) Theme.PaintCardSkeleton(g, CardRect(0), 0, CH, Theme.MotionEnabled ? shimmerX : 0);
+                // 2026-12-04：加载中不再只画第 0 张 —— 整页卡片一次列出来，每张按序号错开相位自己扫光
+                int capSk = Math.Min(Math.Max(1, Capacity), 24);
+                for (int i = 0; i < capSk; i++)
+                {
+                    Theme.PaintCardSkeleton(g, CardRect(i), i, CH,
+                        Theme.MotionEnabled ? (shimmerX + i * Dpi.S(40)) : 0);
+                }
                 return;
             }
             if (items.Count == 0 && emptyText.Length > 0) { DrawEmpty(g); return; }
             int cap = Math.Min(items.Count, Capacity);
             bool needShimmer = false;      // 这一帧画没画骨架：没画就把扫光定时器停掉，别空转（2026-12-01）
-            // 严格按顺序：先找第一张还没图的卡（前沿），后面就算图到了也先不画（2026-12-01）
-            int frontR = 0;
-            while (frontR < cap)
-            {
-                WsItem fi = items[frontR];
-                if (fi == null || string.IsNullOrEmpty(fi.Preview) || (frontR < pics.Count && pics[frontR] != null)) { frontR++; continue; }
-                break;
-            }
+            // 2026-12-04：不再有「前沿」限制 —— 卡片一次全列出来，谁还没图谁自己扫光，
+            // 图在哪张到就哪张替换，互不挡路（以前后面全空着等第一张，看着像卡死了）。
             for (int i = 0; i < cap; i++)
             {
                 Rectangle r = CardRect(i);
                 WsItem ri = items[i];
-                if (i > frontR) continue;
-                if (i == frontR && ri != null && !string.IsNullOrEmpty(ri.Preview) && (i >= pics.Count || pics[i] == null))
+                if (ri != null && !string.IsNullOrEmpty(ri.Preview) && (i >= pics.Count || pics[i] == null))
                 {
                     bool sweep = Theme.MotionEnabled;               // 关掉动效时骨架不扫光，也不留定时器空转
                     if (sweep && !shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
-                    Theme.PaintCardSkeleton(g, r, i, CH, sweep ? shimmerX : 0);   // 和画廊同一份骨架画法
+                    Theme.PaintCardSkeleton(g, r, i, CH, sweep ? (shimmerX + i * Dpi.S(40)) : 0);   // 和画廊同一份骨架画法
                     needShimmer = sweep;
                     continue;
                 }
