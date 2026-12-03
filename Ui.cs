@@ -990,7 +990,10 @@ namespace Installer
 
             preOk = bad.Count == 0;
             bool busy = OpGuard.Current != null;
-            btnInstall.Enabled = preOk && !busy;
+            // 2026-12-03 用户反馈：右上「工坊」不该是灰的。这颗按钮现在只是「打开工坊窗口」，
+            // 跟装不装得进去（游戏在跑、没勾 MOD、目录写不进）毫无关系，永远可点；
+            // 那些阻塞条件仍旧写在下面的校验条里，该提示的一句不少。
+            btnInstall.Enabled = true;
 
             // 装机进行中进度条要这块地方，校验条自动让开（SetBusy 里也会收）
             lblPre.Visible = !busy;
@@ -4844,7 +4847,8 @@ namespace Installer
             SafeInvoke(delegate
             {
                 // 空闲时不要无条件点亮：前置条件没满足就保持灰的（刷新校验条会按最新状态重算）
-                btnInstall.Enabled = !busy && preOk;
+                // 工坊入口不跟忙闲联动（装机进行中也允许去翻工坊），否则用户会以为程序卡死
+                btnInstall.Enabled = true;
                 btnLaunch.Enabled = !busy;
                 // 空闲时不摆一条空进度条：深色主题下它是一道白条，看着像没画完
                 if (bar != null) bar.Visible = busy;
