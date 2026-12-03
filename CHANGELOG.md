@@ -1,5 +1,13 @@
 ﻿ 更新日志
 
+## v0.6.78
+
+主界面上下文条去掉「另存 / 套用」两颗胶囊；方案差异那行小字挪到这儿，5 秒自隐。
+
+- 删：`chipSave` / `chipApply` 两个矩形、`CtxChip` 绘制函数、两处点击分支、`ChipAt` 的 0/1 两支（`CtxChipLink` 留给「未识别 N 个」）。
+- 功能不丢，还回方案弹层：原有「＋ 把当前勾选另存为…」，新增「✔ 把游戏换成这套（写 addonlist）」→ `ApplyProfile()`（原来只有那颗胶囊能调，删了就成了死入口）。
+- 差异摘要 `lblSchemeDiff` 从卡片（`gm`，压在预览图顶上、一直不消失）搬到上下文条右侧原胶囊位置；`ShowSchemeDiff` / `HideSchemeDiff` 管显隐，`diffTimer`（5000ms）到点自隐；同一句话不重复续命，平时不占宽度（`placeCtxBar` 只在显示时让位）。
+- 自检：新增 `SCHEME 回执自检`（`--mainshot` 里跑）：切一套与当前勾选一致的方案 → 断言那行字 Visible + 在 ctxBar 内（y=9） + 7 秒后 Visible=false，并留 `main-diff-on.png` / `main-diff-off.png`。
 ## v0.6.77
 
 检查完整性没过：坏文件先删干净，再重下（不留残包）。

@@ -31,7 +31,7 @@ namespace Installer
         private Panel ctxBar;                    // 上下文条 38px：面包屑 + 计数在左，方案操作在右
         private Label lblCtx;                    // 上下文条那行字（原来画在卡片标题上）
         private Action placeCtxBar;               // 上下文条内部的排位器（条宽变了就重排）
-        private Rectangle chipSave, chipApply, chipUnmatch;   // 上下文条右侧三个胶囊的位置
+        private Rectangle chipUnmatch;                       // 上下文条右侧「未识别 N 个」的位置
         private bool chipUnmatchOn;                          // 「未识别 N 个」有没有内容可点
         private string unmatchedText = "";                   // 「未识别 N 个」胶囊上的字
         private int chipHover = -1;                          // 鼠标正停在哪个胶囊上（0 另存 / 1 套用 / 2 未识别 / -1 都没有）
@@ -173,7 +173,8 @@ namespace Installer
         private UpdateInfo pendingUpdate;
         private Label lblUpdate;            // 搜索框正下方那行红字（有新版本才显示）
         private Label lblNotice;                    // 状态行右段：常驻提示（新版 / 离线 / 未识别数），不被临时消息覆盖
-        private Label lblSchemeDiff;                // 方案行右侧：这套方案和当前勾选差几处
+        private Label lblSchemeDiff;                // 方案行右侧：这套方案和当前勾选差几处（5 秒后自隐）
+        private System.Windows.Forms.Timer diffTimer;   // 差异摘要的 5 秒自动消失
         private Label lblSearchCap;                 // 顶栏搜索框左边那两个字
         private Label lblSearchHint;                // 搜索框占位提示（覆盖层）
         private bool searchUiVisible, searchCapVisible;
@@ -625,17 +626,13 @@ namespace Installer
             {
                 using (Pen pen2 = new Pen(Theme.Line))
                     ep2.Graphics.DrawLine(pen2, 0, ctxBar.Height - 1, ctxBar.Width, ctxBar.Height - 1);
-                // 三个胶囊：底色按悬停换一档（原来这段贴了两遍，画出来还是同一个样子）
-                CtxChip(ep2.Graphics, chipSave, false, Lang.S("另存"), chipHover == 0);
-                CtxChip(ep2.Graphics, chipApply, false, Lang.S("套用"), chipHover == 1);
-                // 「未识别 N 个」是提示/跳转，不是和「另存/套用」同级的动作：不加边框，只用一个小红点 + 文字
-                CtxChipLink(ep2.Graphics, chipUnmatch, !chipUnmatchOn, unmatchedText, chipHover == 2);
+                // 2026-12-04 用户定：另存 / 套用两颗胶囊删掉（两个动作在方案弹层里都有入口），
+                // 这条右边只剩「未识别 N 个」这个提示型条目。
+                CtxChipLink(ep2.Graphics, chipUnmatch, !chipUnmatchOn, unmatchedText, chipHover == 0);
             };
             ctxBar.MouseUp += delegate(object sp3, MouseEventArgs me3)
             {
                 if (me3.Button != MouseButtons.Left) return;
-                if (chipSave.Contains(me3.Location)) { SaveProfile(); return; }
-                if (chipApply.Contains(me3.Location)) { ApplyProfile(); return; }
                 if (chipUnmatchOn && chipUnmatch.Contains(me3.Location) && treeView != null) treeView.SelectUnmatched();
             };
             // 胶囊是画上去的，没有子控件可挂事件：鼠标在条上动，自己算落在哪个胶囊里
@@ -681,10 +678,14 @@ namespace Installer
                     bx -= wUn + Dpi.S(6);
                 }
                 else chipUnmatch = Rectangle.Empty;
-                int wAp = Dpi.S(Theme.FitW(Lang.S("套用"), Theme.UI, 52, 18));
-                chipApply = new Rectangle(bx - wAp, Dpi.S(3), wAp, Theme.H); bx -= wAp + Dpi.S(6);
-                int wSa = Dpi.S(Theme.FitW(Lang.S("另存"), Theme.UI, 56, 18));
-                chipSave = new Rectangle(bx - wSa, Dpi.S(3), wSa, Theme.H); bx -= wSa + Dpi.S(10);
+                // 方案差异摘要（原来压在预览图上的那行小字）搬到这里：只在显示时才占宽度，
+                // 平时整条还给标题，免得「枪械>步枪>AK-47」被挤成省略号。
+                if (lblSchemeDiff != null)
+                {
+                    int wDiff = Dpi.S(320);
+                    lblSchemeDiff.SetBounds(bx - wDiff, Dpi.S(9), wDiff, Dpi.S(20));
+                    if (lblSchemeDiff.Visible) bx -= wDiff + Dpi.S(10);
+                }
                 lblCtx.SetBounds(Dpi.S(16), 0, Math.Max(Dpi.S(120), bx - Dpi.S(16)), Dpi.S(38));
                 // 黄色提示条要让开这三个胶囊：以前它按「这行右半边是空的」摆，正好压在
                 // 另存/套用/未识别 上（2026-11-27 用户截图实锤）。这里跟着胶囊的实际位置排。
@@ -693,7 +694,7 @@ namespace Installer
                     lblConflict.SetBounds(ctxBar.Left + bx - Dpi.S(10) - Dpi.S(316), ctxBar.Top + Dpi.S(10), Dpi.S(316), Dpi.S(18));
                     lblConflict.TextAlign = ContentAlignment.MiddleRight;
                 }
-                if (!chipUnmatchOn && chipHover == 2) chipHover = -1;   // 「未识别」藏起来了，别留着它的悬停态
+                if (!chipUnmatchOn && chipHover == 0) chipHover = -1;   // 「未识别」藏起来了，别留着它的悬停态
                 ctxBar.Invalidate();
             };
             ctxBar.Resize += delegate { if (placeCtxBar != null) placeCtxBar(); };
@@ -702,7 +703,7 @@ namespace Installer
             // 方案差异摘要挪到卡片标题行右端：它说的是「这套方案套下去会变什么」，
             // 跟标题同排比挤在按钮右边更好读，也把整行让给搜索框。
             lblSchemeDiff = new Label();
-            lblSchemeDiff.SetBounds(rightW - 376, 2, 360, 20);
+            lblSchemeDiff.SetBounds(0, Dpi.S(9), Dpi.S(320), Dpi.S(20));   // 位置由 placeCtxBar 按右侧让位算
             lblSchemeDiff.Font = Theme.UISmall;
             lblSchemeDiff.ForeColor = Theme.Ink3;
             lblSchemeDiff.AutoEllipsis = true;
@@ -710,9 +711,18 @@ namespace Installer
             lblSchemeDiff.Text = "";
             // 空着的时候也要藏起来：它铺的是不透明底色，压在详情栏预览图顶上就是一条 20px 的暗带
             lblSchemeDiff.Visible = false;
-            lblSchemeDiff.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            gm.Controls.Add(lblSchemeDiff);
-            gm.RightPad = 372;      // 标题让出右侧这条，两段文字不打架
+            ctxBar.Controls.Add(lblSchemeDiff);
+            lblSchemeDiff.BringToFront();
+
+            // 2026-12-04 用户定：这行字只当「刚切完方案」的回执，5 秒自己消失；
+            // 以前它压在预览图顶上、一直不消失，把图挡掉一条。
+            diffTimer = new System.Windows.Forms.Timer();
+            diffTimer.Interval = 5000;
+            diffTimer.Tick += delegate
+            {
+                diffTimer.Stop();
+                if (lblSchemeDiff != null) { lblSchemeDiff.Visible = false; if (placeCtxBar != null) placeCtxBar(); }
+            };
 
             // 搜索并进方案行：以前「方案」「搜索」各占一行，加上顶栏和卡片标题，
             // 树上面堆了四层横条。合成一行后树整整多出 48px 高度。
@@ -2231,6 +2241,33 @@ namespace Installer
                 }
             }
             catch { }
+            // 差异摘要搬家自检（2026-12-04）：切一套「和当前勾选一致」的方案 → 那行字应出现在上下文条
+            // （不再压在预览图上），并且 5 秒后自己消失。断言：先 Visible=true，等 5.5 秒后 Visible=false。
+            try
+            {
+                Profile tmpD = new Profile();
+                tmpD.Name = "回执自检";
+                foreach (string k in checkedKeys) tmpD.Mods.Add(k);
+                ProfileStore.Save(tmpD);
+                SwitchToProfile("回执自检");
+                Application.DoEvents(); Application.DoEvents();
+                bool on = lblSchemeDiff != null && lblSchemeDiff.Visible;
+                string txt = lblSchemeDiff == null ? "" : lblSchemeDiff.Text;
+                int topInBar = lblSchemeDiff == null ? -1 : lblSchemeDiff.Parent == ctxBar ? lblSchemeDiff.Top : -999;
+                Shot(this, "main-diff-on");
+                for (int i = 0; i < 70; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(100); }   // 7 秒，越过 5 秒窗口
+                bool off = lblSchemeDiff == null || !lblSchemeDiff.Visible;
+                Core.Log("INFO", "SCHEME 回执自检：切完显示=" + on + " 文案「" + txt + "」 条内y=" + topInBar
+                    + " 5.5 秒后隐藏=" + off);
+                Shot(this, "main-diff-off");
+                selectedProfile = "";
+                ProfileStore.Delete("回执自检");
+                SyncSchemeButton();
+                HideSchemeDiff();
+                Application.DoEvents();
+            }
+            catch (Exception exr) { Core.Log("FAIL", "SCHEME 回执自检塌了：" + exr.Message); }
+
             Core.Log("INFO", "MAIN 截图完成");
         }
 
@@ -3838,6 +3875,17 @@ namespace Installer
                 add.Click += delegate { HideSchemeMenu(); SaveProfile(); };
                 pnlScheme.Controls.Add(add);
                 y += 28;
+
+                // 「另存/套用」两颗胶囊删掉后，落盘（写 addonlist）就在这儿：跟另存并排，一样的轻量入口。
+                Label apply = new Label();
+                apply.Text = Lang.S("✔ 把游戏换成这套（写 addonlist）");
+                apply.SetBounds(12, y + 4, pnlScheme.Width - 20, 20);
+                apply.Font = Theme.UISmall;
+                apply.ForeColor = Theme.Ink2;
+                apply.Cursor = Cursors.Hand;
+                apply.Click += delegate { HideSchemeMenu(); ApplyProfile(); };
+                pnlScheme.Controls.Add(apply);
+                y += 28;
             }
             pnlScheme.Height = Math.Min(360, y + 6);
             pnlScheme.ResumeLayout();
@@ -3945,30 +3993,41 @@ namespace Installer
         private void UpdateSchemeDiff()
         {
             if (lblSchemeDiff == null) return;
-            if (string.IsNullOrEmpty(selectedProfile))
-            {
-                lblSchemeDiff.Text = "";
-                lblSchemeDiff.Visible = false;
-                return;
-            }
+            if (string.IsNullOrEmpty(selectedProfile)) { HideSchemeDiff(); return; }
             string name = selectedProfile;
             Profile p = ProfileStore.Load(name);
-            if (p == null) { lblSchemeDiff.Text = ""; lblSchemeDiff.Visible = false; return; }
+            if (p == null) { HideSchemeDiff(); return; }
             HashSet<string> stored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string k in p.Mods) if (Core.ByRel.ContainsKey(k)) stored.Add(k);
             int add = 0, del = 0;
             foreach (string k in stored) if (!checkedKeys.Contains(k)) add++;
             foreach (string k in checkedKeys) if (!stored.Contains(k)) del++;
-            if (add == 0 && del == 0)
+            if (add == 0 && del == 0) { ShowSchemeDiff(Lang.S("与当前勾选一致"), Theme.Ok); return; }
+            ShowSchemeDiff(Lang.F("套用将改 {0} 处：新增 {1} · 移除 {2}", add + del, add, del), Theme.Warn);
+        }
+
+        /// <summary>亮出差异摘要：同一句话不重复计 5 秒，免得后台刷新把它续成常亮。</summary>
+        private void ShowSchemeDiff(string txt, Color c)
+        {
+            if (lblSchemeDiff == null) return;
+            bool wasHidden = !lblSchemeDiff.Visible;
+            bool changed = !string.Equals(lblSchemeDiff.Text, txt);
+            lblSchemeDiff.Text = txt;
+            lblSchemeDiff.ForeColor = c;
+            if (wasHidden) { lblSchemeDiff.Visible = true; if (placeCtxBar != null) placeCtxBar(); }
+            if ((changed || wasHidden) && diffTimer != null) { diffTimer.Stop(); diffTimer.Start(); }
+        }
+
+        private void HideSchemeDiff()
+        {
+            if (lblSchemeDiff == null) return;
+            if (diffTimer != null) diffTimer.Stop();
+            lblSchemeDiff.Text = "";
+            if (lblSchemeDiff.Visible)
             {
-                lblSchemeDiff.Text = Lang.S("与当前勾选一致");
-                lblSchemeDiff.ForeColor = Theme.Ok;
-                lblSchemeDiff.Visible = true;
-                return;
+                lblSchemeDiff.Visible = false;
+                if (placeCtxBar != null) placeCtxBar();
             }
-            lblSchemeDiff.Text = Lang.F("套用将改 {0} 处：新增 {1} · 移除 {2}", add + del, add, del);
-            lblSchemeDiff.ForeColor = Theme.Warn;
-            lblSchemeDiff.Visible = true;
         }
 
         private bool CurrentSelectionDiffersFrom(Profile p)
@@ -4003,21 +4062,7 @@ namespace Installer
         }
 
         /// <summary>底部那排（状态条 / 进度条 / 停止 / 替换此方案）钉在客户区底边，按物理高度算，不信锚点。</summary>
-        /// <summary>上下文条右侧的一个胶囊：自绘，不用子控件（子控件在父面板重绘时会被盖掉半截）。</summary>
-        private void CtxChip(Graphics g, Rectangle r, bool hidden, string text, bool hover)
-        {
-            if (hidden || r.Width <= 0 || string.IsNullOrEmpty(text)) return;
-            using (System.Drawing.Drawing2D.GraphicsPath gp = Theme.Round(r, Theme.R))
-            {
-                using (SolidBrush b = new SolidBrush(hover ? Theme.BtnHover : Theme.SurfaceAlt)) g.FillPath(b, gp);
-                using (Pen pen = new Pen(Theme.Line)) g.DrawPath(pen, gp);
-            }
-            TextRenderer.DrawText(g, text, Theme.UI, r, Theme.Ink2,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter
-                | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-        }
-
-        /// <summary>提示型条目（未识别计数）：不描边、不填底，左侧一个小红点，和右侧两颗动作胶囊分开。</summary>
+        /// <summary>提示型条目（未识别计数）：不描边、不填底，左侧一个小红点，和右侧的动作分开。</summary>
         private void CtxChipLink(Graphics g, Rectangle r, bool hidden, string text, bool hover)
         {
             if (hidden || r.Width <= 0 || string.IsNullOrEmpty(text)) return;
@@ -4035,12 +4080,10 @@ namespace Installer
                 | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
 
-        /// <summary>鼠标落在哪个胶囊里：0 另存 / 1 套用 / 2 未识别 / -1 都不在。</summary>
+        /// <summary>鼠标落在哪个胶囊里：0 未识别 / -1 都不在（另存/套用两颗已删）。</summary>
         private int ChipAt(Point p)
         {
-            if (chipSave.Contains(p)) return 0;
-            if (chipApply.Contains(p)) return 1;
-            if (chipUnmatchOn && chipUnmatch.Contains(p)) return 2;
+            if (chipUnmatchOn && chipUnmatch.Contains(p)) return 0;
             return -1;
         }
 
