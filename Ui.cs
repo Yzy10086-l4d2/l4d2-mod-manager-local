@@ -4454,30 +4454,27 @@ namespace Installer
 
         private bool TestWritable(string dir)
         {
-            // 只测游戏根是不够的：装机要往 left4dead2\addons 和 bin 里写，
-            // 根目录能写、子目录被占用/只读的情况一样会让整次装机写一半。
-            foreach (string sub in new string[] { "", "left4dead2\\addons", "bin" })
+            // 只探我们真正会写的那一个文件：left4dead2\addonlist.txt。
+            // 打开就算过 —— 不写一个字节、不新建、不删除，目录里不留任何东西。
+            // 以前是往游戏根 / bin / addons 各写一个 _write_test_*.tmp 再删：12-03 实测这台机器
+            // 上「删除」被驱动层还原（File.Delete 假成功、文件仍在），跑一次就留 3 个空文件在游戏
+            // 目录里，正好撞「只写三处」的红线。
+            string f = Path.Combine(Path.Combine(dir, "left4dead2"), "addonlist.txt");
+            if (!File.Exists(f)) return true;     // 还没装过 MOD；真写的时候会新建，报错也在那一步说
+            try
             {
-                string d = sub.Length == 0 ? dir : Path.Combine(dir, sub);
-                if (!Directory.Exists(d)) continue;      // 没这个目录（还没装 MOD / 没装平台），不用测
-                // 每次探测用独立的临时名：启动时的后台探测和界面线程可能同时在测同一个目录，
-                // 固定叫 _write_test.tmp 会互删对方正在写的文件 —— 表现是「目录明明能写却报不可写」，
-                // 还可能顺手删掉用户恰好同名的文件。
-                string f = Path.Combine(d, "_write_test_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp");
-                try
+                using (FileStream fs = new FileStream(f, FileMode.Open, FileAccess.ReadWrite,
+                    FileShare.ReadWrite | FileShare.Delete))
                 {
-                    try { File.WriteAllText(f, "x"); }
-                    finally { try { if (File.Exists(f)) File.Delete(f); } catch { } }
                 }
-                catch (Exception ex)
-                {
-                    Core.Log("WARN", "写不进 " + d + "：" + ex.Message);
-                    return false;
-                }
+                return true;
             }
-            return true;
+            catch (Exception ex)
+            {
+                Core.Log("WARN", "写不进 " + f + "：" + ex.Message);
+                return false;
+            }
         }
-
         private static bool GameRunning()
         {
             try
