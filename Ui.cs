@@ -2393,6 +2393,13 @@ namespace Installer
                     for (int i = 0; i < 240 && f.CommentCount <= cmtBefore; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
                     Core.Log("INFO", "GALSHOT 翻页自检：前=" + cmtBefore + " 后=" + f.CommentCount + " | " + f.DetailProbe());
                     Shot(f, "gallery-detail-more");
+                    // 最小窗也看一眼：900x620 下正文/评论/配套有没有挤爆（2026-12-03）
+                    f.ClientSize = Dpi.Sz(900, 620);
+                    Application.DoEvents();
+                    Core.Log("INFO", "GALSHOT 小窗探针 " + f.DetailProbe());
+                    Shot(f, "gallery-real-detail-min");
+                    f.ClientSize = Dpi.Sz(1180, 780);
+                    Application.DoEvents();
                     Core.Log("INFO", "GALSHOT 已截图 gallery-real-detail.png（" + one[0].Title + "）");
                     f.Close();
                 }

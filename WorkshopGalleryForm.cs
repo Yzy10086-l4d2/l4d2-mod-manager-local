@@ -83,6 +83,7 @@ namespace Installer
                 Ttl.ForeColor = Theme.Ink;
                 Ttl.Font = Theme.UISmall;
                 Ttl.Cursor = Cursors.Hand;
+                Ttl.AutoEllipsis = true;
                 Meta.ForeColor = Theme.Ink3;
                 Meta.Font = Theme.UISmall;
                 Act.Soft = true;
@@ -636,7 +637,7 @@ namespace Installer
 
             // 详情页内部：图集（大图在上、缩略条在下）+ 右栏（信息与配套）—— 2026-12-03 用户定的 A + B。
             int dw = detail.ClientSize.Width, dh = detail.ClientSize.Height;
-            int heroBoxH = Math.Min(S(220), Math.Max(S(130), dh - S(360)));
+            int heroBoxH = Math.Min(S(260), Math.Max(S(200), dh * 35 / 100));
             int heroW = Math.Min(dw * 46 / 100, heroBoxH * 16 / 9);
             heroW = Math.Max(S(200), Math.Min(heroW, dw - S(260)));
             picHero.SetBounds(0, 0, heroW, heroBoxH);
@@ -684,9 +685,17 @@ namespace Installer
             depList.Visible = depN > 0;
             lblDepHead.Visible = depN > 0;
             lblDepHead.SetBounds(tx, depTop, tw, S(18));
-            // 配套区高度：先按左图让，至少给 2 行半，最多占窗口 45% —— 不然 2 条配套也只能看见 1 行
-            int depWant = depN > 0 ? depN * S(66) + S(4) : 0;
+            // 合集先算：它占多高直接决定配套还能给多高。
+            // 右栏（配套+合集）比左图（大图+缩略条）高的时候，白占掉的是正文的地 —— 这时把配套压矮、栏内滚。
+            int collN = colls.Count;
+            int collH = collN * S(20);
+            bool collMulti = collN > 1;                                // 只有一个合集就并成一行，不单开标题
+            int depWant = depN > 0 ? depN * S(60) + S(4) : 0;
             int depCap = Math.Max(Math.Max(S(66), leftBottom - depTop - S(22)), Math.Min(S(160), dh * 45 / 100));
+            if (dh < S(560)) depCap = Math.Min(depCap, S(56));    // 矮窗先保正文：配套只露一行，栏内滚
+            int collBlock = collN == 0 ? 0 : (collMulti ? S(28) + collH : S(26));
+            int fitCap = leftBottom - depTop - S(22) - (depN > 0 ? collBlock : 0);
+            if (depN > 0 && fitCap >= S(120) && fitCap < depCap) depCap = fitCap;   // 至少留两整行，半行比看不见更难受
             int depH = depN > 0 ? Math.Min(depWant, depCap) : 0;
             depList.SetBounds(tx, depTop + S(22), tw, Math.Max(0, depH));
             // 行宽跟着栏走：窗口拉伸时行不能还按建行那会儿的宽度摆
@@ -698,27 +707,41 @@ namespace Installer
             }
 
             // 所属合集：右栏最下面一条，一行 20 高（一般 1~2 条）
-            int collN = colls.Count;
             int collTop = depTop + (depN > 0 ? S(22) + depH + S(8) : S(4));
-            lblCollHead.Visible = collN > 0;
+            lblCollHead.Visible = collMulti;
             collList.Visible = collN > 0;
-            int collH = collN * S(20);
             if (collN > 0)
             {
-                lblCollHead.SetBounds(tx, collTop, tw, S(18));
-                collList.SetBounds(tx, collTop + S(20), tw, collH);
+                if (collMulti)
+                {
+                    lblCollHead.SetBounds(tx, collTop, tw, S(18));
+                    collList.SetBounds(tx, collTop + S(20), tw, collH);
+                }
+                else
+                {
+                    collList.SetBounds(tx, collTop + S(2), tw, S(20));
+                }
                 for (int k = 0; k < collList.Controls.Count; k++)
                     collList.Controls[k].SetBounds(0, k * S(20), Math.Max(S(160), tw - S(24)), S(20));
             }
-            int rightBottom = collN > 0 ? collTop + S(20) + collH : depTop + (depN > 0 ? S(22) + depH : 0);
+            int rightBottom = collN == 0 ? depTop + (depN > 0 ? S(22) + depH : 0)
+                : (collMulti ? collTop + S(20) + collH : collTop + S(22));
 
             int descTop = Math.Max(leftBottom, rightBottom) + S(14);
             int btnY = dh - S(34);
             int avail = Math.Max(S(60), btnY - S(10) - descTop);
-            // 有评论时正文让出一块：评论块最多占 46%、最高 260、最低 140；没评论时正文独占
+            // 评论块高度按「真要显示多少字」算，最多占 55%；算完再兜底：
+            // 正文至少 S(90)，评论框装不下「标题 + 一整条」就整块收起 —— 半条评论比没有更难受（12-03 看截图定的）
             bool hasCmt = cmts.Count > 0;
-            int cmtBlock = hasCmt ? Math.Min(S(230), Math.Max(S(130), avail * 42 / 100)) : 0;
-            int descH = hasCmt ? Math.Max(S(60), avail - cmtBlock - S(8)) : avail;
+            int cmtNeed = hasCmt ? CmtNeededHeight(dw - S(28)) : 0;
+            int cmtCap = Math.Max(S(96), avail * 55 / 100);
+            int cmtBlock = hasCmt ? Math.Min(cmtCap, Math.Max(S(96), cmtNeed + S(28))) : 0;
+            if (cmtBlock > 0 && avail - cmtBlock - S(8) < S(90)) cmtBlock = 0;
+            int cmtBoxH = cmtBlock > 0 ? SnapLines(txtCmt, cmtBlock - S(20), S(20)) : 0;
+            if (cmtBlock > 0 && cmtBoxH < S(56)) cmtBlock = 0;
+            hasCmt = cmtBlock > 0;
+            int descH = hasCmt ? avail - cmtBlock - S(8) : avail;
+            descH = SnapLines(txtDesc, descH, S(20));      // 20 = descBox 上下内边距
             descBox.SetBounds(0, descTop, dw, descH);
             lblCmtHead.Visible = hasCmt;
             cmtBox.Visible = hasCmt;
@@ -728,8 +751,9 @@ namespace Installer
                 int cy = descTop + descH + S(8);
                 lblCmtHead.SetBounds(0, cy, Math.Max(S(120), dw - S(116)), S(18));
                 btnCmtMore.SetBounds(Math.Max(0, dw - S(104)), cy - S(2), S(104), S(22));
-                cmtBox.SetBounds(0, cy + S(20), dw, Math.Max(S(50), cmtBlock - S(20)));
+                cmtBox.SetBounds(0, cy + S(20), dw, cmtBoxH);
             }
+
             btnBack.SetBounds(0, btnY, S(88), S(32));
             btnGet.SetBounds(S(96), btnY, S(116), S(32));
             btnDeps.SetBounds(S(220), btnY, S(132), S(32));
@@ -1839,20 +1863,39 @@ namespace Installer
         {
             if (row == null) return;
             row.Width = rowW;
-            row.Height = S(62);
+            row.Height = S(56);                     // 62→56：两行配套省 12px，还不显得空
             row.Margin = new Padding(0, 0, 0, S(4));
-            row.Pic.SetBounds(S(2), S(4), S(92), S(54));
-            row.Ttl.SetBounds(S(102), S(6), Math.Max(S(120), rowW - S(300)), S(18));
-            row.Meta.SetBounds(S(102), S(28), Math.Max(S(120), rowW - S(300)), S(18));
-            row.Act.SetBounds(Math.Max(S(104), rowW - S(96)), S(16), S(88), S(28));
+            row.Pic.SetBounds(S(2), S(4), S(84), S(48));
+            int actW = rowW < S(300) ? S(66) : S(88);            // 窄栏里「已下载」三个字也得站得住
+            row.Ttl.SetBounds(S(96), S(6), Math.Max(S(80), rowW - S(96) - actW - S(14)), S(18));
+            row.Meta.SetBounds(S(96), S(26), Math.Max(S(80), rowW - S(96) - actW - S(14)), S(18));
+            row.Act.SetBounds(Math.Max(S(104), rowW - actW - S(6)), S(13), actW, S(26));
         }
 
         // ---------------------------------------------------------- 下载单个
 
-        /// <summary>
-        /// 把配套 MOD 列成可点的行：点哪条就进哪条的详情页（Steam 工坊也是这个行为）。
-        /// 最多列 4 条，多的折成一行提示；批量下载走「配套 MOD（N）」按钮。
-        /// </summary>
+        /// <summary>框高按整行对齐：不然底部永远露半行字，看着像被裁了。</summary>
+        private static int SnapLines(TextBox tb, int h, int padding)
+        {
+            try
+            {
+                int lh = Math.Max(S(12), TextRenderer.MeasureText("国A", tb.Font).Height);
+                int text = h - padding;
+                if (text > lh) text -= text % lh;
+                return text + padding;
+            }
+            catch { return h; }
+        }
+        /// <summary>评论这块得占多高：按真实文字折行量出来，别拍一个固定比例。</summary>
+        private int CmtNeededHeight(int width)
+        {
+            if (cmts.Count == 0 || txtCmt.Text.Length == 0) return 0;
+            int w = Math.Max(S(160), width);
+            int h;
+            try { h = TextRenderer.MeasureText(txtCmt.Text, txtCmt.Font, new Size(w, 100000), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height; }
+            catch { h = cmts.Count * S(64); }
+            return h + S(20);      // 面板上下内边距
+        }
         /// <summary>评论渲染：作者 · 时间，换行正文，条与条之间空一行。纯文本，不另抓头像（多一次下载，收益不值）。</summary>
         private void RenderComments()
         {
@@ -1936,7 +1979,8 @@ namespace Installer
                 string t = c.Title.Length > 0 ? c.Title : c.Id;
                 if (t.Length > 40) t = t.Substring(0, 39) + "…";
                 Label one = new Label();
-                one.Text = "▸ " + t;
+                // 只有一个合集：把「所属合集：」写在同一条里，省一行标题
+                one.Text = colls.Count == 1 ? Lang.S("所属合集：") + t : "▸ " + t;
                 one.AutoSize = false;
                 one.ForeColor = Theme.Ink2;
                 one.Font = Theme.UISmall;
@@ -1952,8 +1996,8 @@ namespace Installer
                 };
                 collList.Controls.Add(one);
             }
-            lblCollHead.Text = colls.Count == 0 ? "" : Lang.F("所属合集（{0}）", colls.Count);
-            lblCollHead.Visible = colls.Count > 0;
+            lblCollHead.Text = colls.Count > 1 ? Lang.F("所属合集（{0}）", colls.Count) : "";
+            lblCollHead.Visible = colls.Count > 1;
             collList.Visible = colls.Count > 0;
             ApplyLayout();
         }
@@ -2801,7 +2845,7 @@ namespace Installer
                 return "shots=" + shots.Count + " at=" + shotAt + " tag=" + lblShotTag.Text + " deps=" + depItems.Count + " listVisible=" + depList.Visible + " listH=" + depList.Height
                     + " rows=" + depList.Controls.Count + " btnDeps=" + btnDeps.Visible + ":" + btnDeps.Text
                     + " descTop=" + descBox.Top
-                    + " cmt=" + cmts.Count + "/" + cmtTotal + " cmtH=" + cmtBox.Height + " more=" + btnCmtMore.Visible
+                    + " cmt=" + cmts.Count + "/" + cmtTotal + " cmtVis=" + cmtBox.Visible + " cmtH=" + cmtBox.Height + " more=" + btnCmtMore.Visible
                     + " coll=" + colls.Count;
             }
             catch (Exception ex) { return "ERR " + ex.Message; }
