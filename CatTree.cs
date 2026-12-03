@@ -4844,6 +4844,15 @@ namespace Installer
                     steamTh.Start();
                     // 填了 API key 且 API 活、或网页主站活：给足 3.5 秒（首次 TLS + 拉 30 条约 1~2 秒）；
                     // 只有既没 key 且网页刚失败过时才缩短到 200ms。
+                    // 2026-12-04：启动那一下体检还没出结论（SteamProbed=false），下面那条预算只给 1.5 秒
+                    // （刚失败过还只给 0.2 秒）——比 DNS 解析的 6~9 秒短得多，于是「每次开程序必然先报一次连不上」。
+                    // 这里先等体检给个说法（最多 10 秒），拿到结论再按正常预算等，别用猜的把人判死。
+                    int waitedProbe = 0;
+                    while (!WsNet.SteamProbed && waitedProbe < 10000)
+                    {
+                        System.Threading.Thread.Sleep(100);
+                        waitedProbe += 100;
+                    }
                     bool apiAlive = Workshop.HasApiKey && !WsNet.ApiOffline && WsNet.ApiRouteAlive;
                     bool webAlive = WsNet.SteamProbed && WsNet.SteamRouteAlive;
                     // 备选是串行查的：多一条就多一次往返，等待预算跟着放大，否则固定 3.5 秒会把三次查询判成「连不上」
