@@ -2699,10 +2699,23 @@ namespace Installer
                 {
                     string why0 = "";
                     bool ok0 = WsState.IsIntact(st0.File, out why0);
-                    lblState.Text = ok0
-                        ? Lang.S("已校验：文件结构完整") + (st0.Size > 0 ? "（" + Core.Human(st0.Size) + "）" : "") + Lang.S("，不用重新下载。")
-                        : Lang.S("校验没通过：") + why0 + Lang.S("，正在重新下载…");
-                    if (ok0) return;
+                    if (ok0)
+                    {
+                        lblState.Text = Lang.S("已校验：文件结构完整") + (st0.Size > 0 ? "（" + Core.Human(st0.Size) + "）" : "")
+                            + Lang.S("，不用重新下载。");
+                        return;
+                    }
+                    // 2026-12-04 用户定：坏文件先删干净再重下；删不掉就别下，不然会多出一份
+                    string delWhy0 = "";
+                    bool gone0 = false;
+                    try { gone0 = WsNet.DeleteBroken(st0.File, out delWhy0); } catch { gone0 = false; }
+                    if (!gone0)
+                    {
+                        lblState.Text = Lang.S("校验没通过：") + why0 + Lang.S("。这份坏文件删不掉（") + delWhy0
+                            + Lang.S("），先把游戏关掉再点一次。");
+                        return;
+                    }
+                    lblState.Text = Lang.S("校验没通过：") + why0 + Lang.S("，坏文件已删除，正在重新下载…");
                 }
             }
             catch { }

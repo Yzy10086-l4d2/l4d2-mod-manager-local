@@ -164,7 +164,12 @@ namespace Installer
             btnAgain.Primary = true;
             btnAgain.Text = Lang.S("重新下载");
             // 完整时不重下，只报校验结果；缺件/坏包才真去重新下载（文案由 UpdateButtons 跟着状态换）
-            btnAgain.Click += delegate { if (VerifyIntact()) return; Redownload(true); };
+            btnAgain.Click += delegate
+            {
+                // 0 = 完整（什么都不做）；1 = 坏文件已删干净（接着重下）；2 = 删不掉（别下，否则又留一份）
+                if (VerifyIntact() != 1) return;
+                Redownload(false);
+            };
             btnPause.Text = Lang.S("暂停"); btnPause.Soft = true; btnPause.Click += delegate { PauseOrResume(); };
             btnCancel.Text = Lang.S("取消下载"); btnCancel.Soft = true; btnCancel.Click += delegate { CancelTask(); };
             btnLocate.Text = Lang.S("打开文件位置"); btnLocate.Soft = true; btnLocate.Click += delegate { Locate(); };
@@ -830,10 +835,10 @@ namespace Installer
         /// 「检查完整性」：结构完整就只报一句、不重下；缺件或坏包返回 false，交给 Redownload 去修。
         /// 校验本身走 WsState.IsIntact（同一份文件按 路径+大小+时间 缓存，不会每次都重读 119MB 的目录表）。
         /// </summary>
-        private bool VerifyIntact()
+        private int VerifyIntact()
         {
             WsDownload d = Sel();
-            if (d == null) return false;
+            if (d == null) return 2;
             string why = "";
             bool ok = false;
             try { ok = WsState.IsIntact(d.Path, out why); } catch { ok = false; }
@@ -843,11 +848,21 @@ namespace Installer
                 try { sz = new FileInfo(d.Path).Length; } catch { }
                 lblStatus.Text = Lang.S("已校验：结构完整") + (sz > 0 ? "（" + Core.Human(sz) + "）" : "")
                     + Lang.S("，不用重新下载。");
-                return true;
+                return 0;
             }
-            lblStatus.Text = Lang.S("校验没通过：") + (why.Length > 0 ? why : "文件不在")
-                + Lang.S("，正在重新下载…");
-            return false;
+            // 2026-12-04 用户定：不完整的直接删干净再重下，别在原残包旁边再落一份新的
+            string bad = why.Length > 0 ? why : "文件不在";
+            string delWhy = "";
+            bool gone = false;
+            try { gone = WsNet.DeleteBroken(d.Path, out delWhy); } catch { gone = false; }
+            if (!gone)
+            {
+                lblStatus.Text = Lang.S("校验没通过：") + bad + Lang.S("。这份坏文件删不掉（") + delWhy
+                    + Lang.S("），先把游戏关掉再点一次。");
+                return 2;
+            }
+            lblStatus.Text = Lang.S("校验没通过：") + bad + Lang.S("，坏文件已删除，正在重新下载…");
+            return 1;
         }
 
         private void Redownload(bool askOverwrite)

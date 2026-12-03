@@ -1323,6 +1323,31 @@ namespace Installer
             catch { }
         }
 
+        /// <summary>
+        /// 「检查完整性」没过时清场：坏包本体、断点残渣（.part / %TEMP% 分片）、同名封面、gamebanana 的 url 说明一起删。
+        /// 2026-12-04 用户定：坏文件直接删干净再重下，别留一份残包在旁边滚成 (2)(3)。
+        /// 删不掉（被占用 / 没权限）返回 false，调用方不许继续下载，否则又会多出一份。
+        /// </summary>
+        public static bool DeleteBroken(string dest, out string why)
+        {
+            why = "";
+            if (string.IsNullOrEmpty(dest)) { why = "没有文件路径"; return false; }
+            try { CleanPartial(dest); } catch { }
+            try { if (File.Exists(dest)) File.Delete(dest); }
+            catch (Exception ex) { why = ex.Message; return false; }
+            if (File.Exists(dest)) { why = "文件还在"; return false; }
+            string dir = Path.GetDirectoryName(dest);
+            string stem = Path.GetFileNameWithoutExtension(dest);
+            if (!string.IsNullOrEmpty(dir) && !string.IsNullOrEmpty(stem))
+            {
+                foreach (string e in new string[] { ".jpg", ".jpeg", ".png", ".gif" })
+                    DelIfExists(Path.Combine(dir, stem + e));
+            }
+            DelIfExists(dest + ".url.txt");
+            Core.Log("INFO", "WS 校验没过，已删除坏文件：" + Path.GetFileName(dest));
+            return true;
+        }
+
         static long LenOf(string p)
         {
             try { return new FileInfo(p).Length; } catch { return -1; }
@@ -4826,6 +4851,34 @@ namespace Installer
                     Core.Cfg.WorkshopDir = savedWs;
                     try { Directory.Delete(fake, true); } catch { }
                 }
+            }
+
+            // 坏文件清场：截断的 vpk 要判不完整，且 DeleteBroken 要把它和同名封面一起删掉（别留残包）
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "l4d2-selftest-broken");
+                try
+                {
+                    if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                    Directory.CreateDirectory(dir);
+                    string vpk = Path.Combine(dir, "broken.vpk");
+                    byte[] head = new byte[64];
+                    head[0] = 0x34; head[1] = 0x12; head[2] = 0xAA; head[3] = 0x55;   // 正确魔数，后面乱填
+                    File.WriteAllBytes(vpk, head);
+                    File.WriteAllBytes(Path.Combine(dir, "broken.jpg"), new byte[] { 1, 2, 3 });
+                    string whyV;
+                    bool okV = Vpk.VerifyComplete(vpk, out whyV);
+                    string whyD;
+                    bool gone = WsNet.DeleteBroken(vpk, out whyD);
+                    bool clean = gone && !File.Exists(vpk) && !File.Exists(Path.Combine(dir, "broken.jpg"));
+                    if (okV || !clean)
+                    {
+                        bad++;
+                        Core.Log("FAIL", "WS 坏包清场不对：校验=" + okV + " 原因=" + whyV + " 删干净=" + clean + " 删因=" + whyD);
+                    }
+                    else Core.Log("INFO", "WS 坏包清场：截断包判不完整（" + whyV + "），坏包与同名封面都删掉了");
+                    try { Directory.Delete(dir, true); } catch { }
+                }
+                catch (Exception ex) { bad++; Core.Log("FAIL", "WS 坏包清场自检抛异常：" + ex.Message); }
             }
 
             return bad;
