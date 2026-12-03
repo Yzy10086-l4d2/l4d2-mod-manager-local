@@ -59,6 +59,32 @@ namespace Installer
             s = Regex.Replace(s, @"\n{3,}", "\n\n");
             return s.Trim();
         }
+        /// <summary>
+        /// 正文里提到的图片地址（[img]…[/img] 和 &lt;img src=…&gt;），按出现顺序去重，最多 12 条。
+        /// 详情页底部那条缩略带就吃这个 —— 正文本身仍旧只留「［图］」占位，不自绘富文本。
+        /// </summary>
+        public static List<string> Images(string bb)
+        {
+            List<string> got = new List<string>();
+            if (string.IsNullOrEmpty(bb)) return got;
+            MatchCollection m1 = Regex.Matches(bb, @"\[img\]([^\[\]]+)\[/img\]", RegexOptions.IgnoreCase);
+            for (int i = 0; i < m1.Count; i++) AddPic(got, m1[i].Groups[1].Value);
+            MatchCollection m2 = Regex.Matches(bb, @"<img[^>]{0,200}?src\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+            for (int i = 0; i < m2.Count; i++) AddPic(got, m2[i].Groups[1].Value);
+            return got;
+        }
+
+        static void AddPic(List<string> got, string url)
+        {
+            if (string.IsNullOrEmpty(url) || got.Count >= 12) return;
+            string u = url.Trim();
+            if (u.Length < 8) return;
+            if (u.StartsWith("//", StringComparison.Ordinal)) u = "https:" + u;
+            if (!u.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+            for (int i = 0; i < got.Count; i++)
+                if (string.Equals(got[i], u, StringComparison.OrdinalIgnoreCase)) return;
+            got.Add(u);
+        }
 
         /// <summary>正文是不是本来就是中文（中文比英文多就不用翻）。</summary>
         public static bool MostlyChinese(string s)
@@ -552,7 +578,14 @@ namespace Installer
                 using (Image raw = Image.FromStream(ms))
                     return Flatten(raw, raw.Width, raw.Height);
             }
-            catch { return null; }
+            catch
+            {
+                // GDI+ 不认 WebP（工坊有的图就是 webp）：交给系统自带解码器取第一帧，取不到再画占位
+                Bitmap wp = DecodeWpf(data);
+                if (wp == null) return null;
+                try { return Flatten(wp, wp.Width, wp.Height); }
+                finally { wp.Dispose(); }
+            }
         }
 
         /// <summary>
@@ -600,6 +633,38 @@ namespace Installer
         /// 塞进 PictureBox 后动画器会去取帧，取不到就抛 GDI+ 一般性错误（真机复现过两次）。
         /// 用 Graphics 重新画一遍，出来的是干净的 32bpp 单帧图，动画器不会再碰它。
         /// </summary>
+        /// <summary>
+        /// WebP（以及 GDI+ 不认的其它格式）兜底：用系统自带的 WPF 解码器取第一帧，再转回 GDI+ 位图。
+        /// .NET Framework 4 自带 PresentationCore/WindowsBase，不需要额外 dll；系统没装对应解码器
+        /// 就返回 null，调用方照旧画占位色块 —— 不许因此崩。
+        /// </summary>
+        internal static Bitmap DecodeWpf(byte[] data)
+        {
+            if (data == null || data.Length < 64) return null;
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(data))
+                {
+                    System.Windows.Media.Imaging.BitmapFrame frame =
+                        System.Windows.Media.Imaging.BitmapFrame.Create(ms,
+                            System.Windows.Media.Imaging.BitmapCreateOptions.None,
+                            System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                    if (frame == null || frame.PixelWidth <= 0 || frame.PixelHeight <= 0) return null;
+                    System.Windows.Media.Imaging.FormatConvertedBitmap conv =
+                        new System.Windows.Media.Imaging.FormatConvertedBitmap(
+                            frame, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                    int w = conv.PixelWidth, h = conv.PixelHeight;
+                    Bitmap bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    System.Drawing.Imaging.BitmapData bd = bmp.LockBits(new Rectangle(0, 0, w, h),
+                        System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    try { conv.CopyPixels(new System.Windows.Int32Rect(0, 0, w, h), bd.Scan0, bd.Stride * h, bd.Stride); }
+                    finally { bmp.UnlockBits(bd); }
+                    return bmp;
+                }
+            }
+            catch { return null; }
+        }
+
         internal static Bitmap Flatten(Image src, int w, int h)
         {
             Bitmap flat = new Bitmap(Math.Max(1, w), Math.Max(1, h), System.Drawing.Imaging.PixelFormat.Format32bppArgb);

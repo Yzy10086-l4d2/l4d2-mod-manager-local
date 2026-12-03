@@ -2395,6 +2395,8 @@ namespace Installer
                     f.ShowItem(one[0]);
                     // 12-03：图集要多抓一次页面，3 秒不够，放到 9 秒（无头探针专用，不影响开窗速度）
                     for (int i = 0; i < 180; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+                    // 正文图片是后台逐张下的，截图前多等一会儿，否则拍到一片空格子（看不出成没成）
+                    for (int i = 0; i < 60; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
                     Shot(f, "gallery-real-detail");
                     Core.Log("INFO", "GALSHOT 探针 " + f.DetailProbe());
                     // 评论翻页自检：真点一次「看更多评论」，看条数有没有涨（2026-12-03）

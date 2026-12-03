@@ -33,6 +33,8 @@ namespace Installer
         private readonly Label lblState = new Label();
         private readonly TextBox txtDesc = new TextBox();
         private readonly Panel descBox = new Panel();          // 正文的容器：给 TextBox 补内边距 + 一圈细边
+        private readonly Panel descPics = new Panel();         // 正文里 [img] 图片的缩略带（贴在正文框底部）
+        private readonly List<string> descPicUrls = new List<string>();
         private readonly Label lblHeroHint = new Label();      // 大图没加载出来时的说明（空白块看不出是没图还是坏了）
         private readonly FlatButton btnBack = new FlatButton();
         private readonly FlatButton btnOpen = new FlatButton();
@@ -354,7 +356,8 @@ namespace Installer
             txtDesc.WordWrap = true;
             txtDesc.BorderStyle = BorderStyle.None;      // 边和留白交给外面的 descBox
             Theme.Dress(txtDesc);
-            txtDesc.Dock = DockStyle.Fill;
+            // 不再 Dock=Fill：正文框底部要留一条给「正文图片」，位置在 ApplyLayout 里按像素摆
+            txtDesc.Dock = DockStyle.None;
 
             // TextBox 本身没有 Padding，塞进一个带内边距的面板才不至于文字贴边
             descBox.BackColor = Theme.Surface;
@@ -365,6 +368,9 @@ namespace Installer
                     e2.Graphics.DrawRectangle(p, 0, 0, descBox.Width - 1, descBox.Height - 1);
             };
             descBox.Controls.Add(txtDesc);
+            descPics.BackColor = Theme.Surface;
+            descPics.Visible = false;
+            descBox.Controls.Add(descPics);
             detail.Controls.Add(descBox);
 
             // 玩家评论（2026-12-03 用户要的）：正文下面全宽一块，样式和正文一致（同一个面板 + 只读多行框）。
@@ -752,7 +758,8 @@ namespace Installer
             // 正文至少 S(90)，评论框装不下「标题 + 一整条」就整块收起 —— 半条评论比没有更难受（12-03 看截图定的）
             bool hasCmt = cmts.Count > 0;
             int cmtNeed = hasCmt ? CmtNeededHeight(dw - S(28)) : 0;
-            int cmtCap = Math.Max(S(96), avail * 55 / 100);
+            // 正文带图片时评论让一点（55% → 45%）：不然 1180 下正文只剩 120 高，图片条被挤没（12-03）
+            int cmtCap = Math.Max(S(96), avail * (descPicUrls.Count > 0 ? 45 : 55) / 100);
             int cmtBlock = hasCmt ? Math.Min(cmtCap, Math.Max(S(96), cmtNeed + S(28))) : 0;
             if (cmtBlock > 0 && avail - cmtBlock - S(8) < S(90)) cmtBlock = 0;
             int cmtBoxH = cmtBlock > 0 ? SnapLines(txtCmt, cmtBlock - S(20), S(20)) : 0;
@@ -761,6 +768,22 @@ namespace Installer
             int descH = hasCmt ? avail - cmtBlock - S(8) : avail;
             descH = SnapLines(txtDesc, descH, S(20));      // 20 = descBox 上下内边距
             descBox.SetBounds(0, descTop, dw, descH);
+            // 正文图片（2026-12-03）：正文框底部一条缩略带，96x54 一格；正文太矮就不挤它（宁可只读字）。
+            // 点一格用浏览器看原图（GIF 也能动）。
+            int picH = 0;
+            if (descPicUrls.Count > 0 && descH >= S(120)) picH = descH >= S(150) ? S(58) : S(48);
+            int dpadL = S(12), dpadT = S(10), dpadB = S(10);
+            int dinnerW = Math.Max(S(80), dw - dpadL - S(4));
+            int txtH = SnapLines(txtDesc, descH - dpadT - dpadB - (picH > 0 ? picH + S(6) : 0), 0);
+            txtDesc.SetBounds(dpadL, dpadT, dinnerW, Math.Max(S(40), txtH));
+            descPics.Visible = picH > 0;
+            if (picH > 0)
+            {
+                descPics.SetBounds(dpadL, descH - dpadB - picH, dinnerW, picH);
+                int pw0 = picH >= S(58) ? S(96) : S(78), ph0 = picW0H(picH), gap0 = S(6);
+                for (int k = 0; k < descPics.Controls.Count; k++)
+                    descPics.Controls[k].SetBounds(k * (pw0 + gap0), 0, pw0, ph0);
+            }
             lblCmtHead.Visible = hasCmt;
             cmtBox.Visible = hasCmt;
             btnCmtMore.Visible = hasCmt && cmts.Count < cmtTotal;
@@ -1397,6 +1420,7 @@ namespace Installer
             langTouched = false;
             descFail = false;
             detailClean = WsText.Clean(it.Desc);
+            SetDescPics(it.Desc);
             depItems.Clear(); depList.Controls.Clear(); depList.Visible = false; btnDeps.Visible = false;
             lblDepHead.Text = ""; ResetShots();
             // 评论与合集：换条目必须清掉上一条的，否则会看到别人的评论（12-03）
@@ -1535,6 +1559,7 @@ namespace Installer
                         DetailBusy(false);
                         descFail = missed;
                         detailClean = WsText.Clean(it.Desc);      // 短介绍换成全文
+                        SetDescPics(it.Desc);
                         // 全文里带着新的 time_updated：缓存要按它重判一次，别拿旧译文糊上去。
                         // 但如果用户已经自己点过「看原文」，就别替他改回来。
                         detailZh = WsTranslate.ReadCache(it.Id, it.Updated);
@@ -1638,6 +1663,87 @@ namespace Installer
             else
                 txtDesc.Text = WsText.ToDisplay("（这个物品没有写介绍）");
             try { txtDesc.SelectionStart = 0; txtDesc.SelectionLength = 0; } catch { }
+        }
+
+        /// <summary>缩略带高度对应的缩略图高度（58 高带 → 54 图，48 高带 → 44 图）。</summary>
+        private int picW0H(int picH) { return picH >= S(58) ? S(54) : S(44); }
+
+        /// <summary>正文里 [img] 的地址换一批：不超过 8 格，多了也不挤（够看就行）。</summary>
+        private void SetDescPics(string bb)
+        {
+            descPicUrls.Clear();
+            try
+            {
+                List<string> got = WsText.Images(bb);
+                for (int i = 0; i < got.Count && i < 8; i++) descPicUrls.Add(got[i]);
+            }
+            catch { }
+            RebuildDescPics();
+        }
+
+        /// <summary>重建缩略带：先清空旧图（旧 Image 必须 Dispose，不然连点十几个 MOD 就漏图），再逐格异步取图。</summary>
+        private void RebuildDescPics()
+        {
+            descPics.SuspendLayout();
+            for (int i = descPics.Controls.Count - 1; i >= 0; i--)
+            {
+                Control c = descPics.Controls[i];
+                PictureBox pb0 = c as PictureBox;
+                descPics.Controls.RemoveAt(i);
+                if (pb0 != null && pb0.Image != null) { Image im0 = pb0.Image; pb0.Image = null; im0.Dispose(); }
+                c.Dispose();
+            }
+            descPics.ResumeLayout();
+            for (int i = 0; i < descPicUrls.Count; i++) AddDescPic(i);
+            ApplyLayout();
+        }
+
+        private void AddDescPic(int i)
+        {
+            if (i < 0 || i >= descPicUrls.Count) return;
+            string url = descPicUrls[i];
+            string key = (detailItem == null ? "d" : detailItem.Id) + "-dp" + i;
+            PictureBox pb = new PictureBox();
+            pb.SizeMode = PictureBoxSizeMode.Zoom;
+            pb.BackColor = Theme.RowOn;
+            pb.Paint += delegate(object ps, PaintEventArgs pe2)
+            {
+                using (Pen p2 = new Pen(Theme.CardEdge))
+                    pe2.Graphics.DrawRectangle(p2, 0, 0, pb.Width - 1, pb.Height - 1);
+                // 图还没下回来 / 下不回来（比如图床被墙）：画个「图」字，点一下仍能用浏览器看
+                if (pb.Image == null)
+                    TextRenderer.DrawText(pe2.Graphics, Lang.S("图"), Theme.UISmall,
+                        new Rectangle(0, 0, pb.Width, pb.Height), Theme.Ink3,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            };
+            pb.Cursor = Cursors.Hand;
+            pb.SetBounds(i * (S(96) + S(6)), 0, S(96), S(54));
+            string open = url;
+            pb.Click += delegate { try { System.Diagnostics.Process.Start(open); } catch { } };
+            descPics.Controls.Add(pb);
+            Thread th = new Thread(delegate()
+            {
+                Image img = null;
+                try
+                {
+                    bool anim = false;
+                    img = WsThumb.LoadShot(url, key, S(96) * 2, S(54) * 2, false, out anim);
+                }
+                catch { img = null; }
+                if (img == null) Core.Log("WARN", "正文图片没取到（点开用浏览器看）：" + url);
+                if (img == null) return;
+                try
+                {
+                    Ui(delegate()
+                    {
+                        if (pb.IsDisposed) { img.Dispose(); return; }
+                        pb.Image = img;
+                    });
+                }
+                catch { }
+            });
+            th.IsBackground = true;
+            th.Start();
         }
 
         /// <summary>
@@ -2897,7 +3003,7 @@ namespace Installer
                     + " rows=" + depList.Controls.Count + " btnDeps=" + btnDeps.Visible + ":" + btnDeps.Text
                     + " descTop=" + descBox.Top
                     + " cmt=" + cmts.Count + "/" + cmtTotal + " cmtVis=" + cmtBox.Visible + " cmtH=" + cmtBox.Height + " more=" + btnCmtMore.Visible
-                    + " coll=" + colls.Count;
+                    + " coll=" + colls.Count + " dpics=" + descPicUrls.Count + " descH=" + descBox.Height + " picH=" + (descPics.Visible ? descPics.Height : 0);
             }
             catch (Exception ex) { return "ERR " + ex.Message; }
         }
