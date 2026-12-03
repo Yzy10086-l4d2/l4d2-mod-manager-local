@@ -405,7 +405,7 @@ namespace Installer
             {
                 GalleryForm f = new GalleryForm(ui);
                 f.DetailOnly = true;         // 从这张卡开的：详情页的「← 返回」= 关掉它，回前置底座
-                f.Show();
+                f.Show(ui);                  // 归前置底座所有：关掉后焦点自动回来
                 f.ShowItem(it);
             }
             catch (Exception ex) { foot.Text = Lang.S("详情页没打开：") + ex.Message; }

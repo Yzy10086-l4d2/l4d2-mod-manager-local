@@ -1592,7 +1592,7 @@ namespace Installer
                                 MessageBoxButtons.OK, MessageBoxIcon.Information);
                             return;
                         }
-                        OpenWorkshopFor("", item);
+                        OpenDetailWindow(item);
                     });
                 }
                 catch { }
@@ -2410,7 +2410,14 @@ namespace Installer
                     Shot(f, "gallery-real-detail-min");
                     f.ClientSize = Dpi.Sz(1180, 780);
                     Application.DoEvents();
-                    Core.Log("INFO", "GALSHOT 已截图 gallery-real-detail.png（" + one[0].Title + "）");
+                    // 返回逻辑自检（2026-12-03）：详情 → 点配套（压栈）→ 返回应回上一条 → 再返回才回卡片墙
+                    if (f.NavDepForTest())
+                    {
+                        Application.DoEvents();
+                        Core.Log("INFO", "GALSHOT 返回自检① 点开配套后 " + f.BackForTest() + "（期望 栈=0 在=" + id + "）");
+                        Core.Log("INFO", "GALSHOT 返回自检② 再按返回 " + f.BackForTest() + "（期望 在=卡片墙）");
+                    }
+                    else Core.Log("INFO", "GALSHOT 返回自检：这条没有配套，跳过");Core.Log("INFO", "GALSHOT 已截图 gallery-real-detail.png（" + one[0].Title + "）");
                     f.Close();
                 }
                 return 0;
@@ -2579,6 +2586,20 @@ namespace Installer
 
         internal void OpenWorkshopFor(string query) { OpenWorkshopFor(query, null); }
 
+        /// <summary>
+        /// 右键「打开工坊详情页」：单开一个只显示这一条的窗口（返回 = 关闭，回主界面）。
+        /// 原来是把这一条塞进共用的工坊窗口 —— 用户可能正开着画廊在搜别的东西，塞进去等于顶掉他的现场，
+        /// 而且从那里返回只会回卡片墙，回不到主界面（2026-12-03 用户要求返回上一个界面）。
+        /// </summary>
+        internal void OpenDetailWindow(WsItem it)
+        {
+            if (it == null) return;
+            GalleryForm f = new GalleryForm(this);
+            f.DetailOnly = true;
+            f.Show(this);
+            f.ShowItem(it);
+        }
+
         /// <summary>item 不为空就直达它的详情页（推荐区点一张），否则只按搜索词打开。</summary>
         internal void OpenWorkshopFor(string query, WsItem item)
         {
@@ -2729,7 +2750,7 @@ namespace Installer
             {
                 try { if (Workshop.HasApiKey) Workshop.SearchItems("", "trend", 1); } catch { }
             });
-            galleryWindow.Show();
+            galleryWindow.Show(this);      // 有 owner：关掉后焦点自动回主界面，也不会被主界面压到下面
             if (downloads) galleryWindow.ShowDownloads();
         }
 

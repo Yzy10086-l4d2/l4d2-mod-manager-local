@@ -107,6 +107,9 @@ namespace Installer
         private bool fromDowns;                         // 详情页是从「我的下载」点进来的：返回要回那一页
         internal bool DetailOnly;                       // 只当详情页用（前置底座右键开的）：返回 = 关窗口
         private bool skipDetailRestore;                 // 切页时别顺手把上一次的详情拉回来（下面 OpenDetailFromDowns 用）
+        // 详情页一层层点下去的历史（配套 → 它的配套、合集 → 合集里的 MOD、正文链接）。
+        // 返回键 / Esc / 鼠标侧键都按这个栈原路退回，栈空了才回卡片墙或下载页。2026-12-03 用户要求。
+        private readonly List<WsItem> detailStack = new List<WsItem>();
         private CaptionButton capClose;                 // 自绘窗框右上角的 ×（画廊页用）
 
         private bool downsMode;                        // true = 整个窗口切到「我的下载」
@@ -848,6 +851,7 @@ namespace Installer
         internal void ShowItemFrom(string query, WsItem it)
         {
             if (it == null) return;
+            detailStack.Clear();             // 从外面点进来是新的一层，别带着上一次的历史
             if (!string.IsNullOrEmpty(query)) txtQuery.Text = query;
             // 外部来源（GameBanana 等）的条目：直接进详情，不再去敲 Steam 搜索
             if (it.Id.StartsWith("gb", StringComparison.Ordinal) || it.Id.StartsWith("s", StringComparison.Ordinal))
@@ -1233,6 +1237,7 @@ namespace Installer
             it.Id = id;
             it.Title = title == null ? "" : title;
             fromDowns = true;
+            detailStack.Clear();
             skipDetailRestore = true;        // ShowDowns(false) 里那行「把上一次的详情拉回来」会抢先联网，得跳过
             ShowDowns(false);
             skipDetailRestore = false;
@@ -1240,8 +1245,37 @@ namespace Installer
             ShowDetail(it);
         }
 
+        /// <summary>返回键上写什么：栈里还有上一条就是「返回」，否则按这窗口的来路给（关闭 / 我的下载 / 返回）。</summary>
+        private string BackCaption()
+        {
+            if (detailStack.Count > 0) return Lang.S("← 返回");
+            if (DetailOnly) return Lang.S("← 关闭");
+            if (fromDowns) return Lang.S("← 我的下载");
+            return Lang.S("← 返回");
+        }
+
+        /// <summary>
+        /// 详情页里再点一条（配套、合集、正文链接）：先把当前这条压进栈，返回时能回到它。
+        /// 直接调 ShowDetail 就是「换一页」，返回会一步跳回卡片墙 —— 那就是用户说的不合理。
+        /// </summary>
+        private void OpenDetailFrom(WsItem it)
+        {
+            if (it == null) return;
+            if (detail != null && detail.Visible && detailItem != null && detailItem.Id != it.Id)
+                detailStack.Add(detailItem);
+            ShowDetail(it);
+        }
+
         private void ShowGallery()
         {
+            // 栈里还有上面那一层：原路退回那一条，别一步甩回卡片墙
+            if (detailStack.Count > 0)
+            {
+                WsItem prev = detailStack[detailStack.Count - 1];
+                detailStack.RemoveAt(detailStack.Count - 1);
+                ShowDetail(prev);
+                return;
+            }
             // 只显示一条详情的窗口（前置底座右键开的）：没有卡片墙可回，返回就是关掉它，
             // 让焦点回到底下那层（前置底座 / 主界面）。2026-12-02 用户报「返回跑回工坊画廊」。
             if (DetailOnly) { Close(); return; }
@@ -1249,12 +1283,14 @@ namespace Installer
             if (fromDowns)
             {
                 fromDowns = false;
+                detailStack.Clear();
                 detail.Visible = false;
                 detailItem = null;
                 detailToken++;
                 ShowDowns(true);
                 return;
             }
+            detailStack.Clear();
             detail.Visible = false;
             host.Visible = true;
             detailItem = null;
@@ -1302,7 +1338,7 @@ namespace Installer
             if (it == null) return;
             detailItem = it;
             int token = ++detailToken;
-            btnBack.Text = DetailOnly ? Lang.S("← 关闭") : (fromDowns ? Lang.S("← 我的下载") : Lang.S("← 返回"));
+            btnBack.Text = BackCaption();
             host.Visible = false;
             detail.Visible = true;
             detail.BringToFront();
@@ -2007,7 +2043,7 @@ namespace Installer
                     ci.Id = cap.Id;
                     ci.Title = cap.Title;
                     ci.IsCollection = true;
-                    ShowDetail(ci);
+                    OpenDetailFrom(ci);
                 };
                 collList.Controls.Add(one);
             }
@@ -2044,12 +2080,12 @@ namespace Installer
                 }
                 catch { }
                 if (thumb != null) row.Pic.Image = thumb;
-                row.Ttl.Click += delegate { if (row.Item != null) ShowDetail(row.Item); };
-                row.Pic.Click += delegate { if (row.Item != null) ShowDetail(row.Item); };
+                row.Ttl.Click += delegate { if (row.Item != null) OpenDetailFrom(row.Item); };
+                row.Pic.Click += delegate { if (row.Item != null) OpenDetailFrom(row.Item); };
                 row.Act.Click += delegate
                 {
                     if (row.Item == null) return;
-                    ShowDetail(row.Item);          // 先切到它自己的详情，再从那里下（状态/进度都跟得上）
+                    OpenDetailFrom(row.Item);      // 先切到它自己的详情，再从那里下（状态/进度都跟得上）
                     try { DownloadOne(); } catch { }
                 };
                 depRowOf[rq.Id] = row;
@@ -2864,6 +2900,24 @@ namespace Installer
                     + " coll=" + colls.Count;
             }
             catch (Exception ex) { return "ERR " + ex.Message; }
+        }
+
+        /// <summary>自检：把第一条配套当作用户点在标题上（详情 → 详情，应该压栈）。</summary>
+        internal bool NavDepForTest()
+        {
+            if (depItems == null || depItems.Count == 0) return false;
+            OpenDetailFrom(depItems[0]);
+            return true;
+        }
+
+        /// <summary>自检：按一次「返回」，回一句「栈深 + 现在停在哪」。——galdetail 里验原路退回。</summary>
+        internal string BackForTest()
+        {
+            ShowGallery();
+            string where = (detail != null && detail.Visible)
+                ? (detailItem == null ? "详情?" : detailItem.Id)
+                : ((downsPage != null && downsPage.Visible) ? "我的下载" : "卡片墙");
+            return "栈=" + detailStack.Count + " 在=" + where + " 键=" + btnBack.Text;
         }
 
         /// <summary>外部（前置底座卡片双击等）直接开某一条的详情，不经过搜索。</summary>
