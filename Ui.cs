@@ -1267,6 +1267,18 @@ namespace Installer
                 System.Threading.Thread.Sleep(300);
                 Application.DoEvents();
                 ShotCopy(bf, "bases-checked");
+                bf.TestToggle();
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(300);
+                Application.DoEvents();
+                Core.Log("INFO", "BASESTEST 切换后按钮「" + bf.ToggleTextForTest + "」勾了 " + bf.CheckedCountForTest + " 条");
+                ShotCopy(bf, "bases-all");
+                bf.TestToggle();
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(300);
+                Application.DoEvents();
+                Core.Log("INFO", "BASESTEST 再切一次按钮「" + bf.ToggleTextForTest + "」勾了 " + bf.CheckedCountForTest + " 条");
+                ShotCopy(bf, "bases-none");
                 bf.Close();
             }
         }

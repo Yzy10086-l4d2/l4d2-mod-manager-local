@@ -212,7 +212,7 @@ namespace Installer
     {
         private ScrollHost host = new ScrollHost();
         private WsCardGrid grid = new WsCardGrid();
-        private FlatButton btnGet, btnAll, btnClear, btnCheck;
+        private FlatButton btnGet, btnToggle, btnCheck;   // 全选/取消全选合成一颗（2026-12-04 用户要求）
         private Label hint, foot;
         private System.Windows.Forms.Timer tick;
         private MainForm ui;          // 双击开详情要用它当详情页的父窗口
@@ -279,20 +279,14 @@ namespace Installer
             btnGet.Click += delegate { DownloadChecked(); };
             Controls.Add(btnGet);
 
-            btnAll = new FlatButton();
-            btnAll.SetBounds(S(176), ClientSize.Height - S(64), S(150), S(Theme.H));
-            btnAll.Text = "全选没装的";
-            btnAll.Click += delegate { CheckAllMissing(); };
-            Controls.Add(btnAll);
-
-            btnClear = new FlatButton();
-            btnClear.SetBounds(S(336), ClientSize.Height - S(64), S(110), S(Theme.H));
-            btnClear.Text = "清空勾选";
-            btnClear.Click += delegate { grid.CheckedIds.Clear(); grid.Invalidate(); UpdateFoot(); };
-            Controls.Add(btnClear);
+            // 原来两颗（全选没装的 / 清空勾选）合成一颗切换：没全勾就「全选没装的」，已经全勾就「取消全选」。
+            btnToggle = new FlatButton();
+            btnToggle.SetBounds(S(176), ClientSize.Height - S(64), S(150), S(Theme.H));
+            btnToggle.Click += delegate { ToggleAll(); };
+            Controls.Add(btnToggle);
 
             btnCheck = new FlatButton();
-            btnCheck.SetBounds(S(456), ClientSize.Height - S(64), S(120), S(Theme.H));
+            btnCheck.SetBounds(S(336), ClientSize.Height - S(64), S(120), S(Theme.H));
             btnCheck.Text = "检查更新";
             btnCheck.Click += delegate { CheckUpdates(); };
             Controls.Add(btnCheck);
@@ -375,6 +369,37 @@ namespace Installer
             foot.Text = StatLine(checkedN, canN);
             btnGet.Text = canN > 0 ? ("下载勾选的（" + canN + "）") : "下载勾选的";
             btnGet.Enabled = canN > 0;
+            if (btnToggle != null)
+            {
+                int missingN = 0;
+                foreach (BaseItem b in Bases.Known)
+                    if (Bases.StatusOf(b) != "已安装") missingN++;
+                bool all = missingN > 0 && AllMissingChecked();
+                btnToggle.Text = all ? "取消全选" : "全选没装的";
+                btnToggle.Enabled = missingN > 0;
+            }
+        }
+
+        /// <summary>那颗切换按钮的动作：没全勾就全勾上，已经全勾就清空。</summary>
+        private void ToggleAll()
+        {
+            if (AllMissingChecked()) grid.CheckedIds.Clear();
+            else CheckAllMissing();
+            grid.Invalidate();
+            UpdateFoot();
+        }
+
+        /// <summary>没装的这些是不是已经全勾上了（决定那颗切换按钮显示「全选」还是「取消全选」）。</summary>
+        private bool AllMissingChecked()
+        {
+            bool any = false;
+            foreach (BaseItem b in Bases.Known)
+            {
+                if (Bases.StatusOf(b) == "已安装") continue;
+                any = true;
+                if (!grid.CheckedIds.Contains(b.Id)) return false;
+            }
+            return any;
         }
 
         /// <summary>双击卡片：开这一条的工坊详情页（详情没取全就后台补一次再开）。</summary>
@@ -560,6 +585,8 @@ namespace Installer
         }
 
         internal int CheckedCountForTest { get { return grid.CheckedIds.Count; } }
+        internal void TestToggle() { ToggleAll(); }               // 自检用：按一次那颗切换按钮
+        internal string ToggleTextForTest { get { return btnToggle == null ? "" : btnToggle.Text; } }
         internal int ItemCountForTest { get { return grid.Items.Count; } }
 
         /// <summary>自检用：墙上有几条填了封面地址（0 说明工坊数据没回来或被清空）。</summary>
@@ -596,7 +623,7 @@ namespace Installer
             if (btnGet != null)
             {
                 int y = ClientSize.Height - S(72);
-                btnGet.Top = y; btnAll.Top = y; btnClear.Top = y; btnCheck.Top = y;
+                btnGet.Top = y; btnToggle.Top = y; btnCheck.Top = y;
             }
         }
 
