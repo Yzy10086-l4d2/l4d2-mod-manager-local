@@ -7754,8 +7754,8 @@ namespace Installer
         private bool skeleton;
         private int hover = -1;
         private readonly Timer shimmer = new Timer();     // 骨架屏扫光：30ms 一动
-        private int shimmerX = -1;                        // 这一轮扫到千分比几；<0 = 这一拍在歇
-        private int shimmerStart;                         // 这一轮扫光的起点（Environment.TickCount）
+        private int shimmerMs = -1;                       // 骨架已经挂了多久（毫秒）；<0 = 不扫
+        private int shimmerStart;                         // 骨架挂上的时刻（Environment.TickCount）
         // 缩略图到了不要"啪"地出现：按卡片顺序错开 35ms 依次淡入（2026-12-01 用户要求）
         private readonly Dictionary<string, DateTime> fadeAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly Timer fadeTimer = new Timer();
@@ -7792,16 +7792,14 @@ namespace Installer
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Surface;
-            // 2026-12-04 按动效配方收口：一次扫过 1.6 秒、扫完歇 2.6 秒（合计 4.2 秒一轮）。
-            // 以前是「每帧推 36px + 按单卡宽度取模」，一张卡 0.13 秒闪一遍，快得像故障灯。
+            // 2026-12-04（用户定）：扫光一直扫到内容出来为止，中间不再「扫一次歇 2.6 秒」——
+            // 以前静下来那段看着像动画提前结束，其实还在加载。节奏仍是 1.6 秒一遍，每张卡按序号
+            // 顺延 90ms 起步（Theme 里算），这里只负责报「挂了多久」。
             shimmer.Interval = 33;
             shimmer.Tick += delegate
             {
-                int cycle = 4200, sweep = 1600;                //  Standards：一次扫过 1.2~1.8s、间隔 2~4s
                 int t0 = unchecked(Environment.TickCount - shimmerStart);
-                if (t0 < 0) t0 = 0;
-                int ph = t0 % cycle;
-                shimmerX = ph >= sweep ? -1 : (int)((long)1000 * ph / sweep);   // -1 = 歇着不画光
+                shimmerMs = t0 < 0 ? 0 : t0;
                 Invalidate();
             };
         }
@@ -7815,7 +7813,7 @@ namespace Installer
             skeleton = true; hover = -1; emptyText = ""; emptyHint = "";
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
             pics.Clear(); items.Clear(); fadeAt.Clear();
-            shimmerX = -1;
+            shimmerMs = -1;
             shimmerStart = Environment.TickCount;
             if (!shimmer.Enabled) shimmer.Start();
             Invalidate();
@@ -7932,7 +7930,7 @@ namespace Installer
                 // 系统关了动画（或用户勾了减少动效）就不扫光，直接画一帧静态骨架
                 if (Theme.MotionEnabled)
                 {
-                    if (!shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
+                    if (!shimmer.Enabled) { shimmerMs = 0; shimmerStart = Environment.TickCount; shimmer.Start(); }
                 }
                 else if (shimmer.Enabled) shimmer.Stop();
                 // 2026-12-04：加载中不再只画第 0 张 —— 整页卡片一次列出来，每张按序号错开相位自己扫光
@@ -7940,7 +7938,7 @@ namespace Installer
                 for (int i = 0; i < capSk; i++)
                 {
                     Theme.PaintCardSkeleton(g, CardRect(i), i, CH,
-                        Theme.MotionEnabled ? shimmerX : -1);
+                        Theme.MotionEnabled ? shimmerMs : -1);
                 }
                 return;
             }
@@ -7956,8 +7954,8 @@ namespace Installer
                 if (ri != null && !string.IsNullOrEmpty(ri.Preview) && (i >= pics.Count || pics[i] == null))
                 {
                     bool sweep = Theme.MotionEnabled;               // 关掉动效时骨架不扫光，也不留定时器空转
-                    if (sweep && !shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
-                    Theme.PaintCardSkeleton(g, r, i, CH, sweep ? shimmerX : -1);   // 和画廊同一份骨架画法（错峰在画法里按 idx 走）
+                    if (sweep && !shimmer.Enabled) { shimmerMs = 0; shimmerStart = Environment.TickCount; shimmer.Start(); }
+                    Theme.PaintCardSkeleton(g, r, i, CH, sweep ? shimmerMs : -1);   // 和画廊同一份骨架画法（起步顺延在画法里按 idx 走）
                     needShimmer = sweep;
                     continue;
                 }

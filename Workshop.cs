@@ -211,8 +211,8 @@ namespace Installer
                     {
                         HttpWebRequest req = (HttpWebRequest)WebRequest.Create("https://" + f + "/");
                         req.Method = "GET";
-                        req.Timeout = 3000;
-                        req.ReadWriteTimeout = 3000;
+                        req.Timeout = 6000;      // DNS 解析 6~9 秒，前置域名探测别比解析还短
+                        req.ReadWriteTimeout = 6000;
                         try { req.Proxy = null; } catch { }
                         using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { }
                         lock (gate) { frontChosen = f; }
@@ -359,7 +359,7 @@ namespace Installer
             // 直连一旦确认走不通就记住十分钟，后续请求直接走前置，不再每次都先陪直连白等一轮超时。
             if (CanFrontHost(host) && DirectBlocked(host) && SystemProxy() == null)
             {
-                byte[] fb = TryGetFronted(url, ua, Math.Min(timeoutMs, 6000), FrontDomain, null);
+                byte[] fb = TryGetFronted(url, ua, Math.Min(timeoutMs, 9000), FrontDomain, null);   // DNS 慢，前置也放宽到 9 秒
                 if (fb != null) { MarkOnline(host); return fb; }
             }
 
@@ -372,7 +372,7 @@ namespace Installer
             if (pref != NetRoute.Unknown)
             {
                 Stopwatch sw = Stopwatch.StartNew();
-                b = TryTransport(url, ua, cap, pref);
+                b = TryTransport(url, ua, pref == NetRoute.Dns ? Math.Max(cap, DnsTierMs) : cap, pref);
                 sw.Stop();
                 if (b != null)
                 {
@@ -407,7 +407,7 @@ namespace Installer
             if (b == null && !triedDns && host != null)
             {
                 Stopwatch sw = Stopwatch.StartNew();
-                b = TryTransport(url, ua, cap, NetRoute.Dns);
+                b = TryTransport(url, ua, Math.Max(cap, DnsTierMs), NetRoute.Dns);
                 sw.Stop();
                 if (b != null) { MarkOnline(host); LearnRoute(host, NetRoute.Dns, (int)sw.ElapsedMilliseconds); RememberGood(host, NetRoute.Dns); try { Core.Log("INFO", "工坊：走 Akamai 前置/公共 DNS 连上了 (" + host + ")"); } catch { } return b; }
             }
@@ -1628,7 +1628,10 @@ namespace Installer
 
         // ---------------- 阶梯重试 / 离线态 / 系统代理 / 公共 DNS ----------------
 
-        const int TierMs = 2500;                    // 单档上限：三档合计 7.5 秒就要收手，别让人干等
+        const int TierMs = 2500;                    // 直连/代理单档上限：这两档快，2.5 秒不通就是不通
+        // 2026-12-04：公共 DNS 解析一次实测 6~9 秒，原来的 2.5 秒档位等于「DNS 还没解析完就被砍」，
+        // 所以 DNS 这一档单独给 9 秒（其余档位不动，失败了也不至于让人干等太久）。
+        const int DnsTierMs = 9000;
         static DateTime offlineUntil = DateTime.MinValue;
 
         public static bool IsOffline { get { lock (gate) { return DateTime.Now < offlineUntil; } } }
