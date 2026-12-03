@@ -3532,25 +3532,54 @@ namespace Installer
         /// </summary>
         static readonly Dictionary<string, List<WsItem>> reqCache = new Dictionary<string, List<WsItem>>(StringComparer.Ordinal);
 
-        /// <summary>抓详情页：WsNet 的优选 IP 偶尔连不上，这里再退一次最朴素的请求。</summary>
+        // 详情页一份页面同时喂四件事：图集、配套、评论、所属合集。之前图集和配套各抓一次页面，
+        // 一份页面 15 万字符，白跑一趟网络。这里按 id|ctp 记下来，本进程内复用；攒太多就整袋倒掉。
+        static readonly Dictionary<string, string> pageCache = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>抓详情页：WsNet 的优选 IP 偶尔连不上，这里再退一次最朴素的请求。
+        /// ctp 大于 1 是评论翻页（Steam 给评论第 N 页写的是 &ctp=N，正文/侧栏不变）。</summary>
         static string FetchItemPage(string id)
         {
+            return FetchItemPage(id, 1);
+        }
+
+        static string FetchItemPage(string id, int ctp)
+        {
+            int page = ctp < 1 ? 1 : ctp;
+            string key = id + "|" + page;
+            lock (pageCache)
+            {
+                string hit;
+                if (pageCache.TryGetValue(key, out hit) && !string.IsNullOrEmpty(hit)) return hit;
+            }
             string url = "https://steamcommunity.com/sharedfiles/filedetails/?id=" + id;
+            if (page > 1) url += "&ctp=" + page;
             string h = null;
             try { h = WsNet.GetString(url, Ua, 20000); } catch { }
-            if (!string.IsNullOrEmpty(h) && h.Length > 200) return h;
-            try
+            if (string.IsNullOrEmpty(h) || h.Length <= 200)
             {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-                req.UserAgent = Ua;
-                req.Timeout = 20000;
-                req.ReadWriteTimeout = 20000;
-                using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
-                using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
-                    return sr.ReadToEnd();
+                try
+                {
+                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                    req.UserAgent = Ua;
+                    req.Timeout = 20000;
+                    req.ReadWriteTimeout = 20000;
+                    using (HttpWebResponse r = (HttpWebResponse)req.GetResponse())
+                    using (StreamReader sr = new StreamReader(r.GetResponseStream(), Encoding.UTF8))
+                        h = sr.ReadToEnd();
+                }
+                catch { h = null; }
             }
-            catch { return null; }
+            if (!string.IsNullOrEmpty(h) && h.Length > 200)
+            {
+                lock (pageCache)
+                {
+                    if (pageCache.Count > 24) pageCache.Clear();
+                    pageCache[key] = h;
+                }
+            }
+            return h;
         }
 
         public static List<WsItem> RequiredItems(string id)
@@ -3656,6 +3685,129 @@ namespace Installer
             try { Core.Log("INFO", "图集 " + id + "：页 " + (html == null ? 0 : html.Length) + " 字，截图 " + list.Count + " 格"); } catch { }
             lock (shotCache) shotCache[id] = list;
             return list;
+        }
+
+        /// <summary>一条玩家评论。时间和 Steam 页面上的 data-timestamp 一致（unix 秒），显示时转本地时区。</summary>
+        public sealed class WsComment
+        {
+            public string Id = "";
+            public string Author = "";
+            public string Avatar = "";
+            public string Text = "";
+            public long Time;
+        }
+
+        /// <summary>所属合集：Steam 页面把「这件东西被收进了哪些合集」写在 m_parentsDetails 里。</summary>
+        public sealed class WsColl
+        {
+            public string Id = "";
+            public string Title = "";
+            public string Url { get { return "https://steamcommunity.com/sharedfiles/filedetails/?id=" + Id; } }
+        }
+
+        static readonly Regex RxCommentText = new Regex("<div class=\"commentthread_comment_text\"[^>]*id=\"comment_content_(\\d+)\"[^>]*>([\\s\\S]{0,6000}?)(?=<div class=\"comment_footer_ctn\")", RegexOptions.IgnoreCase);
+        static readonly Regex RxCommentTotal = new Regex("\"commentthreadid\":\"\\d+\",\"total_count\":(\\d+)");
+        static readonly Regex RxCommentAuthor = new Regex("<bdi>([\\s\\S]{1,80}?)</bdi>");
+        static readonly Regex RxCommentAvatar = new Regex("<img src=\"(https://avatars[^\"]+)\"");
+
+        /// <summary>
+        /// 玩家评论（2026-12-03 用户要的）：
+        /// 走不了 comment/PublishedFile_Public/render 那个接口（实测固定回「This profile is private.」），
+        /// 但工坊详情页本身就把前 10 条评论渲染在 HTML 里，翻页用 &ctp=N 换一页（ctp=2 起数字就不同了，实测过）。
+        /// 一页 10 条、一份页面 15 万字符，所以只在用户点「看更多」时才继续抓下一页。
+        /// </summary>
+        public static List<WsComment> Comments(string id, int page, out int total)
+        {
+            total = 0;
+            List<WsComment> list = new List<WsComment>();
+            if (string.IsNullOrEmpty(id)) return list;
+            if (WsNet.IsOffline || (WsNet.SteamProbed && !WsNet.SteamRouteAlive)) return list;
+            int pg = page < 1 ? 1 : page;
+            string html = null;
+            for (int attempt = 0; attempt < 2 && string.IsNullOrEmpty(html); attempt++)
+            {
+                if (attempt > 0) { try { System.Threading.Thread.Sleep(250); } catch { } }
+                try { html = FetchItemPage(id, pg); } catch { }
+            }
+            if (string.IsNullOrEmpty(html)) return list;
+            Match mt = RxCommentTotal.Match(html);
+            if (mt.Success) int.TryParse(mt.Groups[1].Value, out total);
+            MatchCollection ms = RxCommentText.Matches(html);
+            int prev = 0;
+            for (int i = 0; i < ms.Count; i++)
+            {
+                Match m = ms[i];
+                // 作者/头像/时间在正文前面那段里，取最近的一次（页面开头还有别处的 <bdi>）
+                // 作者/头像/时间只在正文前面那 1~2 千字里：从 prev 起截 8000 会截到页面开头，
+                // 第一条评论的作者就丢了（12-03 真机看到「（匿名）」）。按「往前 8000」截。
+                int headFrom = Math.Max(prev, m.Index - 8000);
+                string head = m.Index > headFrom ? html.Substring(headFrom, m.Index - headFrom) : "";
+                WsComment c = new WsComment();
+                c.Id = m.Groups[1].Value;
+                Match a = LastMatch(RxCommentAuthor, head);
+                if (a.Success) c.Author = CleanHtml(a.Groups[1].Value);
+                Match av = LastMatch(RxCommentAvatar, head);
+                if (av.Success) c.Avatar = av.Groups[1].Value;
+                Match ts = LastMatch(new Regex("data-timestamp=\"(\\d+)\""), head);
+                if (ts.Success) long.TryParse(ts.Groups[1].Value, out c.Time);
+                c.Text = PlainComment(m.Groups[2].Value);
+                if (c.Author.Length == 0 && c.Text.Length == 0) continue;
+                list.Add(c);
+                prev = m.Index + m.Length;
+            }
+            try { Core.Log("INFO", "评论 " + id + " 第" + pg + "页：抓到 " + list.Count + " 条 / 共 " + total + " 条"); } catch { }
+            return list;
+        }
+
+        /// <summary>所属合集：页面里没有「反查接口」，但这件东西被收进哪个合集，页面自己写着。</summary>
+        public static List<WsColl> Collections(string id)
+        {
+            List<WsColl> list = new List<WsColl>();
+            if (string.IsNullOrEmpty(id)) return list;
+            if (WsNet.IsOffline || (WsNet.SteamProbed && !WsNet.SteamRouteAlive)) return list;
+            string html = null;
+            try { html = FetchItemPage(id); } catch { }
+            if (string.IsNullOrEmpty(html)) return list;
+            int at = html.IndexOf("m_parentsDetails", StringComparison.Ordinal);
+            if (at < 0) return list;
+            int end = html.IndexOf(']', at);
+            if (end < at) end = Math.Min(html.Length, at + 6000);
+            string seg = html.Substring(at, end - at).Replace("\\\"", "\"").Replace("\\\\", "\\");
+            MatchCollection ms = Regex.Matches(seg, "\"publishedfileid\":\"(\\d+)\"[\\s\\S]{0,4000}?\"title\":\"([^\"]*)\"");
+            Dictionary<string, bool> seen = new Dictionary<string, bool>(StringComparer.Ordinal);
+            for (int i = 0; i < ms.Count && list.Count < 8; i++)
+            {
+                string cid = ms[i].Groups[1].Value;
+                if (cid.Length == 0 || cid == id || seen.ContainsKey(cid)) continue;
+                seen[cid] = true;
+                WsColl c = new WsColl();
+                c.Id = cid;
+                c.Title = CleanHtml(ms[i].Groups[2].Value);
+                list.Add(c);
+            }
+            try { Core.Log("INFO", "合集 " + id + "：" + list.Count + " 个"); } catch { }
+            return list;
+        }
+
+        static Match LastMatch(Regex rx, string s)
+        {
+            Match found = Match.Empty;
+            if (string.IsNullOrEmpty(s)) return found;
+            MatchCollection ms = rx.Matches(s);
+            if (ms.Count > 0) found = ms[ms.Count - 1];
+            return found;
+        }
+
+        /// <summary>评论文本：保留换行、去标签、解实体。和 CleanHtml 的区别是不能把段落拍成一行。</summary>
+        static string PlainComment(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            string t = Regex.Replace(s, "<br\\s*/?>", "\n", RegexOptions.IgnoreCase);
+            t = Regex.Replace(t, "<[^>]+>", "");
+            t = System.Net.WebUtility.HtmlDecode(t);
+            t = Regex.Replace(t, "[ \t]+", " ");
+            t = Regex.Replace(t, "\n{3,}", "\n\n");
+            return t.Trim();
         }
 
         static string CleanHtml(string s)

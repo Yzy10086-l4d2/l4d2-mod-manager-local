@@ -2387,6 +2387,12 @@ namespace Installer
                     for (int i = 0; i < 180; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
                     Shot(f, "gallery-real-detail");
                     Core.Log("INFO", "GALSHOT 探针 " + f.DetailProbe());
+                    // 评论翻页自检：真点一次「看更多评论」，看条数有没有涨（2026-12-03）
+                    int cmtBefore = f.CommentCount;
+                    f.MoreCommentsForTest();
+                    for (int i = 0; i < 240 && f.CommentCount <= cmtBefore; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+                    Core.Log("INFO", "GALSHOT 翻页自检：前=" + cmtBefore + " 后=" + f.CommentCount + " | " + f.DetailProbe());
+                    Shot(f, "gallery-detail-more");
                     Core.Log("INFO", "GALSHOT 已截图 gallery-real-detail.png（" + one[0].Title + "）");
                     f.Close();
                 }

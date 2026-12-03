@@ -46,6 +46,17 @@ namespace Installer
         private readonly Label lblShotIdx = new Label();        // 「3 / 24」
         private readonly Label lblShotTag = new Label();        // 角标：动图 / 视频
         private readonly Label lblDepHead = new Label();        // 「配套 MOD（6）」
+        private readonly Panel cmtBox = new Panel();            // 评论容器（和正文一个外观：面板 + 只读多行框）
+        private readonly TextBox txtCmt = new TextBox();
+        private readonly Label lblCmtHead = new Label();        // 「玩家评论（320），已显示 10 条」
+        private readonly FlatButton btnCmtMore = new FlatButton();   // 看更多评论
+        private List<Workshop.WsComment> cmts = new List<Workshop.WsComment>();
+        private int cmtPage;
+        private int cmtTotal;
+        private volatile bool cmtBusy;
+        private readonly Label lblCollHead = new Label();        // 「所属合集（1）」
+        private readonly FlowLayoutPanel collList = new FlowLayoutPanel();
+        private List<Workshop.WsColl> colls = new List<Workshop.WsColl>();
         private List<Workshop.WsShot> shots = new List<Workshop.WsShot>();   // 第 0 格永远是这个 MOD 自己的主图
         private int shotAt;
         private int shotFirst;                                  // 缩略条开窗的起点
@@ -343,6 +354,54 @@ namespace Installer
             descBox.Controls.Add(txtDesc);
             detail.Controls.Add(descBox);
 
+            // 玩家评论（2026-12-03 用户要的）：正文下面全宽一块，样式和正文一致（同一个面板 + 只读多行框）。
+            // 不自动翻页：一页 10 条、一页 HTML 15 万字符，只在用户点「看更多评论」时才继续抓。
+            txtCmt.Multiline = true;
+            txtCmt.ReadOnly = true;
+            txtCmt.ScrollBars = ScrollBars.Vertical;
+            txtCmt.WordWrap = true;
+            txtCmt.BorderStyle = BorderStyle.None;      // 边和留白交给外面的 cmtBox
+            Theme.Dress(txtCmt);
+            txtCmt.Dock = DockStyle.Fill;
+            cmtBox.BackColor = Theme.Surface;
+            cmtBox.Padding = new Padding(S(12), S(10), S(4), S(10));
+            cmtBox.Paint += delegate(object s2, PaintEventArgs e2)
+            {
+                using (Pen p = new Pen(Theme.CardEdge))
+                    e2.Graphics.DrawRectangle(p, 0, 0, cmtBox.Width - 1, cmtBox.Height - 1);
+            };
+            cmtBox.Controls.Add(txtCmt);
+            cmtBox.Visible = false;
+            detail.Controls.Add(cmtBox);
+
+            lblCmtHead.AutoSize = false;
+            lblCmtHead.ForeColor = Theme.Ink2;
+            lblCmtHead.Font = Theme.UISmall;
+            lblCmtHead.Visible = false;
+            detail.Controls.Add(lblCmtHead);
+
+            btnCmtMore.Text = Lang.S("看更多评论");
+            btnCmtMore.Soft = true;
+            btnCmtMore.Font = Theme.UISmall;
+            btnCmtMore.Visible = false;
+            btnCmtMore.Click += delegate { LoadMoreComments(); };
+            detail.Controls.Add(btnCmtMore);
+
+            // 所属合集（2026-12-03）：Steam 没有「反查属于哪些合集」的接口，但工坊页面自己写着，
+            // 一般 1~2 条，点一条进那个合集的详情页（和配套那栏一样的路子）
+            lblCollHead.AutoSize = false;
+            lblCollHead.ForeColor = Theme.Ink2;
+            lblCollHead.Font = Theme.UISmall;
+            lblCollHead.Visible = false;
+            detail.Controls.Add(lblCollHead);
+
+            collList.FlowDirection = FlowDirection.TopDown;
+            collList.WrapContents = false;
+            collList.AutoScroll = false;
+            collList.Visible = false;
+            collList.BackColor = Color.Transparent;
+            detail.Controls.Add(collList);
+
             btnBack.Text = Lang.S("← 返回");
             btnBack.Click += delegate { ShowGallery(); };
             detail.Controls.Add(btnBack);
@@ -638,9 +697,39 @@ namespace Installer
                 if (one != null) LayoutDepRow(one, rowW2);
             }
 
-            int descTop = Math.Max(leftBottom, depTop + S(22) + depH) + S(14);
+            // 所属合集：右栏最下面一条，一行 20 高（一般 1~2 条）
+            int collN = colls.Count;
+            int collTop = depTop + (depN > 0 ? S(22) + depH + S(8) : S(4));
+            lblCollHead.Visible = collN > 0;
+            collList.Visible = collN > 0;
+            int collH = collN * S(20);
+            if (collN > 0)
+            {
+                lblCollHead.SetBounds(tx, collTop, tw, S(18));
+                collList.SetBounds(tx, collTop + S(20), tw, collH);
+                for (int k = 0; k < collList.Controls.Count; k++)
+                    collList.Controls[k].SetBounds(0, k * S(20), Math.Max(S(160), tw - S(24)), S(20));
+            }
+            int rightBottom = collN > 0 ? collTop + S(20) + collH : depTop + (depN > 0 ? S(22) + depH : 0);
+
+            int descTop = Math.Max(leftBottom, rightBottom) + S(14);
             int btnY = dh - S(34);
-            descBox.SetBounds(0, descTop, dw, Math.Max(S(60), btnY - S(10) - descTop));
+            int avail = Math.Max(S(60), btnY - S(10) - descTop);
+            // 有评论时正文让出一块：评论块最多占 46%、最高 260、最低 140；没评论时正文独占
+            bool hasCmt = cmts.Count > 0;
+            int cmtBlock = hasCmt ? Math.Min(S(230), Math.Max(S(130), avail * 42 / 100)) : 0;
+            int descH = hasCmt ? Math.Max(S(60), avail - cmtBlock - S(8)) : avail;
+            descBox.SetBounds(0, descTop, dw, descH);
+            lblCmtHead.Visible = hasCmt;
+            cmtBox.Visible = hasCmt;
+            btnCmtMore.Visible = hasCmt && cmts.Count < cmtTotal;
+            if (hasCmt)
+            {
+                int cy = descTop + descH + S(8);
+                lblCmtHead.SetBounds(0, cy, Math.Max(S(120), dw - S(116)), S(18));
+                btnCmtMore.SetBounds(Math.Max(0, dw - S(104)), cy - S(2), S(104), S(22));
+                cmtBox.SetBounds(0, cy + S(20), dw, Math.Max(S(50), cmtBlock - S(20)));
+            }
             btnBack.SetBounds(0, btnY, S(88), S(32));
             btnGet.SetBounds(S(96), btnY, S(116), S(32));
             btnDeps.SetBounds(S(220), btnY, S(132), S(32));
@@ -1234,7 +1323,13 @@ namespace Installer
             descFail = false;
             detailClean = WsText.Clean(it.Desc);
             depItems.Clear(); depList.Controls.Clear(); depList.Visible = false; btnDeps.Visible = false;
-            lblDepHead.Text = ""; ResetShots(); ApplyLayout();
+            lblDepHead.Text = ""; ResetShots();
+            // 评论与合集：换条目必须清掉上一条的，否则会看到别人的评论（12-03）
+            cmts.Clear(); cmtPage = 0; cmtTotal = 0; cmtBusy = false;
+            txtCmt.Text = ""; lblCmtHead.Text = ""; cmtBox.Visible = false;
+            btnCmtMore.Visible = false; btnCmtMore.Text = Lang.S("看更多评论"); btnCmtMore.Enabled = true;
+            colls.Clear(); collList.Controls.Clear(); collList.Visible = false; lblCollHead.Visible = false;
+            ApplyLayout();
             detailZh = WsTranslate.ReadCache(it.Id, it.Updated);
             showZh = detailZh != null && detailZh.Length > 0;
             RenderDesc();
@@ -1314,6 +1409,31 @@ namespace Installer
                         if (cids != null && cids.Count > 0) kids = Workshop.Fetch(cids);
                     }
                     catch { }
+                }
+                // 评论与所属合集：和配套共用同一份页面（FetchItemPage 有页缓存，这三件事只花一次请求）
+                List<Workshop.WsComment> cm1 = null;
+                int cmTotal1 = 0;
+                if (!it.IsCollection) { try { cm1 = Workshop.Comments(it.Id, 1, out cmTotal1); } catch { } }
+                List<Workshop.WsColl> cols1 = null;
+                try { cols1 = Workshop.Collections(it.Id); } catch { }
+                if (cm1 != null || (cols1 != null && cols1.Count > 0))
+                {
+                    List<Workshop.WsComment> capCm = cm1;
+                    List<Workshop.WsColl> capCol = cols1;
+                    int capTot = cmTotal1;
+                    Ui(delegate()
+                    {
+                        if (token != detailToken) return;     // 换条目了，别把上一条的评论贴过来
+                        if (capCol != null) { colls = capCol; ApplyColls(); }
+                        if (capCm != null)
+                        {
+                            cmts = capCm;
+                            cmtPage = 1;
+                            cmtTotal = capTot > 0 ? capTot : capCm.Count;
+                            if (cmtTotal < cmts.Count) cmtTotal = cmts.Count;
+                            RenderComments();
+                        }
+                    });
                 }
                 if (!it.DetailsLoaded && !it.IsCollection)
                 {
@@ -1733,6 +1853,111 @@ namespace Installer
         /// 把配套 MOD 列成可点的行：点哪条就进哪条的详情页（Steam 工坊也是这个行为）。
         /// 最多列 4 条，多的折成一行提示；批量下载走「配套 MOD（N）」按钮。
         /// </summary>
+        /// <summary>评论渲染：作者 · 时间，换行正文，条与条之间空一行。纯文本，不另抓头像（多一次下载，收益不值）。</summary>
+        private void RenderComments()
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            for (int i = 0; i < cmts.Count; i++)
+            {
+                Workshop.WsComment c = cmts[i];
+                sb.Append(c.Author.Length > 0 ? c.Author : "（匿名）");
+                if (c.Time > 0) sb.Append("　·　").Append(CmtTime(c.Time));
+                sb.AppendLine();
+                sb.AppendLine(c.Text.Length > 0 ? c.Text : "（这条没有文字）");
+                sb.AppendLine();
+            }
+            txtCmt.Text = sb.ToString();
+            try { txtCmt.SelectionStart = 0; txtCmt.SelectionLength = 0; } catch { }
+            if (cmtTotal > cmts.Count && cmts.Count > 0)
+                lblCmtHead.Text = Lang.F("玩家评论（{0}），已显示 {1} 条", cmtTotal, cmts.Count);
+            else
+                lblCmtHead.Text = Lang.F("玩家评论（{0}）", cmts.Count);
+            ApplyLayout();
+        }
+
+        /// <summary>Steam 给的 data-timestamp 是 unix 秒，按本机时区显示。</summary>
+        private static string CmtTime(long t)
+        {
+            try
+            {
+                DateTime u = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(t).ToLocalTime();
+                return u.ToString("yyyy-MM-dd HH:mm");
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>看更多：下一页走 &ctp=N，后台抓，回来按 token 判断是不是还是同一件东西。</summary>
+        private void LoadMoreComments()
+        {
+            if (cmtBusy || detailItem == null) return;
+            WsItem it = detailItem;
+            int token = detailToken;
+            int next = cmtPage + 1;
+            cmtBusy = true;
+            btnCmtMore.Text = Lang.S("加载中…");
+            btnCmtMore.Enabled = false;
+            Thread th = new Thread(delegate()
+            {
+                List<Workshop.WsComment> more = null;
+                int total = 0;
+                try { more = Workshop.Comments(it.Id, next, out total); } catch { }
+                Ui(delegate()
+                {
+                    cmtBusy = false;
+                    btnCmtMore.Text = Lang.S("看更多评论");
+                    btnCmtMore.Enabled = true;
+                    if (token != detailToken) return;
+                    if (more != null && more.Count > 0)
+                    {
+                        cmtPage = next;
+                        cmts.AddRange(more);
+                        if (total > 0) cmtTotal = total;
+                        RenderComments();
+                    }
+                    else
+                    {
+                        // 没有更多了（或这一页没抓到）：把按钮收起来，别让人一直点
+                        cmtTotal = cmts.Count;
+                        RenderComments();
+                    }
+                });
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        /// <summary>右栏的所属合集：一行一个，点了进那个合集（和配套行一样，不弹浏览器）。</summary>
+        private void ApplyColls()
+        {
+            collList.Controls.Clear();
+            for (int i = 0; i < colls.Count; i++)
+            {
+                Workshop.WsColl c = colls[i];
+                string t = c.Title.Length > 0 ? c.Title : c.Id;
+                if (t.Length > 40) t = t.Substring(0, 39) + "…";
+                Label one = new Label();
+                one.Text = "▸ " + t;
+                one.AutoSize = false;
+                one.ForeColor = Theme.Ink2;
+                one.Font = Theme.UISmall;
+                one.Cursor = Cursors.Hand;
+                Workshop.WsColl cap = c;
+                one.Click += delegate
+                {
+                    WsItem ci = new WsItem();
+                    ci.Id = cap.Id;
+                    ci.Title = cap.Title;
+                    ci.IsCollection = true;
+                    ShowDetail(ci);
+                };
+                collList.Controls.Add(one);
+            }
+            lblCollHead.Text = colls.Count == 0 ? "" : Lang.F("所属合集（{0}）", colls.Count);
+            lblCollHead.Visible = colls.Count > 0;
+            collList.Visible = colls.Count > 0;
+            ApplyLayout();
+        }
+
         private void RebuildDepList()
         {
             depList.Controls.Clear();
@@ -2575,7 +2800,9 @@ namespace Installer
             {
                 return "shots=" + shots.Count + " at=" + shotAt + " tag=" + lblShotTag.Text + " deps=" + depItems.Count + " listVisible=" + depList.Visible + " listH=" + depList.Height
                     + " rows=" + depList.Controls.Count + " btnDeps=" + btnDeps.Visible + ":" + btnDeps.Text
-                    + " descTop=" + descBox.Top;
+                    + " descTop=" + descBox.Top
+                    + " cmt=" + cmts.Count + "/" + cmtTotal + " cmtH=" + cmtBox.Height + " more=" + btnCmtMore.Visible
+                    + " coll=" + colls.Count;
             }
             catch (Exception ex) { return "ERR " + ex.Message; }
         }
@@ -2587,6 +2814,9 @@ namespace Installer
             ShowDetail(it);
         }
 
+        /// <summary>自检用：评论现在有几条、以及点一次「看更多评论」（--galdetail 里验翻页）。</summary>
+        internal int CommentCount { get { return cmts.Count; } }
+        internal void MoreCommentsForTest() { LoadMoreComments(); }
         internal void ShowDetailForTest(int index)
         {
             IList<WsItem> all = grid.Items;
