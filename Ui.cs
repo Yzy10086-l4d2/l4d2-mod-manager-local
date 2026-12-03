@@ -173,7 +173,10 @@ namespace Installer
         private OverviewForm overviewWindow;        // 方案总览的独立窗口
         private FlatButton btnScheme;               // 方案按钮（替代系统下拉）
         private Panel pnlScheme;                    // 方案弹层：每套一行，带覆盖数 / 正在用 / 有改动
-        private System.Windows.Forms.Timer schemeWatch;   // 点空白处自动收起弹层（Panel 拿不到全局鼠标，轮询一次按下状态最省事）
+        private System.Windows.Forms.Timer schemeWatch;
+        private System.Windows.Forms.Timer schemeHover;   // 弹层里 × 的显隐：轮询鼠标位置（MouseLeave 会抢在点击前把 × 藏掉）
+        private readonly List<Panel> schemeDelRows = new List<Panel>();
+        private readonly List<Label> schemeDelBtns = new List<Label>();   // 点空白处自动收起弹层（Panel 拿不到全局鼠标，轮询一次按下状态最省事）
         private string titleBase = "";             // 窗口标题原文（有新版时在后面挂一句）
         private string pendingRoot;                 // 扫库期间用户选的新目录，扫完接着切
         // 扫库心跳：扫库期间每 5 秒往日志报一声、状态栏刷新一次秒数。
@@ -2135,8 +2138,41 @@ namespace Installer
                                 if (lb != null && lb.Text == "×") { lb.Visible = true; lb.ForeColor = Theme.Warn; }
                             }
                     }
+                    // 换成真判断：只把第一行当成「鼠标停在这一行」来画，其它行照旧藏着
+                    if (schemeDelRows.Count > 0)
+                    {
+                        Rectangle rrA = schemeDelRows[0].RectangleToScreen(schemeDelRows[0].ClientRectangle);
+                        UpdateSchemeHoverAt(new Point(rrA.Left + 30, rrA.Top + rrA.Height / 2));
+                    }
                     Application.DoEvents();
                     Shot(this, "main-scheme-hover");
+                    // 悬停可点自检（2026-12-03 用户反馈「完全点不了」）：
+                    // 直接喂屏幕坐标给判断函数，不依赖真实鼠标（无头会话里 Cursor.Position 可能动不了）
+                    try
+                    {
+                        if (schemeDelRows.Count > 0 && schemeDelBtns.Count > 0)
+                        {
+                            Panel rw0 = schemeDelRows[0];
+                            Label lx0 = schemeDelBtns[0];
+                            Rectangle rr0 = rw0.RectangleToScreen(rw0.ClientRectangle);
+                            Rectangle xr0 = lx0.RectangleToScreen(lx0.ClientRectangle);
+                            Point keep = Cursor.Position;
+                            Cursor.Position = new Point(rr0.Left + 30, rr0.Top + rr0.Height / 2);
+                            bool moved = Cursor.Position == new Point(rr0.Left + 30, rr0.Top + rr0.Height / 2);
+                            UpdateSchemeHoverAt(new Point(rr0.Left + 30, rr0.Top + rr0.Height / 2));
+                            bool onRow = lx0.Visible;
+                            UpdateSchemeHoverAt(new Point(xr0.Left + xr0.Width / 2, xr0.Top + xr0.Height / 2));
+                            bool onX = lx0.Visible;
+                            bool amber = lx0.ForeColor == Theme.Warn;
+                            bool hitX = xr0.Contains(new Point(xr0.Left + xr0.Width / 2, xr0.Top + xr0.Height / 2));
+                            UpdateSchemeHoverAt(new Point(rr0.Left - 40, rr0.Top - 40));
+                            bool offRow = lx0.Visible;
+                            Cursor.Position = keep;
+                            Core.Log("INFO", "SCHEME 悬停自检：行上亮=" + onRow + " 挪到×仍亮=" + onX + " 琥珀=" + amber + " 行外藏=" + (!offRow) + " 真鼠标可动=" + moved);
+                        }
+                    }
+                    catch (Exception exh) { Core.Log("FAIL", "SCHEME 悬停自检塌了：" + exh.Message); }
+
                     // 删除自检（无头也能跑）：造一个临时方案 → 走真删除路径 → 校验顶部回退、文件消失、列表重建
                     try
                     {
@@ -3603,18 +3639,51 @@ namespace Installer
                 };
             }
             schemeWatch.Start();
+            if (schemeHover == null)
+            {
+                schemeHover = new System.Windows.Forms.Timer();
+                schemeHover.Interval = 120;
+                schemeHover.Tick += delegate
+                {
+                    if (pnlScheme == null || !pnlScheme.Visible) { schemeHover.Stop(); return; }
+                    UpdateSchemeHoverAt(Cursor.Position);
+                };
+            }
+            schemeHover.Start();
         }
 
         private void HideSchemeMenu()
         {
             if (pnlScheme != null) pnlScheme.Visible = false;
             if (schemeWatch != null) schemeWatch.Stop();
+            if (schemeHover != null) schemeHover.Stop();
+        }
+
+        /// <summary>
+        /// 按屏幕坐标决定每个 × 亮不亮：指针还在这行里就亮，停在 × 本身转琥珀色。
+        /// 单独抽出来是为了能脱离真实鼠标验证（无头会话里 Cursor.Position 不一定动得了）。
+        /// </summary>
+        private void UpdateSchemeHoverAt(Point screenPt)
+        {
+            int n = Math.Min(schemeDelRows.Count, schemeDelBtns.Count);
+            for (int i = 0; i < n; i++)
+            {
+                Panel rw = schemeDelRows[i];
+                Label lb = schemeDelBtns[i];
+                if (rw == null || lb == null) continue;
+                bool inRow = rw.RectangleToScreen(rw.ClientRectangle).Contains(screenPt);
+                bool onX = lb.RectangleToScreen(lb.ClientRectangle).Contains(screenPt);
+                if (lb.Visible != inRow) lb.Visible = inRow;
+                Color want = onX ? Theme.Warn : Theme.Ink2;
+                if (lb.ForeColor != want) lb.ForeColor = want;
+            }
         }
 
         private void BuildSchemeMenu()
         {
             pnlScheme.SuspendLayout();
             pnlScheme.Controls.Clear();
+            schemeDelRows.Clear(); schemeDelBtns.Clear();
             List<string> ps = ProfileStore.ListProfiles();
             int total = treeView == null ? 0 : treeView.Slots.Count;
             int y = 6;
@@ -3663,27 +3732,28 @@ namespace Installer
                     SwitchToProfile(captured);
                 };
                 row.Click += pick; nm.Click += pick; mt.Click += pick;
-                // 删除这套方案（2026-12-03 用户要的）：× 平时不显示，鼠标移到这一行才浮出来，
-                // 悬停变琥珀色；点了先问一句。只删本地记录，游戏里的 addonlist 一动不动。
+                // 删除这套方案（2026-12-03 用户要的）：× 平时不显示，鼠标停在这一行才浮出来，
+                // 停在 × 上变琥珀色；点了先问一句。只删本地记录，游戏里的 addonlist 一动不动。
+                // 显隐不能挂在 MouseEnter/Leave 上 —— 鼠标从行内挪到 × 上时行的 MouseLeave 会先触发，
+                // × 刚要碰就消失（用户 2026-12-03 反馈「完全点不了」），改成下面那个 120ms 轮询。
                 Label del = new Label();
                 del.Text = "×";
-                del.SetBounds(row.Width - 26, 8, 20, 20);
+                del.SetBounds(row.Width - 28, 7, 24, 22);
                 del.Font = Theme.UIBold;
-                del.ForeColor = Theme.Ink3;
+                del.ForeColor = Theme.Ink2;
                 del.BackColor = Color.Transparent;
                 del.TextAlign = ContentAlignment.MiddleCenter;
                 del.Cursor = Cursors.Hand;
                 del.Visible = false;
                 del.Click += delegate { DeleteProfile(captured); };
-                EventHandler showDel = delegate { if (!del.Visible) { del.Visible = true; del.ForeColor = Theme.Ink2; } };
-                EventHandler hideDel = delegate { del.Visible = false; del.ForeColor = Theme.Ink3; };
-                row.MouseEnter += showDel; nm.MouseEnter += showDel; mt.MouseEnter += showDel;
-                row.MouseLeave += hideDel; nm.MouseLeave += hideDel; mt.MouseLeave += hideDel;
-                del.MouseEnter += delegate { del.ForeColor = Theme.Warn; };     // 悬停：琥珀，跟契约里的警示色走
-                del.MouseLeave += delegate { del.ForeColor = Theme.Ink2; };
                 row.Controls.Add(del);
-
-
+                schemeDelRows.Add(row);
+                schemeDelBtns.Add(del);
+                // 一进这行就把 × 亮出来（不等 120ms 轮询），只是隐藏交给轮询，避免 MouseLeave 抢先
+                EventHandler peek = delegate { UpdateSchemeHoverAt(Cursor.Position); };
+                row.MouseEnter += peek;
+                nm.MouseEnter += peek;
+                mt.MouseEnter += peek;
                 row.Controls.Add(nm);
                 row.Controls.Add(mt);
                 pnlScheme.Controls.Add(row);
