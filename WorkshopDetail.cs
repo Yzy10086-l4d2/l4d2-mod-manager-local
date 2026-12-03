@@ -449,6 +449,7 @@ namespace Installer
     internal static class WsThumb
     {
         const string Ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) L4D2Setup/2.52";
+        static readonly List<Stream> keepStreams = new List<Stream>();   // 动图的流要活到进程结束，关了动画就停
 
         public static string CacheDir { get { return Path.Combine(Core.LogDir, "workshop-img"); } }
 
@@ -481,6 +482,77 @@ namespace Installer
                 File.WriteAllBytes(CachePath(id), data);
             }
             catch { }
+        }
+
+        /// <summary>
+        /// 图集里的一格（2026-12-03）：按地址取图、按 key 单独缓存，跟封面缓存分开存，别互相覆盖。
+        /// GIF 单独处理 —— PictureBox 只有拿到文件路径才会逐帧播，内存里那份 Image 是死的第一帧，
+        /// 所以动图落到临时目录再用 Image.FromFile 打开。
+        /// </summary>
+        internal static Image LoadShot(string url, string key, int maxW, int maxH, bool allowAnim, out bool isAnim)
+        {
+            isAnim = false;
+            if (string.IsNullOrEmpty(url) || maxW <= 0 || maxH <= 0) return null;
+            byte[] data = null;
+            string p = Path.Combine(CacheDir, "shot-" + WsText.SafeId(key) + ".bin");
+            try
+            {
+                if (File.Exists(p))
+                {
+                    try { data = File.ReadAllBytes(p); }
+                    catch { data = null; }
+                }
+                if (data == null || data.Length < 64)
+                {
+                    data = WsNet.GetBytes(Workshop.ThumbUrl(url, maxW, maxH), Ua, 15000);
+                    if (data == null || data.Length < 64) return null;
+                    try
+                    {
+                        Directory.CreateDirectory(CacheDir);
+                        File.WriteAllBytes(p, data);
+                    }
+                    catch { }
+                }
+            }
+            catch { return null; }
+
+            bool gif = data.Length > 6 && data[0] == 0x47 && data[1] == 0x49 && data[2] == 0x46;
+            if (gif && allowAnim)
+            {
+                // 动图只能在内存里播：流必须一直开着，关掉动画就死；
+                // 也不能落成文件让别处覆盖 —— 之前用 Image.FromFile，第二次写同名文件时
+                // 旧图还在播，PictureBox 一画就抛 GDI+ 一般性错误（2026-12-03 真机复现）。
+                // 只认真正多帧的：单帧 GIF 走下面的静态路，省一个动画定时器。
+                try
+                {
+                    MemoryStream ms = new MemoryStream(data);
+                    Image g = Image.FromStream(ms);
+                    int frames = 0;
+                    try { frames = g.GetFrameCount(System.Drawing.Imaging.FrameDimension.Time); }
+                    catch { frames = 0; }
+                    if (frames > 1)
+                    {
+                        lock (keepStreams) keepStreams.Add(ms);
+                        isAnim = true;
+                        return g;
+                    }
+                    g.Dispose();
+                    ms.Dispose();
+                    isAnim = false;
+                }
+                catch { isAnim = false; }
+            }
+            else if (gif)
+            {
+                isAnim = true;               // 缩略条用：角标要认得出这是动图，但只画第一帧
+            }
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(data))
+                using (Image raw = Image.FromStream(ms))
+                    return Flatten(raw, raw.Width, raw.Height);
+            }
+            catch { return null; }
         }
 
         /// <summary>
@@ -520,6 +592,40 @@ namespace Installer
                 Core.Log("INFO", "图片缓存超上限，清掉 " + n + " 张 / " + Core.Human(freed));
             }
             catch { }
+        }
+
+        /// <summary>
+        /// 把任意 Image 压成一张真正的单帧位图（2026-12-03）。
+        /// 起因：工坊主图经常是动图 GIF，new Bitmap(动图, w, h) 出来的位图仍带多帧信息，
+        /// 塞进 PictureBox 后动画器会去取帧，取不到就抛 GDI+ 一般性错误（真机复现过两次）。
+        /// 用 Graphics 重新画一遍，出来的是干净的 32bpp 单帧图，动画器不会再碰它。
+        /// </summary>
+        internal static Bitmap Flatten(Image src, int w, int h)
+        {
+            Bitmap flat = new Bitmap(Math.Max(1, w), Math.Max(1, h), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            if (src == null) return flat;
+            using (Graphics g = Graphics.FromImage(flat))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(src, 0, 0, flat.Width, flat.Height);
+            }
+            return flat;
+        }
+
+        /// <summary>缓存里这张是不是动图（GIF 且真的多帧）。只读本地文件，不联网。</summary>
+        internal static bool IsAnimCached(string id)
+        {
+            byte[] b = RawOf(id);
+            if (b == null || b.Length < 6) return false;
+            if (!(b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46)) return false;
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(b))
+                using (Image im = Image.FromStream(ms))
+                    return im.GetFrameCount(System.Drawing.Imaging.FrameDimension.Time) > 1;
+            }
+            catch { return false; }
         }
 
         public static Image Load(string url, string id, int maxW, int maxH)
@@ -605,7 +711,7 @@ namespace Installer
                     if (k > 1) k = 1;
                     int w = Math.Max(1, (int)(raw.Width * k));
                     int h = Math.Max(1, (int)(raw.Height * k));
-                    return new Bitmap(raw, w, h);
+                    return Flatten(raw, w, h);       // 动图 GIF 也必须压成单帧，否则 PictureBox 会崩
                 }
             }
             catch (Exception ex)

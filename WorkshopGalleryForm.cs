@@ -40,6 +40,19 @@ namespace Installer
         private List<WsItem> depItems = new List<WsItem>();          // 配套 MOD / 合集子项
         private bool depIsCollection;                                // 这一栏是"合集子项"而不是"配套"
         private readonly FlowLayoutPanel depList = new FlowLayoutPanel();  // 每条可点：进它自己的详情页
+        private readonly FlowLayoutPanel shotBar = new FlowLayoutPanel();   // 大图下面的缩略条（2026-12-03 图集）
+        private readonly FlatButton btnShotPrev = new FlatButton();
+        private readonly FlatButton btnShotNext = new FlatButton();
+        private readonly Label lblShotIdx = new Label();        // 「3 / 24」
+        private readonly Label lblShotTag = new Label();        // 角标：动图 / 视频
+        private readonly Label lblDepHead = new Label();        // 「配套 MOD（6）」
+        private List<Workshop.WsShot> shots = new List<Workshop.WsShot>();   // 第 0 格永远是这个 MOD 自己的主图
+        private int shotAt;
+        private int shotFirst;                                  // 缩略条开窗的起点
+        private bool heroAnim;
+        private int thumbFilledFrom = -1;                       // 缩略图已填到哪一段，避免重复下载
+        private int thumbFilledCount = 0;                                  // 大图上现在是动图：它不能 Dispose（动画器还挂着）
+
         private readonly Dictionary<string, DepRow> depRowOf = new Dictionary<string, DepRow>(StringComparer.Ordinal);   // 配套 id → 那一行（刷状态用）
 
         /// <summary>配套清单的一行：缩略图 + 名称 + 状态 + 动作按钮（照 Steam 的 Required items 排版）。</summary>
@@ -346,10 +359,57 @@ namespace Installer
 
             depList.FlowDirection = FlowDirection.TopDown;
             depList.WrapContents = false;
-            depList.AutoScroll = false;
+            depList.AutoScroll = true;      // 配套超过可用高度就在栏内滚（12-03：不再砍到 4 条）
             depList.Visible = false;
             depList.BackColor = Color.Transparent;
-            detail.Controls.Add(depList);
+            detail.Controls.Add(depList);            // 图集（2026-12-03）：大图下面一条缩略图，点左右箭头或点缩略图换图。
+            // 主图 + 截图 + 视频（YouTube）都走这一条；只有一张图时整条不占位。
+            shotBar.FlowDirection = FlowDirection.LeftToRight;
+            shotBar.WrapContents = false;
+            shotBar.AutoScroll = false;   // 原生滚动条是白的，深色界面上像贴纸，改成开窗（见 ApplyLayout）
+            shotBar.Visible = false;
+            shotBar.BackColor = Color.Transparent;
+            detail.Controls.Add(shotBar);
+
+            btnShotPrev.Text = "‹";
+            btnShotPrev.Soft = true;
+            btnShotPrev.Visible = false;
+            btnShotPrev.Click += delegate { SetShot(shotAt - 1); };
+            detail.Controls.Add(btnShotPrev);
+
+            btnShotNext.Text = "›";
+            btnShotNext.Soft = true;
+            btnShotNext.Visible = false;
+            btnShotNext.Click += delegate { SetShot(shotAt + 1); };
+            detail.Controls.Add(btnShotNext);
+
+            lblShotIdx.ForeColor = Theme.Ink3;
+            lblShotIdx.Font = Theme.UISmall;
+            lblShotIdx.BackColor = Color.Transparent;
+            lblShotIdx.TextAlign = ContentAlignment.MiddleCenter;
+            lblShotIdx.Visible = false;
+            detail.Controls.Add(lblShotIdx);
+
+            lblShotTag.ForeColor = Theme.Ink;
+            lblShotTag.Font = Theme.UISmall;
+            lblShotTag.BackColor = Theme.Chip;
+            lblShotTag.TextAlign = ContentAlignment.MiddleCenter;
+            lblShotTag.Visible = false;
+            detail.Controls.Add(lblShotTag);
+            lblShotTag.BringToFront();
+
+            lblDepHead.ForeColor = Theme.Ink3;
+            lblDepHead.Font = Theme.UISmall;
+            lblDepHead.BackColor = Color.Transparent;
+            lblDepHead.Visible = false;
+            detail.Controls.Add(lblDepHead);
+
+            // 点大图 = 在浏览器里看原图/视频（动图和视频只能这么看，单 exe 不带解码器）
+            picHero.Cursor = Cursors.Hand;
+            picHero.Click += delegate { OpenShotInBrowser(); };
+            lblHeroHint.Cursor = Cursors.Hand;
+            lblHeroHint.Click += delegate { OpenShotInBrowser(); };
+
 
             btnOpen.Text = Lang.S("在浏览器打开");
             btnOpen.Plain = true;      // 三档视觉重量：下载实心 / 这一颗和「配套」描边 / 喜爱与译文只做幽灵
@@ -515,36 +575,72 @@ namespace Installer
             btnPrevPage.SetBounds(W - m - S(84) - S(8) - S(18) - S(6) - S(48) - S(8) - S(74) - S(6) - S(74), by, S(74), S(30));
             lblStatus.SetBounds(m, by + S(6), Math.Max(S(130), btnPrevPage.Left - S(8) - m), S(18));
 
-            // 详情页内部
-            // 2026-11-24：大图从「通栏 16:9 横幅」改成左图右信息的两栏 ——
-            // 1080 宽下通栏图有 300px 高、把标题和说明全挤到下面，看着像网页 banner 不像详情页。
-            // 现在图占左边不到一半，标题/订阅数/大小/分类/状态/进度就贴在它右边，正文从图下方开始。
+            // 详情页内部：图集（大图在上、缩略条在下）+ 右栏（信息与配套）—— 2026-12-03 用户定的 A + B。
             int dw = detail.ClientSize.Width, dh = detail.ClientSize.Height;
-            int heroBoxH = Math.Min(S(240), Math.Max(S(140), dh - S(320)));
+            int heroBoxH = Math.Min(S(220), Math.Max(S(130), dh - S(360)));
             int heroW = Math.Min(dw * 46 / 100, heroBoxH * 16 / 9);
             heroW = Math.Max(S(200), Math.Min(heroW, dw - S(260)));
             picHero.SetBounds(0, 0, heroW, heroBoxH);
             lblHeroHint.SetBounds(0, 0, picHero.ClientSize.Width, picHero.ClientSize.Height);   // 子控件坐标：相对 picHero
+
+            // 缩略条：放不下就「开窗」—— 只摆当前能站下的几张，靠左右箭头走。
+            // 不用 AutoScroll：WinForms 的原生滚动条是白的，在深色界面上像一块贴纸（12-03 真机看到）。
+            bool hasShots = shots.Count > 1;
+            btnShotPrev.Visible = hasShots; btnShotNext.Visible = hasShots; lblShotIdx.Visible = hasShots;
+            shotBar.Visible = hasShots;
+            int navY = heroBoxH + S(6);
+            btnShotPrev.SetBounds(0, navY, S(24), S(22));
+            btnShotNext.SetBounds(Math.Max(0, heroW - S(24)), navY, S(24), S(22));
+            lblShotIdx.SetBounds(S(30), navY + S(3), Math.Max(S(60), heroW - S(60)), S(18));
+            int stripY = hasShots ? navY + S(24) : heroBoxH;
+            int stripH = hasShots ? S(44) : 0;
+            shotBar.SetBounds(0, stripY, heroW, stripH);
+            int cap = hasShots ? Math.Max(1, heroW / S(74)) : 0;      // 一格 68 宽 + 6 间隙
+            if (hasShots)
+            {
+                if (shotAt < shotFirst) shotFirst = shotAt;
+                if (shotAt > shotFirst + cap - 1) shotFirst = shotAt - cap + 1;
+                if (shotFirst < 0) shotFirst = 0;
+                if (shotFirst > shots.Count - cap) shotFirst = Math.Max(0, shots.Count - cap);
+                for (int k = 0; k < shotBar.Controls.Count; k++)
+                    shotBar.Controls[k].Visible = (k >= shotFirst && k < shotFirst + cap);
+                EnsureThumbFill(shotFirst, cap);
+            }
+            lblShotTag.SetBounds(Math.Max(0, heroW - S(58)), Math.Max(0, heroBoxH - S(26)), S(52), S(20));   // 贴在大图右下
+            lblShotTag.Visible = hasShots && lblShotTag.Text.Length > 0;
+            // 右栏：标题/信息 + 配套。信息不再垂直居中 —— 下面的缩略条占了空间，居中会把标题漂到大图中间
             int tx = heroW + S(18);
             int tw = Math.Max(S(200), dw - tx);
-            // 信息块在大图右侧垂直居中：贴顶会在大图下半截旁边留一大片空
-            int infoH = S(128);
-            int ty = Math.Max(S(4), (heroBoxH - infoH) / 2);
-            lblTitle.SetBounds(tx, ty, tw, S(52));
-            lblMeta.SetBounds(tx, ty + S(56), tw, S(18));
-            lblTags.SetBounds(tx, ty + S(76), tw, S(18));
-            lblState.SetBounds(tx, ty + S(96), tw, S(18));
-            barLoad.SetBounds(tx, ty + S(116), tw, S(7));
-            int descTop = Math.Max(heroBoxH, ty + S(128)) + S(14);
-            int btnY = dh - S(34);
-            // 配套/合集清单：每条一行、可点进详情；有它时正文整体下移，别互相压。
-            // 高度按条目数算，不看 Visible —— 列表是数据回来后才置 Visible，那时布局早跑过了。
+            int ty = S(2);
+            lblTitle.SetBounds(tx, ty, tw, S(46));
+            lblMeta.SetBounds(tx, ty + S(50), tw, S(18));
+            lblTags.SetBounds(tx, ty + S(70), tw, S(18));
+            lblState.SetBounds(tx, ty + S(92), tw, S(18));
+            barLoad.SetBounds(tx, ty + S(114), tw, S(7));
+
+            // 配套/合集：占右栏剩下的高度，条数多了栏内滚（原来砍 4 条，用户说「有些可能不止 4 个」）
+            int leftBottom = stripY + stripH;
+            int depTop = ty + S(124);
             int depN = depItems.Count;
             depList.Visible = depN > 0;
-            int depH = depN > 0 ? Math.Min(S(118), (Math.Min(depN, 4) + (depN > 4 ? 1 : 0)) * S(23)) : 0;
-            depList.SetBounds(0, descTop, dw, Math.Max(0, depH));
-            int bodyTop = descTop + (depH > 0 ? depH + S(6) : 0);
-            descBox.SetBounds(0, bodyTop, dw, Math.Max(S(60), btnY - S(10) - bodyTop));
+            lblDepHead.Visible = depN > 0;
+            lblDepHead.SetBounds(tx, depTop, tw, S(18));
+            // 配套区高度：先按左图让，至少给 2 行半，最多占窗口 45% —— 不然 2 条配套也只能看见 1 行
+            int depWant = depN > 0 ? depN * S(66) + S(4) : 0;
+            int depCap = Math.Max(Math.Max(S(66), leftBottom - depTop - S(22)), Math.Min(S(160), dh * 45 / 100));
+            int depH = depN > 0 ? Math.Min(depWant, depCap) : 0;
+            depList.SetBounds(tx, depTop + S(22), tw, Math.Max(0, depH));
+            // 行宽跟着栏走：窗口拉伸时行不能还按建行那会儿的宽度摆
+            int rowW2 = Math.Max(S(240), tw - S(22));
+            for (int i = 0; i < depList.Controls.Count; i++)
+            {
+                DepRow one = depList.Controls[i] as DepRow;
+                if (one != null) LayoutDepRow(one, rowW2);
+            }
+
+            int descTop = Math.Max(leftBottom, depTop + S(22) + depH) + S(14);
+            int btnY = dh - S(34);
+            descBox.SetBounds(0, descTop, dw, Math.Max(S(60), btnY - S(10) - descTop));
             btnBack.SetBounds(0, btnY, S(88), S(32));
             btnGet.SetBounds(S(96), btnY, S(116), S(32));
             btnDeps.SetBounds(S(220), btnY, S(132), S(32));
@@ -1126,7 +1222,8 @@ namespace Installer
             // GameBanana 的文件是 zip/7z 打包：按钮照常给，点下去走「下载 → 解包 → 导入 addons」
             btnGet.Enabled = !it.IsCollection && it.Url.Length > 0;
 
-            if (picHero.Image != null) { Image old = picHero.Image; picHero.Image = null; old.Dispose(); }
+            if (picHero.Image != null) { Image old = picHero.Image; picHero.Image = null; if (!heroAnim) old.Dispose(); }
+            heroAnim = false;
             lblHeroHint.Visible = true;
             lblHeroHint.Text = it.Preview.Length == 0 ? "（这个物品没有预览图）" : "（正在加载预览图…）";
 
@@ -1136,7 +1233,8 @@ namespace Installer
             langTouched = false;
             descFail = false;
             detailClean = WsText.Clean(it.Desc);
-            depItems.Clear(); depList.Controls.Clear(); depList.Visible = false; btnDeps.Visible = false; ApplyLayout();
+            depItems.Clear(); depList.Controls.Clear(); depList.Visible = false; btnDeps.Visible = false;
+            lblDepHead.Text = ""; ResetShots(); ApplyLayout();
             detailZh = WsTranslate.ReadCache(it.Id, it.Updated);
             showZh = detailZh != null && detailZh.Length > 0;
             RenderDesc();
@@ -1270,6 +1368,25 @@ namespace Installer
                     RebuildDepList();          // 里面会 ApplyLayout()
                 });
 
+                // 图集：主图之外还有截图和视频（2026-12-03）
+                List<Workshop.WsShot> shotList = null;
+                if (!it.IsCollection) { try { shotList = Workshop.Shots(it.Id); } catch { } }
+                if (shotList != null && shotList.Count > 0)
+                {
+                    Ui(delegate()
+                    {
+                        if (token != detailToken) return;
+                        shots.Clear();
+                        if (it.Preview.Length > 0)
+                        {
+                            Workshop.WsShot mainShot = new Workshop.WsShot();
+                            mainShot.Url = it.Preview;
+                            shots.Add(mainShot);
+                        }
+                        foreach (Workshop.WsShot one in shotList) if (one != null) shots.Add(one);
+                        BuildShotBar();
+                    });
+                }
                 Image img = WsThumb.Load(it.Preview, it.Id, pw * 2, ph * 2);   // 放大上限翻倍，小图也能铺满，Zoom 负责等比
                 Ui(delegate()
                 {
@@ -1417,6 +1534,199 @@ namespace Installer
             t.Start();
         }
 
+        // ---------------------------------------------------------- 图集
+
+        /// <summary>换条目时清空图集（不重排，调用方会调 ApplyLayout）。</summary>
+        private void ResetShots()
+        {
+            shots.Clear();
+            shotAt = 0;
+            shotBar.Controls.Clear();
+            lblShotIdx.Text = "";
+            lblShotTag.Text = "";
+            lblShotTag.Visible = false;
+        }
+
+        /// <summary>
+        /// 按 shots 建缩略条并显示第一格。第 0 格是本 MOD 主图，后面是截图和视频。
+        /// 缩略图后台逐张填，不挡大图。
+        /// </summary>
+        private void BuildShotBar()
+        {
+            shotBar.Controls.Clear();
+            shotAt = 0;
+            shotFirst = 0;
+            thumbFilledFrom = -1; thumbFilledCount = 0;
+            for (int i = 0; i < shots.Count; i++)
+            {
+                PictureBox pb = new PictureBox();
+                pb.SizeMode = PictureBoxSizeMode.Zoom;
+                pb.Width = S(68);
+                pb.Height = S(38);
+                pb.Margin = new Padding(0, 0, S(6), 0);
+                pb.BackColor = Theme.SurfaceAlt;
+                pb.Cursor = Cursors.Hand;
+                int idx = i;
+                pb.Click += delegate { SetShot(idx); };
+                shotBar.Controls.Add(pb);
+            }
+            UpdateShotNav();
+            ApplyLayout();
+            if (picHero.Image == null) SetShot(0);
+            EnsureThumbFill(shotFirst, Math.Max(1, shotBar.Width / S(74)));
+        }
+
+        /// <summary>给开窗里的这几格补图（后台下载 + 缓存；同一段不重复下）。</summary>
+        private void EnsureThumbFill(int from, int count)
+        {
+            WsItem it = detailItem;
+            if (it == null || shots.Count == 0 || count <= 0) return;
+            if (thumbFilledFrom == from && thumbFilledCount >= count) return;
+            thumbFilledFrom = from;
+            thumbFilledCount = count;
+            int token = detailToken;
+            int end = Math.Min(shots.Count, from + count);
+            List<Workshop.WsShot> snap = new List<Workshop.WsShot>(shots);
+            Thread t = new Thread(delegate()
+            {
+                for (int i = from; i < end; i++)
+                {
+                    if (IsDisposed || token != detailToken) return;
+                    Workshop.WsShot s = snap[i];
+                    if (s == null) continue;
+                    string url = s.IsMovie ? ("https://img.youtube.com/vi/" + s.MovieId + "/default.jpg") : s.Url;
+                    bool anim;
+                    Image img = WsThumb.LoadShot(url, it.Id + "-t" + i, S(68), S(38), false, out anim);
+                    if (img == null) continue;
+                    Image got = img;
+                    int at = i;
+                    Ui(delegate()
+                    {
+                        if (token != detailToken || at >= shotBar.Controls.Count) { got.Dispose(); return; }
+                        PictureBox pb = shotBar.Controls[at] as PictureBox;
+                        if (pb == null) { got.Dispose(); return; }
+                        if (pb.Image != null) pb.Image.Dispose();
+                        pb.Image = got;
+                    });
+                }
+            });
+            t.IsBackground = true;
+            t.Priority = ThreadPriority.BelowNormal;
+            t.Start();
+        }
+
+        /// <summary>切到第 i 格（越界绕回去）。第 0 格是主图，其它格按需下载。</summary>
+        private void SetShot(int i)
+        {
+            if (shots.Count == 0) return;
+            if (i < 0) i = shots.Count - 1;
+            if (i >= shots.Count) i = 0;
+            shotAt = i;
+            UpdateShotNav();
+            LoadShotImage(i);
+        }
+
+        private void UpdateShotNav()
+        {
+            lblShotIdx.Text = shots.Count > 0 ? (shotAt + 1) + " / " + shots.Count : "";
+            Workshop.WsShot s = (shotAt >= 0 && shotAt < shots.Count) ? shots[shotAt] : null;
+            if (s != null && s.IsMovie) { lblShotTag.Text = Lang.S("视频"); lblShotTag.Visible = true; }
+            else if (s != null && s.IsAnim) { lblShotTag.Text = Lang.S("动图"); lblShotTag.Visible = true; }
+            else { lblShotTag.Text = ""; lblShotTag.Visible = false; }
+            for (int k = 0; k < shotBar.Controls.Count; k++)
+            {
+                PictureBox pb = shotBar.Controls[k] as PictureBox;
+                if (pb != null) pb.BackColor = (k == shotAt) ? Theme.CardEdge : Theme.SurfaceAlt;
+            }
+        }
+
+        /// <summary>把第 i 格铺到大图上。后台取图，回来先认 token，别把旧条目的图贴错。</summary>
+        private void LoadShotImage(int i)
+        {
+            WsItem it = detailItem;
+            if (it == null || shots.Count == 0 || i < 0 || i >= shots.Count) return;
+            int token = detailToken;
+            int pw = picHero.Width, ph = picHero.Height;
+            Workshop.WsShot s = shots[i];
+            bool isMain = (i == 0) && !s.IsMovie && s.Url == it.Preview;
+            if (isMain && it.Preview.Length == 0)
+            {
+                lblHeroHint.Visible = true;
+                lblHeroHint.Text = Lang.S("（这个物品没有预览图）");
+                if (picHero.Image != null) { Image o0 = picHero.Image; picHero.Image = null; o0.Dispose(); }
+                return;
+            }
+            lblHeroHint.Visible = true;
+            if (s.IsMovie) lblHeroHint.Text = Lang.S("（视频在 YouTube 上，点图用浏览器看）");
+            else if (isMain) lblHeroHint.Text = Lang.S("（正在加载预览图…）");
+            else lblHeroHint.Text = Lang.F("（正在加载第 {0} 张…）", i + 1);
+
+            string url = s.IsMovie ? ("https://img.youtube.com/vi/" + s.MovieId + "/maxresdefault.jpg") : s.Url;
+            string key = s.IsMovie ? (it.Id + "-m" + s.MovieId) : (isMain ? "" : (it.Id + "-s" + i));
+            int at = i;
+            Thread t = new Thread(delegate()
+            {
+                Image img;
+                bool anim = false;
+                if (isMain) img = WsThumb.Load(it.Preview, it.Id, pw * 2, ph * 2);
+                else img = WsThumb.LoadShot(url, key, pw * 2, ph * 2, true, out anim);
+                if (img == null)
+                {
+                    Ui(delegate()
+                    {
+                        if (token != detailToken || at != shotAt) return;
+                        lblHeroHint.Visible = true;
+                        lblHeroHint.Text = Lang.S("（这张没加载出来，点图用浏览器看原图）");
+                    });
+                    return;
+                }
+                Image got = img;
+                bool a2 = anim || (isMain && WsThumb.IsAnimCached(it.Id));   // 主图本身是 GIF 也要标「动图」
+                Ui(delegate()
+                {
+                    if (token != detailToken || at != shotAt) { got.Dispose(); return; }
+                    // 动图不能 Dispose：ImageAnimator 还挂着它，释放后一画就抛 GDI+ 一般性错误（12-03 真机复现）
+                    if (picHero.Image != null && !heroAnim) picHero.Image.Dispose();
+                    picHero.Image = got;
+                    heroAnim = a2;
+                    // 主图是动图时只挂角标、不盖说明文字（那段字会糊在图上）；其它格才提示
+                    lblHeroHint.Visible = a2 && !isMain;
+                    if (a2) lblHeroHint.Text = Lang.S("（这是动图：这里只播第一帧，点图用浏览器看完整版）");
+                    Workshop.WsShot cur = (shotAt >= 0 && shotAt < shots.Count) ? shots[shotAt] : null;
+                    if (cur != null && a2) { cur.IsAnim = true; UpdateShotNav(); }
+                });
+            });
+            t.IsBackground = true;
+            t.Priority = ThreadPriority.BelowNormal;
+            t.Start();
+        }
+
+        /// <summary>点大图：在浏览器里看原图 / 看视频（单 exe 不带动图和视频解码器）。</summary>
+        private void OpenShotInBrowser()
+        {
+            try
+            {
+                if (shots.Count == 0 || shotAt < 0 || shotAt >= shots.Count) { OpenInBrowser(); return; }
+                Workshop.WsShot s = shots[shotAt];
+                if (shotAt == 0 && !s.IsMovie) { OpenInBrowser(); return; }
+                System.Diagnostics.Process.Start(s.WebUrl);
+            }
+            catch { }
+        }
+
+        /// <summary>配套行内部排版：行宽变了就重排，不重建控件（窗口拉伸时要跟着走）。</summary>
+        private void LayoutDepRow(DepRow row, int rowW)
+        {
+            if (row == null) return;
+            row.Width = rowW;
+            row.Height = S(62);
+            row.Margin = new Padding(0, 0, 0, S(4));
+            row.Pic.SetBounds(S(2), S(4), S(92), S(54));
+            row.Ttl.SetBounds(S(102), S(6), Math.Max(S(120), rowW - S(300)), S(18));
+            row.Meta.SetBounds(S(102), S(28), Math.Max(S(120), rowW - S(300)), S(18));
+            row.Act.SetBounds(Math.Max(S(104), rowW - S(96)), S(16), S(88), S(28));
+        }
+
         // ---------------------------------------------------------- 下载单个
 
         /// <summary>
@@ -1427,20 +1737,16 @@ namespace Installer
         {
             depList.Controls.Clear();
             depRowOf.Clear();
-            int max = Math.Min(depItems.Count, 4);
-            int rowW = Math.Max(S(240), detail.ClientSize.Width - S(8));
+            int max = depItems.Count;          // 12-03：全部列出，不设 4 条上限（超出由 depList 滚动）
+            int rowW = Math.Max(S(240), depList.ClientSize.Width - S(22));
             for (int i = 0; i < max; i++)
             {
                 WsItem rq = depItems[i];
                 DepRow row = new DepRow();
                 row.Item = rq;
-                row.Width = rowW;
-                row.Pic.SetBounds(S(2), S(4), S(92), S(54));
-                row.Ttl.SetBounds(S(102), S(6), Math.Max(S(120), rowW - S(300)), S(18));
                 row.Ttl.Text = rq.Title.Length > 0 ? rq.Title : rq.Id;
-                row.Meta.SetBounds(S(102), S(28), Math.Max(S(120), rowW - S(300)), S(18));
                 row.Meta.Text = DepRowText(rq);
-                row.Act.SetBounds(rowW - S(96), S(16), S(88), S(28));
+                LayoutDepRow(row, rowW);
                 row.Act.Text = Workshop.IsInstalledLocally(rq.Id, rq.Title) ? Lang.S("已下载") : Lang.S("下载");
                 row.Act.Enabled = !Workshop.IsInstalledLocally(rq.Id, rq.Title);
                 Image thumb = null;
@@ -1449,7 +1755,7 @@ namespace Installer
                     byte[] raw = WsThumb.RawOf(rq.Id);
                     if (raw != null && raw.Length > 64)
                     {
-                        using (MemoryStream ms = new MemoryStream(raw)) using (Image im = Image.FromStream(ms)) thumb = (Image)im.Clone();
+                        using (MemoryStream ms = new MemoryStream(raw)) using (Image im = Image.FromStream(ms)) thumb = WsThumb.Flatten(im, im.Width, im.Height);   // 动图也必须单帧
                     }
                 }
                 catch { }
@@ -1465,17 +1771,10 @@ namespace Installer
                 depRowOf[rq.Id] = row;
                 depList.Controls.Add(row);
             }
-            if (depItems.Count > max)
-            {
-                Label more = new Label();
-                more.Text = Lang.F("…另有 {0} 个配套，点「配套 MOD」按钮一起下载", depItems.Count - max);
-                more.Font = Theme.UISmall;
-                more.ForeColor = Theme.Ink3;
-                more.BackColor = Color.Transparent;
-                more.Width = Math.Max(S(120), detail.ClientSize.Width - S(8));
-                more.Height = S(18);
-                depList.Controls.Add(more);
-            }
+
+            lblDepHead.Text = depItems.Count == 0 ? "" : (depIsCollection
+                ? Lang.F("合集里的 {0} 个 MOD", depItems.Count)
+                : Lang.F("配套 MOD（{0}）", depItems.Count));
             depList.Visible = depItems.Count > 0;
             ApplyLayout();                    // 数据回来后才置 Visible，这里必须重排一次，否则高度还是 0（看不见）
         }
@@ -2274,7 +2573,7 @@ namespace Installer
         {
             try
             {
-                return "deps=" + depItems.Count + " listVisible=" + depList.Visible + " listH=" + depList.Height
+                return "shots=" + shots.Count + " at=" + shotAt + " tag=" + lblShotTag.Text + " deps=" + depItems.Count + " listVisible=" + depList.Visible + " listH=" + depList.Height
                     + " rows=" + depList.Controls.Count + " btnDeps=" + btnDeps.Visible + ":" + btnDeps.Text
                     + " descTop=" + descBox.Top;
             }

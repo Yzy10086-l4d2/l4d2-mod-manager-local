@@ -2292,7 +2292,8 @@ namespace Installer
                     f.Show();
                     Application.DoEvents();
                     f.ShowItem(one[0]);
-                    for (int i = 0; i < 60; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+                    // 12-03：图集要多抓一次页面，3 秒不够，放到 9 秒（无头探针专用，不影响开窗速度）
+                    for (int i = 0; i < 180; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
                     Shot(f, "gallery-real-detail");
                     Core.Log("INFO", "GALSHOT 探针 " + f.DetailProbe());
                     Core.Log("INFO", "GALSHOT 已截图 gallery-real-detail.png（" + one[0].Title + "）");

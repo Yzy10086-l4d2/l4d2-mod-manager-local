@@ -3573,7 +3573,7 @@ namespace Installer
             string seg = end > at ? html.Substring(at, end - at) : html.Substring(at, Math.Min(20000, html.Length - at));
             MatchCollection ids = RxReqId.Matches(seg);
             MatchCollection titles = RxReqTitle.Matches(seg);
-            for (int i = 0; i < ids.Count && list.Count < 8; i++)
+            for (int i = 0; i < ids.Count && list.Count < 32; i++)     // 12-03：上限 8→32，配套常常不止 4 个
             {
                 string rid = ids[i].Groups[1].Value;
                 if (rid.Length == 0 || rid == id) continue;
@@ -3584,6 +3584,77 @@ namespace Installer
                 list.Add(one);
             }
             lock (reqCache) reqCache[id] = list;
+            return list;
+        }
+
+        /// <summary>图集里的一格：截图，或者工坊的视频（Steam 上的视频是 YouTube 嵌入）。</summary>
+        public sealed class WsShot
+        {
+            public string Url = "";          // 原图地址（已去掉尺寸参数，要多大的自己拼）
+            public string MovieId = "";      // 视频的 YouTube 编号
+            public bool IsAnim;              // 下载后认出来的动图（GIF）
+            public bool IsMovie { get { return MovieId.Length > 0; } }
+            public string WebUrl
+            {
+                get { return IsMovie ? "https://www.youtube.com/watch?v=" + MovieId : Url; }
+            }
+        }
+
+        static readonly Dictionary<string, List<WsShot>> shotCache = new Dictionary<string, List<WsShot>>(StringComparer.Ordinal);
+        static readonly Regex RxShotBlock = new Regex(@"rgFullScreenshotURLs\s*=\s*\[([\s\S]{0,60000}?)\];", RegexOptions.IgnoreCase);
+        static readonly Regex RxShotUrl = new Regex(@"'url'\s*:\s*'([^']+)'", RegexOptions.IgnoreCase);
+        static readonly Regex RxMovieThumb = new Regex(@"movie_(\d+)[\s\S]{0,300}?img\.youtube\.com/vi/([A-Za-z0-9_\-]{6,})/", RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// 详情页图集（2026-12-03 用户要的「一般不止一张预览图」）：
+        /// 截图从工坊页面的 rgFullScreenshotURLs 数组读 —— 接口一条只给一张 preview_url，多图只能抓页；
+        /// 视频是 YouTube 嵌入，页面里只有封面图和编号，播不了，播放交给浏览器。
+        /// 单张主图不在这里（详情页自己拿 item.Preview）。抓不到就返回空 → 详情页退回单图。
+        /// </summary>
+        public static List<WsShot> Shots(string id)
+        {
+            List<WsShot> list = new List<WsShot>();
+            if (string.IsNullOrEmpty(id)) return list;
+            lock (shotCache) { List<WsShot> c; if (shotCache.TryGetValue(id, out c)) return c; }
+            if (WsNet.IsOffline || (WsNet.SteamProbed && !WsNet.SteamRouteAlive)) return list;
+            string html = null;
+            for (int attempt = 0; attempt < 2 && string.IsNullOrEmpty(html); attempt++)
+            {
+                if (attempt > 0) { try { System.Threading.Thread.Sleep(250); } catch { } }
+                try { html = FetchItemPage(id); } catch { }
+            }
+            if (string.IsNullOrEmpty(html)) return list;
+
+            Dictionary<string, bool> seen = new Dictionary<string, bool>(StringComparer.Ordinal);
+            Match blk = RxShotBlock.Match(html);
+            if (blk.Success)
+            {
+                MatchCollection us = RxShotUrl.Matches(blk.Groups[1].Value);
+                for (int i = 0; i < us.Count && list.Count < 40; i++)
+                {
+                    string u = FixImageUrl(us[i].Groups[1].Value);
+                    int q = u.IndexOf('?');
+                    if (q > 0) u = u.Substring(0, q);          // 尺寸参数自己拼，别把 5000px 那张原样拉下来
+                    if (u.Length < 20 || seen.ContainsKey(u)) continue;
+                    seen[u] = true;
+                    WsShot s = new WsShot();
+                    s.Url = u;
+                    list.Add(s);
+                }
+            }
+            MatchCollection mv = RxMovieThumb.Matches(html);
+            Dictionary<string, bool> seenMv = new Dictionary<string, bool>(StringComparer.Ordinal);
+            for (int i = 0; i < mv.Count && list.Count < 48; i++)
+            {
+                string vid = mv[i].Groups[2].Value;
+                if (seenMv.ContainsKey(vid)) continue;
+                seenMv[vid] = true;
+                WsShot s = new WsShot();
+                s.MovieId = vid;
+                list.Add(s);
+            }
+            try { Core.Log("INFO", "图集 " + id + "：页 " + (html == null ? 0 : html.Length) + " 字，截图 " + list.Count + " 格"); } catch { }
+            lock (shotCache) shotCache[id] = list;
             return list;
         }
 
