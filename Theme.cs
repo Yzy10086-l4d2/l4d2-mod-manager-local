@@ -1168,7 +1168,7 @@ namespace Installer
     /// </summary>
     internal class FlatButton : Button
     {
-        private bool primary, danger;
+        private bool primary, danger, alert;
         public bool Primary
         {
             get { return primary; }
@@ -1191,6 +1191,22 @@ namespace Installer
                 Invalidate();
             }
         }
+        /// <summary>
+        /// 红色实心「有事找你」态：Plain 图标按钮也能整颗变红（Danger 只改字色和描边，Plain 下等于没变）。
+        /// 现在只有「有新版」的设置按钮用它。
+        /// </summary>
+        public bool Alert
+        {
+            get { return alert; }
+            set
+            {
+                if (alert == value) return;
+                alert = value;
+                SetFace(TargetFace());
+                Invalidate();
+            }
+        }
+
         private bool hover, down;
         private bool plain;
         /// <summary>无边框文字按钮：iOS 里的 plain 样式，靠 hover 底色提示可点，不用描边。</summary>
@@ -1294,6 +1310,9 @@ namespace Installer
 
         private Color TargetFace()
         {
+            if (Alert)
+                return !Enabled ? Theme.SurfaceAlt
+                     : (down ? Theme.PrimaryDown : (hover ? Theme.PrimaryHover : Theme.Primary));
             if (Primary)
                 return !Enabled ? Theme.LineSoft
                      : (down ? Theme.PrimaryDown : (hover ? Theme.PrimaryHover : Theme.Primary));
@@ -1354,7 +1373,12 @@ namespace Installer
             if (!faceReady || faceVer != Theme.Version) SetFace(TargetFace());
             faceVer = Theme.Version;
             Color face = shownFace;
-            if (Primary)
+            if (Alert)
+            {
+                ink = Enabled ? Theme.PrimaryInk : Theme.Ink3;
+                edge = face;
+            }
+            else if (Primary)
             {
                 ink = Enabled ? Theme.PrimaryInk : Theme.Ink3;
                 edge = face;
@@ -1388,6 +1412,7 @@ namespace Installer
                 {
                     fill = down ? Theme.BtnDown : Theme.BtnHover;
                 }
+                if (Alert) fill = face;          // 红底常亮，不靠 hover 才看得出
                 if (fill != Color.Empty)
                 {
                     using (GraphicsPath hp = Theme.Round(r, Theme.R))
@@ -1395,7 +1420,7 @@ namespace Installer
                         using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, hp);
                     }
                 }
-                Color pink = Enabled ? (Selected ? Theme.Ink : Theme.Ink) : Theme.Ink3;
+                Color pink = !Enabled ? Theme.Ink3 : (Alert ? Theme.PrimaryInk : Theme.Ink);
                 PaintLabel(g, r, pink);
                 if (Selected)
                 {

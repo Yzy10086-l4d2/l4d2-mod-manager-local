@@ -171,6 +171,7 @@ namespace Installer
         private Action afterScanQueue;
         // 启动时查到的新版本（设置页直接读它，不用再查一次）
         private UpdateInfo pendingUpdate;
+        private Label lblUpdate;            // 搜索框正下方那行红字（有新版本才显示）
         private Label lblNotice;                    // 状态行右段：常驻提示（新版 / 离线 / 未识别数），不被临时消息覆盖
         private Label lblSchemeDiff;                // 方案行右侧：这套方案和当前勾选差几处
         private Label lblSearchCap;                 // 顶栏搜索框左边那两个字
@@ -736,6 +737,20 @@ namespace Installer
                 }
             };
             Controls.Add(pnlSearch);
+
+            // 2026-12-04（用户定）：更新提示从状态行/标题栏搬到搜索框正下方，红字常驻；
+            // 状态行那条会被装 MOD、扫库的临时消息盖掉，标题栏那条又太远，都看不见。
+            lblUpdate = new Label();
+            lblUpdate.Font = Theme.UISmall;
+            lblUpdate.ForeColor = Theme.Accent;
+            lblUpdate.BackColor = Color.Transparent;
+            lblUpdate.TextAlign = ContentAlignment.MiddleCenter;
+            lblUpdate.AutoEllipsis = true;
+            lblUpdate.Cursor = Cursors.Hand;
+            lblUpdate.Visible = false;
+            lblUpdate.Click += delegate { ShowSettings(); };   // 点红字直接进设置里的「程序更新」
+            tips.SetToolTip(lblUpdate, Lang.S("有新版本：点这里进设置，在「程序更新」里下载。"));
+            Controls.Add(lblUpdate);
 
             int searchW = Math.Max(160, rightW - 12 - 56 - 8 - 510);
             txtSearch = new TextBox(); txtSearch.AccessibleName = "搜索 MOD";
@@ -2837,35 +2852,27 @@ namespace Installer
             t.Start();
         }
 
-        /// <summary>查到新版（启动检查或设置里手动检查都走这里）：记下来 + 顶栏按钮变样。</summary>
+        /// <summary>查到新版（启动检查或设置里手动检查都走这里）：只动搜索框下面那行红字和设置按钮。</summary>
         internal void SetPendingUpdate(UpdateInfo u)
         {
             pendingUpdate = u;
             RefreshUpdateBadge();
-            if (u == null) { SetNotice(""); return; }
-            // 状态行右段是常驻通道：写进去不会被扫库/装 MOD 的临时消息盖掉。
-            SetNotice(Lang.F("新版本 {0} 可升级", u.Version));
-            // 不用状态栏报这件事：那一行是「临时消息」通道，装个 MOD、扫个库就被盖掉了（用户实测）。
-            // 挂在窗口标题上，一直在，且和顶栏那个实心按钮是两个不同的落点。
-            Core.Log("INFO", "发现新版本 " + u.Version + "（当前 " + AppUpdate.Current + "）");
+            if (u != null) Core.Log("INFO", "发现新版本 " + u.Version + "（当前 " + AppUpdate.Current + "）");
         }
 
-        /// <summary>顶栏那个按钮的两种样子：平时「检查更新」（次要按钮），有新版时变实心主按钮。</summary>
+        /// <summary>
+        /// 有新版本时的两个落点：搜索框下面的红字（一眼看见）、设置按钮变红（提示该点哪里）。
+        /// 2026-12-04 用户定：不再往按钮/标题/状态行里加字 —— 那三处的字他都看不见。
+        /// </summary>
         internal void RefreshUpdateBadge()
         {
-            if (btnSettings == null) return;
-            // 顶栏不再单独占一个「检查更新」按钮（九成时间是灰字，白占一格）：
-            // 有新版时在「设置」按钮上挂一颗点，点进去就是「程序更新」那一栏。
-            btnSettings.Text = pendingUpdate == null ? Lang.S("设置")
-                             : Lang.F("设置 ● {0}", pendingUpdate.Version);
-            btnSettings.Invalidate();
-            // 标题栏跟着写一份：状态栏会被覆盖，标题栏不会
-            try
+            bool has = pendingUpdate != null;
+            if (btnSettings != null) btnSettings.Alert = has;
+            if (lblUpdate != null)
             {
-                Text = pendingUpdate == null ? titleBase
-                     : titleBase + Lang.F("　·　有新版本 {0}", pendingUpdate.Version);
+                lblUpdate.Text = has ? Lang.F("新版本 {0} 可升级", pendingUpdate.Version) : "";
+                lblUpdate.Visible = has && searchUiVisible;
             }
-            catch { }
         }
 
         /// <summary>把扫描期间排队的活一次跑完（只在 UI 线程上调）。</summary>
@@ -4358,6 +4365,15 @@ namespace Installer
                     // 字就不会挤在框的上半截。
                     pnlSearch.SetBounds(searchLeft, Dpi.S(12), searchW2, Theme.H);
                     pnlSearch.Visible = showSearch;
+                    // 红字贴着搜索框底边（顶栏 56 高、搜索框占 12..44，只剩 44..56 这 12px）
+                    if (lblUpdate != null)
+                    {
+                        // 顶栏 56 高不够放一行字，往下占用内容区顶上那条空白（56..60 处中间是空的），
+                        // 不然 11.5px 的字会被裁掉下半截。
+                        lblUpdate.SetBounds(searchLeft, Dpi.S(45), Math.Max(Dpi.S(80), searchW2), Dpi.S(15));
+                        lblUpdate.Visible = showSearch && pendingUpdate != null;
+                        lblUpdate.BringToFront();
+                    }
                     int innerH = Dpi.S(24);
                     txtSearch.SetBounds(Dpi.S(10), Math.Max(0, (Theme.H - innerH) / 2), Math.Max(Dpi.S(12), searchW2 - Dpi.S(20)), innerH);
                     txtSearch.Visible = showSearch;
