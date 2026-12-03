@@ -659,7 +659,7 @@ namespace Installer
         /// 骨架卡（画廊与推荐区共用一份，避免两边长得不一样）：
         /// 圆角底 + 封面灰块 + 两条标题灰条 + 一道按相位移动的扫光。
         /// </summary>
-        internal static void PaintCardSkeleton(Graphics g, Rectangle r, int idx, int imgH, int sheenX)
+        internal static void PaintCardSkeleton(Graphics g, Rectangle r, int idx, int imgH, int sheenPm)
         {
             using (System.Drawing.Drawing2D.GraphicsPath p = Round(r, Dpi.S(10)))
             {
@@ -676,12 +676,17 @@ namespace Installer
                 g.FillRectangle(b, tx, y, Math.Max(Dpi.S(20), w * pct[0] / 100), Dpi.S(8));
                 g.FillRectangle(b, tx, y + Dpi.S(13), Math.Max(Dpi.S(18), w * pct[1] / 100), Dpi.S(8));
             }
+            if (sheenPm < 0) return;                // 歇的那一段不画光，省一次渐变
             using (System.Drawing.Drawing2D.GraphicsPath p = Round(r, Dpi.S(10)))
             {
                 Region old = g.Clip;
                 g.SetClip(p);
                 int bw = Math.Max(Dpi.S(40), r.Width / 3);
-                int sx = r.X + (sheenX % Math.Max(1, r.Width + bw)) - bw;
+                // 2026-12-04：参数改成「这一轮扫到千分比几」——每张卡自己从左边扫到右边，
+                // 相邻卡按序号错开 60‰（约 0.1 秒，动效配方给的错峰上限），看着像一道道自己走的光。
+                // 以前是每帧推 36px、再按单卡宽度取模，一张卡 0.13 秒闪一遍，快得像故障灯。
+                int phPm = (sheenPm + idx * 60) % 1000;
+                int sx = r.X + (int)((long)phPm * (r.Width + bw) / 1000) - bw;
                 Rectangle band = new Rectangle(sx, r.Y - Dpi.S(8), bw, r.Height + Dpi.S(16));
                 using (System.Drawing.Drawing2D.LinearGradientBrush lg = new System.Drawing.Drawing2D.LinearGradientBrush(
                            band, Color.Transparent, Color.Transparent, System.Drawing.Drawing2D.LinearGradientMode.Horizontal))

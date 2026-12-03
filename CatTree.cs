@@ -4725,7 +4725,6 @@ namespace Installer
             if (RecQuery().Length == 0 && RecTag().Length == 0) return;
             recForced = true;              // 手动点重试/换一换：解除「离线冷却」
             WsNet.Retry();
-            recAutoRetries = 0;            // 用户主动重试：自动重试额度重新给满
             recKey = "";
             recOkKey = "";                 // 换一换 = 要新的一批；不清掉会命中「已成功」短路，点着没反应
             recBusyKey = "";               // 正在搜的时候点换一换也要真的重开一批
@@ -4733,7 +4732,6 @@ namespace Installer
         }
 
         private bool recForced;        // 用户主动点了重试：这一轮无视离线冷却
-        private int recAutoRetries;    // 失败后自动重试的次数（最多两次，别把线路当沙袋）
         private string recBusyKey = "";   // 正在搜的键（同一位置重复触发时别再发一遍）
         private string recOkKey = "";     // 已经成功展示过的键（同一位置不重复打接口）
         private string recLastWant = "";  // 上一次是哪个位置在要推荐：换位置时重试计数归零
@@ -4793,7 +4791,7 @@ namespace Installer
             // 同一位置正在搜：只保证面板可见，别把在途请求再发一遍（否则先回来的那批会被作废）
             if (want == recBusyKey) { ShowRecPanel(); return; }
             // 换位置 / 换词：自动重试计数归零（以前是全局计数，失败两次后换位置也不再自动重试）
-            if (want != recLastWant) { recAutoRetries = 0; recLastWant = want; }
+            if (want != recLastWant) { recLastWant = want; }
             recKey = want;
             recBusyKey = want;
             int gen = ++recGen;
@@ -4902,38 +4900,14 @@ namespace Installer
                             recOkKey = "";
                             // 说清为什么连不上，再给一张能点的卡：以前只改标题、骨架还留着，看着像还在搜
                             string why = Lang.S(WsNet.LastFailHint());
-                            // 不用用户点：失败后自己退避重试两次（4 秒、8 秒），期间标题写清倒计时
-                            bool willRetry = !recForced && recAutoRetries < 2;
-                            int waitSec = willRetry ? (recAutoRetries == 0 ? 4 : 8) : 0;
-                            if (willRetry) recAutoRetries++;
-                            // 契约 v1：这一行前面给个圆点（离线=警示色），文案「工坊连不上 · N 秒后自动重试」
-                            recGrid.ShowEmpty(why, willRetry ? Lang.S("也可以点这里马上重试") : Lang.S("点这里重试"));
-                            recTitle.Text = "● " + (willRetry
-                                ? Lang.S("工坊连不上 · ") + waitSec + Lang.S(" 秒后自动重试")
-                                : Lang.S("工坊连不上") + " · " + why);
+                            // 2026-12-04 用户要求：失败后不再自己偷偷重试（原来会 4 秒、8 秒各试一次），
+                            // 只老实写清原因，要重试由用户点按钮。
+                            recGrid.ShowEmpty(why, Lang.S("点这里重试"));
+                            recTitle.Text = "● " + Lang.S("工坊连不上") + " · " + why;
                             recTitle.ForeColor = Theme.Warn;
                             if (btnRecShuffle != null) btnRecShuffle.Text = Lang.S("立即重试");
                             if (mf != null) mf.NoteWorkshopOffline(WsNet.IsOffline);
                             LayoutSelf();
-                            if (willRetry)
-                            {
-                                int myGen = gen;
-                                System.Threading.Tasks.Task.Run(delegate
-                                {
-                                    try { System.Threading.Thread.Sleep(waitSec * 1000); } catch { }
-                                    try
-                                    {
-                                        BeginInvoke((MethodInvoker)delegate()
-                                        {
-                                            if (myGen != recGen) return;       // 期间换了位置就别再打
-                                            recForced = true;                   // 这一轮绕过冷却
-                                            recKey = "";
-                                            PrepareRecommend();
-                                        });
-                                    }
-                                    catch { }
-                                });
-                            }
                             return;
                         }
                         recBusyKey = "";
@@ -5016,7 +4990,7 @@ namespace Installer
                 recTitle.ForeColor = Theme.Ink2;
                 return;
             }
-            recAutoRetries = 0;            // 成功一次就把自动重试计数清零
+
             // 远卡之前先把「已下载」对一遍：同一个推荐可能早就下过了
             try
             {
@@ -7780,7 +7754,8 @@ namespace Installer
         private bool skeleton;
         private int hover = -1;
         private readonly Timer shimmer = new Timer();     // 骨架屏扫光：30ms 一动
-        private int shimmerX;
+        private int shimmerX = -1;                        // 这一轮扫到千分比几；<0 = 这一拍在歇
+        private int shimmerStart;                         // 这一轮扫光的起点（Environment.TickCount）
         // 缩略图到了不要"啪"地出现：按卡片顺序错开 35ms 依次淡入（2026-12-01 用户要求）
         private readonly Dictionary<string, DateTime> fadeAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly Timer fadeTimer = new Timer();
@@ -7817,11 +7792,16 @@ namespace Installer
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Surface;
+            // 2026-12-04 按动效配方收口：一次扫过 1.6 秒、扫完歇 2.6 秒（合计 4.2 秒一轮）。
+            // 以前是「每帧推 36px + 按单卡宽度取模」，一张卡 0.13 秒闪一遍，快得像故障灯。
             shimmer.Interval = 33;
             shimmer.Tick += delegate
             {
-                shimmerX += Dpi.S(36);                     // 一轮 ~1.5 秒（原 18px = 3 秒，慢得像在爬，2026-12-01 按动效配方校正）
-                if (shimmerX > Width + Dpi.S(240)) shimmerX = -Dpi.S(240);
+                int cycle = 4200, sweep = 1600;                //  Standards：一次扫过 1.2~1.8s、间隔 2~4s
+                int t0 = unchecked(Environment.TickCount - shimmerStart);
+                if (t0 < 0) t0 = 0;
+                int ph = t0 % cycle;
+                shimmerX = ph >= sweep ? -1 : (int)((long)1000 * ph / sweep);   // -1 = 歇着不画光
                 Invalidate();
             };
         }
@@ -7835,7 +7815,8 @@ namespace Installer
             skeleton = true; hover = -1; emptyText = ""; emptyHint = "";
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
             pics.Clear(); items.Clear(); fadeAt.Clear();
-            shimmerX = -Dpi.S(240);
+            shimmerX = -1;
+            shimmerStart = Environment.TickCount;
             if (!shimmer.Enabled) shimmer.Start();
             Invalidate();
         }
@@ -7959,7 +7940,7 @@ namespace Installer
                 for (int i = 0; i < capSk; i++)
                 {
                     Theme.PaintCardSkeleton(g, CardRect(i), i, CH,
-                        Theme.MotionEnabled ? (shimmerX + i * Dpi.S(40)) : 0);
+                        Theme.MotionEnabled ? shimmerX : -1);
                 }
                 return;
             }
@@ -7976,7 +7957,7 @@ namespace Installer
                 {
                     bool sweep = Theme.MotionEnabled;               // 关掉动效时骨架不扫光，也不留定时器空转
                     if (sweep && !shimmer.Enabled) { shimmerX = 0; shimmer.Start(); }
-                    Theme.PaintCardSkeleton(g, r, i, CH, sweep ? (shimmerX + i * Dpi.S(40)) : 0);   // 和画廊同一份骨架画法
+                    Theme.PaintCardSkeleton(g, r, i, CH, sweep ? shimmerX : -1);   // 和画廊同一份骨架画法（错峰在画法里按 idx 走）
                     needShimmer = sweep;
                     continue;
                 }
