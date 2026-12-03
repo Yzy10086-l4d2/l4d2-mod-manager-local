@@ -2103,6 +2103,61 @@ namespace Installer
             Application.DoEvents();
             Shot(overviewWindow, "main-overview");
             overviewWindow.Close();
+            // 方案弹层（2026-12-03）：加了「× 删方案」后在这里留真机图。
+            // 无头环境没有鼠标，悬停态直接把每行的 × 亮出来再截一张。
+            try
+            {
+                if (btnScheme != null)
+                {
+                    if (pnlScheme != null && pnlScheme.Visible) HideSchemeMenu();
+                    ToggleSchemeMenu();
+                    Application.DoEvents();
+                    Application.DoEvents();
+                    try
+                    {
+                        int nDel = 0; string pos = "";
+                        foreach (Control rc in pnlScheme.Controls)
+                            foreach (Control cc in rc.Controls)
+                            {
+                                Label lb0 = cc as Label;
+                                if (lb0 != null && lb0.Text == "×") { nDel++; pos += " [" + lb0.Left + "," + lb0.Top + " w" + lb0.Width + " vis" + lb0.Visible + "]"; }
+                            }
+                        Core.Log("INFO", "SCHEME 菜单 " + pnlScheme.Width + "x" + pnlScheme.Height + " 行 " + pnlScheme.Controls.Count + " 个× " + nDel + pos);
+                    }
+                    catch (Exception exm) { Core.Log("FAIL", "SCHEME 探针 " + exm.Message); }
+                    Shot(this, "main-scheme");
+                    if (pnlScheme != null)
+                    {
+                        foreach (Control rowC in pnlScheme.Controls)
+                            foreach (Control cc in rowC.Controls)
+                            {
+                                Label lb = cc as Label;
+                                if (lb != null && lb.Text == "×") { lb.Visible = true; lb.ForeColor = Theme.Warn; }
+                            }
+                    }
+                    Application.DoEvents();
+                    Shot(this, "main-scheme-hover");
+                    // 删除自检（无头也能跑）：造一个临时方案 → 走真删除路径 → 校验顶部回退、文件消失、列表重建
+                    try
+                    {
+                        Profile tmpP = new Profile();
+                        tmpP.Name = "删除自检";
+                        ProfileStore.Save(tmpP);
+                        bool had = ProfileStore.Load("删除自检") != null;
+                        selectedProfile = "删除自检";
+                        SyncSchemeButton();
+                        DoDeleteProfile("删除自检");
+                        Application.DoEvents(); Application.DoEvents();
+                        bool gone = ProfileStore.Load("删除自检") == null;
+                        bool btnBack = btnScheme.Text == Lang.S("当前选择") + " ▾";
+                        Core.Log("INFO", "SCHEME 删除自检：建好=" + had + " 文件已删=" + gone + " 顶部=" + btnScheme.Text + " 残留选中=" + (selectedProfile.Length == 0 ? "无" : selectedProfile));
+                        Shot(this, "main-scheme-deleted");
+                    }
+                    catch (Exception exd) { Core.Log("FAIL", "SCHEME 删除自检塌了：" + exd.Message); }
+                    HideSchemeMenu();
+                }
+            }
+            catch { }
             Core.Log("INFO", "MAIN 截图完成");
         }
 
@@ -3608,6 +3663,26 @@ namespace Installer
                     SwitchToProfile(captured);
                 };
                 row.Click += pick; nm.Click += pick; mt.Click += pick;
+                // 删除这套方案（2026-12-03 用户要的）：× 平时不显示，鼠标移到这一行才浮出来，
+                // 悬停变琥珀色；点了先问一句。只删本地记录，游戏里的 addonlist 一动不动。
+                Label del = new Label();
+                del.Text = "×";
+                del.SetBounds(row.Width - 26, 8, 20, 20);
+                del.Font = Theme.UIBold;
+                del.ForeColor = Theme.Ink3;
+                del.BackColor = Color.Transparent;
+                del.TextAlign = ContentAlignment.MiddleCenter;
+                del.Cursor = Cursors.Hand;
+                del.Visible = false;
+                del.Click += delegate { DeleteProfile(captured); };
+                EventHandler showDel = delegate { if (!del.Visible) { del.Visible = true; del.ForeColor = Theme.Ink2; } };
+                EventHandler hideDel = delegate { del.Visible = false; del.ForeColor = Theme.Ink3; };
+                row.MouseEnter += showDel; nm.MouseEnter += showDel; mt.MouseEnter += showDel;
+                row.MouseLeave += hideDel; nm.MouseLeave += hideDel; mt.MouseLeave += hideDel;
+                del.MouseEnter += delegate { del.ForeColor = Theme.Warn; };     // 悬停：琥珀，跟契约里的警示色走
+                del.MouseLeave += delegate { del.ForeColor = Theme.Ink2; };
+                row.Controls.Add(del);
+
 
                 row.Controls.Add(nm);
                 row.Controls.Add(mt);
@@ -3655,6 +3730,46 @@ namespace Installer
         /// 还要再点一次「套用」才动勾选，而两套的差异数又一样，看着就像点了没反应。
         /// 这里只改内存勾选，磁盘要等点「安装这套方案」才写 —— 点错了再点另一套就回来。
         /// </summary>
+        /// <summary>
+        /// 删掉一套方案（2026-12-03）：只删本地这份记录，绝不动游戏目录 —— 红线里游戏目录只写 addonlist 的 1/0，
+        /// 而删方案连那一步都不碰，当前装着的 MOD 保持原样。
+        /// 删的正好是「正在对照」或「正在用」的那套时，只把顶部退回「当前选择 ▾」，不自动跳到相邻方案
+        /// （换哪套是用户的决定，替他选反而会让他点「套用」时误装）。
+        /// </summary>
+        private void DeleteProfile(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return;
+            DialogResult r = MessageBox.Show(this,
+                Lang.F("删掉方案「{0}」？", name) + "\r\n" + Lang.S("只删这套记录，游戏里现在装着的 MOD 不会变。"),
+                Lang.S("删掉这套方案？"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (r != DialogResult.Yes) return;
+            DoDeleteProfile(name);
+        }
+
+        /// <summary>确认之后的删除动作（探针也走这条，保证测的就是真路径）。</summary>
+        private void DoDeleteProfile(string name)
+        {
+            try { ProfileStore.Delete(name); }
+            catch (Exception ex)
+            {
+                Core.Log("FAIL", "删方案失败：" + name + "：" + ex.Message);
+                MessageBox.Show(this, Lang.S("删除失败：") + ex.Message);
+                return;
+            }
+            bool wasSel = string.Equals(name, selectedProfile, StringComparison.Ordinal);
+            bool wasOn = string.Equals(name, appliedProfile, StringComparison.Ordinal);
+            if (wasSel) selectedProfile = "";
+            if (wasOn) appliedProfile = "";
+            SyncSchemeButton();
+            UpdateSchemeDiff();
+            Log("已删掉方案「" + name + "」" + (wasSel ? "（这套正在对照，顶部退回「当前选择」）" : ""));
+            // 点的是弹层里的 ×，这一轮事件还在用它：等事件走完再重建列表，别当场把它 Clear 掉
+            BeginInvoke(new MethodInvoker(delegate
+            {
+                if (pnlScheme != null && pnlScheme.Visible) BuildSchemeMenu();
+            }));
+        }
+
         private void SwitchToProfile(string name)
         {
             Profile p = ProfileStore.Load(name);
