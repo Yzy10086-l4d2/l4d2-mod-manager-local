@@ -1570,6 +1570,15 @@ namespace Installer
                 foreach (WsItem rq in depItems)
                     if (rq != null && !string.IsNullOrEmpty(rq.Id))
                         WorkshopDownloads.RememberDep(rq.Id, parentId, parentTitle, depIsCollection);
+            // 排队先行登记：配套是一个一个下的，没轮到的也要在「我的下载」里看得见（12-03 用户反馈：
+            // 以前只在下到它的那一刻才登记，主件 + 3 个配套时，第 3、4 个在列表里根本没有痕迹）。
+            foreach (string qid in ids)
+            {
+                WsItem qi = null;
+                foreach (WsItem rq in depItems) if (rq != null && rq.Id == qid) { qi = rq; break; }
+                if (qi == null) continue;
+                WorkshopDownloads.Enqueue(qi.Id, qi.Title, qi.Url, dir);
+            }
             RefreshDepRows();
             Thread t = new Thread(delegate()
             {
@@ -1624,6 +1633,12 @@ namespace Installer
                     }
                 }
                 catch { }
+                // 中途退出 / 取消：没轮到的排队行要收掉，别留一排「排队中」不动
+                foreach (string qid in ids)
+                {
+                    WsDownload qd = WorkshopDownloads.Find(qid);
+                    if (qd != null && qd.Queued) WorkshopDownloads.Remove(qd);
+                }
                 int okF = ok, failF = fail;
                 string[] gotArr = gotNames.ToArray();
                 Ui(delegate()

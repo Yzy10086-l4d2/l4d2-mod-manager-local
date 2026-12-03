@@ -312,7 +312,7 @@ namespace Installer
         {
             switch (filter)
             {
-                case "down": return d != null && (d.Running || d.Paused);
+                case "down": return d != null && (d.Running || d.Paused || d.Queued);
                 case "done": return st != null && st.State == WsState.Complete;
                 case "bad": return st != null && (st.State == WsState.Broken || st.State == WsState.HasUpdate || st.State == WsState.Missing || st.State == WsState.Failed);
                 case "fav": return Favorites.Has(d == null ? "" : d.Id);
@@ -556,6 +556,7 @@ namespace Installer
         {
             if (d.Running) return "下载中 " + (d.Size > 0 ? (d.Got * 100 / d.Size) + "%" : "…");
             if (d.Paused) return "已中断 " + (d.Size > 0 ? (d.Got * 100 / d.Size) + "%" : "");
+            if (d.Queued) return "排队中，等前面下完";
             if (st.State == WsState.Complete) return "结构完整";
             if (st.State == WsState.HasUpdate) return "作者更新过";
             if (st.State == WsState.Missing) return "文件不在了";
@@ -568,6 +569,7 @@ namespace Installer
         {
             if (d.Running) return "下载中";
             if (d.Paused) return "已中断";
+            if (d.Queued) return "排队中";
             if (st.State == WsState.Broken) return "⚠ 缺件";
             if (st.State == WsState.HasUpdate) return "有更新";
             if (st.State == WsState.Missing) return "已删除";
@@ -579,6 +581,7 @@ namespace Installer
         {
             if (d.Running) return Theme.Info;
             if (d.Paused) return Theme.Warn;
+            if (d.Queued) return Theme.Ink3;
             if (st.State == WsState.Broken) return Theme.Accent;
             if (st.State == WsState.HasUpdate) return Theme.Warn;
             if (st.State == WsState.Missing) return Theme.Ink3;

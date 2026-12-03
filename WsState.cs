@@ -25,6 +25,7 @@ namespace Installer
         internal const string Broken = "broken";          // 文件在，但结构不完整
         internal const string HasUpdate = "update";       // 已下载、接口上已有新版（旧名 UpToDate 意思正好相反，2026-12-01 改名）
         internal const string Missing = "missing";        // 下过，但文件不在了
+        internal const string Queued = "queued";           // 配套排队中，还没轮到它下
 
         internal sealed class Info
         {
@@ -118,6 +119,12 @@ namespace Installer
                 info.Running = live.Running;
                 info.Paused = live.Paused;
                 info.Size = live.Size;
+                if (live.Queued)
+                {
+                    info.State = Queued;
+                    info.Text = "排队中";
+                    return info;
+                }
                 if (live.Size > 0 && live.Got > 0) info.Pct = (int)Math.Min(100, live.Got * 100 / live.Size);
                 if (live.Running)
                 {

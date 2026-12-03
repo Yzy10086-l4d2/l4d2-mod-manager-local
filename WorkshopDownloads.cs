@@ -25,6 +25,7 @@ namespace Installer
 
         public bool Running { get { return Status == "downloading"; } }
         public bool Paused { get { return Status == "paused"; } }
+        public bool Queued { get { return Status == "queued"; } }
 
         public bool ExistsOnDisk
         {
@@ -270,6 +271,48 @@ namespace Installer
                 }
                 items.Insert(0, d);
             }
+            // 立刻落盘：下载途中关程序 / 断电，这条任务才不会整条消失（12-03 用户反馈：
+            // 以前运行中的记录被 Save 跳过、Begin 也不存，关掉程序后列表里连痕迹都没有）。
+            Save();
+            Fire();
+        }
+
+        /// <summary>先占一行「排队中」：配套是一个一个下的，轮到它之前也要在「我的下载」里看得见。</summary>
+        public static void Enqueue(string id, string title, string url, string dir)
+        {
+            Ensure();
+            if (string.IsNullOrEmpty(id)) return;
+            WsDownload d = new WsDownload();
+            d.Id = id; d.Title = title ?? ""; d.Url = url ?? ""; d.Dir = dir ?? "";
+            d.Status = "queued";
+            d.Time = DateTime.Now;
+            lock (gate)
+            {
+                // 同 ID 只留一条：已经在下 / 已排队的不要被盖掉
+                WsDownload reuse = null;
+                for (int i = items.Count - 1; i >= 0; i--)
+                {
+                    WsDownload x = items[i];
+                    if (x.Id != d.Id) continue;
+                    if (x.Running || x.Queued || x.Paused) return;
+                    items.RemoveAt(i);
+                    if (reuse == null) reuse = x;
+                }
+                if (reuse != null)
+                {
+                    reuse.Title = d.Title;
+                    reuse.Url = d.Url;
+                    reuse.Dir = d.Dir;
+                    reuse.Status = "queued";
+                    reuse.Time = d.Time;
+                    reuse.Got = 0;
+                    reuse.Error = "";
+                    reuse.Path = "";
+                    d = reuse;
+                }
+                items.Insert(0, d);
+            }
+            Save();
             Fire();
         }
 
@@ -277,19 +320,21 @@ namespace Installer
         {
             Ensure();
             bool hit = false;
+            bool learnedSize = false;
             lock (gate)
             {
                 foreach (WsDownload d in items)
                 {
                     if (!d.Running || d.Id != id) continue;
                     d.Got = got;
+                    if (total > 0 && d.Size == 0) learnedSize = true;
                     if (total > 0) d.Size = total;
                     d.LastTick = DateTime.Now;
                     hit = true;
                     break;
                 }
             }
-            if (hit) Fire();
+            if (hit) { if (learnedSize) Save(); Fire(); }
         }
 
         public static void Finish(string id, bool ok, string path, long size, string error)
@@ -433,6 +478,7 @@ namespace Installer
                     d.Error = f.Length > 7 ? f[7] : "";
                     // 上次没写完就退出了：不该继续显示「下载中」，改成失败并说明能接着续下
                     if (d.Status == "downloading") { d.Status = "fail"; d.Error = "上次没下完（程序退出或断网），点「重新下载」接着下"; }
+                    if (d.Status == "queued") { d.Status = "fail"; d.Error = "上次还没轮到就退出了，点「重新下载」从头下"; }
                     d.Dir = d.Path.Length > 0 ? SafeDir(d.Path) : "";
                     WsDownload old;
                     if (byId.TryGetValue(d.Id, out old))
@@ -465,7 +511,8 @@ namespace Installer
                 {
                     foreach (WsDownload d in items)
                     {
-                        if (d.Running) continue;      // 运行中的不落盘，重启后不该是"在下载"
+                        // 运行中的也写：Status 落成 downloading，下次启动 Read() 会把它翻成
+                        // 「上次没下完（程序退出或断网）」并给出「重新下载」入口，而不是凭空消失。
                         sb.AppendLine(string.Join("\t", new string[] {
                             d.Time.ToString("yyyy-MM-dd HH:mm:ss"),
                             Clean(d.Id), Clean(d.Title), Clean(d.Path),
