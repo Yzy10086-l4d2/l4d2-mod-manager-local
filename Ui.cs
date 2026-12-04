@@ -2667,7 +2667,7 @@ namespace Installer
                         Core.Log("INFO", "GALSHOT 返回自检① 点开配套后 " + f.BackForTest() + "（期望 栈=0 在=" + id + "）");
                         Core.Log("INFO", "GALSHOT 返回自检② 再按返回 " + f.BackForTest() + "（期望 在=卡片墙）");
                     }
-                    else Core.Log("INFO", "GALSHOT 返回自检：这条没有配套，跳过");Core.Log("INFO", "GALSHOT 已截图 gallery-real-detail.png（" + one[0].Title + "）");
+                    else Core.Log("INFO", "GALSHOT 返回自检：没有配套可点，按一次返回 " + f.BackForTest() + "（期望 在=卡片墙 键=×）");Core.Log("INFO", "GALSHOT 已截图 gallery-real-detail.png（" + one[0].Title + "）");
                     f.Close();
                 }
                 return 0;

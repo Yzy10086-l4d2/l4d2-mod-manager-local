@@ -254,7 +254,8 @@ namespace Installer
             Add(d, "环境自检", "Self-check");
             Add(d, "保存后立即生效，不改已经装进游戏的文件。", "Takes effect right after saving; installed game files are untouched.");
             Add(d, "（点卡片看介绍）", "(Click a card for details)");
-            Add(d, "← 返回", "← Back");
+            Add(d, "返回上一级", "Back one level");
+            Add(d, "关闭窗口", "Close window");
             Add(d, "下载这个 MOD", "Download this mod");
             Add(d, "在浏览器打开", "Open in browser");
             Add(d, "看原文", "Show original");

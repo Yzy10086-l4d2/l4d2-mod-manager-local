@@ -55,7 +55,6 @@ namespace Installer
         private int flowW = 0;              // 上一次排版用的宽度，宽度变了要重排
         private readonly System.Windows.Forms.Timer animTick = new System.Windows.Forms.Timer();
         private readonly Label lblHeroHint = new Label();      // 大图没加载出来时的说明（空白块看不出是没图还是坏了）
-        private readonly FlatButton btnBack = new FlatButton();
         private readonly FlatButton btnOpen = new FlatButton();
         private readonly FlatButton btnGet = new FlatButton();
         private readonly FlatButton btnDeps = new FlatButton();      // 配套 MOD（正文里写了工坊链接的）
@@ -131,7 +130,10 @@ namespace Installer
         // 详情页一层层点下去的历史（配套 → 它的配套、合集 → 合集里的 MOD、正文链接）。
         // 返回键 / Esc / 鼠标侧键都按这个栈原路退回，栈空了才回卡片墙或下载页。2026-12-03 用户要求。
         private readonly List<WsItem> detailStack = new List<WsItem>();
-        private CaptionButton capClose;                 // 自绘窗框右上角的 ×（画廊页用）
+        // 右上角只有两种形态（2026-12-04 用户要求）：这一层的根（卡片墙 / 我的下载）是「×」关窗回主界面；
+        // 进了详情页换成「←」，只回上一级（上一条详情 / 卡片墙 / 我的下载），不跳级、不顺手关窗。
+        private CaptionButton capClose;
+        private CaptionButton capBack;
 
         private bool downsMode;                        // true = 整个窗口切到「我的下载」
         private bool startDowns;                       // 开窗就停下载页（顶栏「我的下载」图标进来）
@@ -211,8 +213,18 @@ namespace Installer
                 ShowInTaskbar = false;
             }
             capClose = Theme.BorderlessChrome(this, true, true);   // 标题 + × / □，四边可拉伸
-            // 2026-12-02 用户要求：两个页签（创意工坊 / 我的下载）右上角统一只留 ×（关闭）。
-            // 原来下载页那颗「←」删掉 —— 关窗就是回主界面，不用再分「返回哪一页」。
+            capClose.AccessibleName = Lang.S("关闭窗口");
+            // 2026-12-04 用户要求：右上角只有「× 关闭」和「← 返回上一级」两种形态。
+            // 同一个位置叠两颗、只亮一颗：卡片墙 / 我的下载亮 ×（两页共用，关窗回主界面），
+            // 进详情页亮 ←（只退一级，见 SyncCaption）。详情页底部原来那颗「← 返回」删掉。
+            capBack = new CaptionButton();
+            capBack.Button = CaptionButton.Kind.Back;
+            capBack.SetBounds(ClientSize.Width - 44, 0, 44, 30);
+            capBack.AccessibleName = Lang.S("返回上一级");
+            capBack.Visible = false;
+            capBack.Click += delegate { ShowGallery(); };
+            Controls.Add(capBack);
+            Resize += delegate { if (capBack != null) capBack.Left = ClientSize.Width - 44; };
             Icon = Theme.WindowIcon("shop");            // 任务栏单独一个图标，跟下载管理区分开
 
             // ---- 顶部：找 ----
@@ -448,10 +460,6 @@ namespace Installer
             collList.BackColor = Color.Transparent;
             detail.Controls.Add(collList);
 
-            btnBack.Text = Lang.S("← 返回");
-            btnBack.Click += delegate { ShowGallery(); };
-            detail.Controls.Add(btnBack);
-
             btnDeps.Text = Lang.S("配套 MOD");
             btnDeps.Visible = false;
             btnDeps.Click += delegate { DownloadDeps(false); };
@@ -672,7 +680,6 @@ namespace Installer
             host.Visible = !dm;
             if (dm) detail.Visible = false;
             downsPage.Visible = dm;
-            if (capClose != null) capClose.Visible = true;   // 两页都留 ×：下载页也不再换「←」
             int pageTop = dm ? S(14) + S(34) : S(56) + S(34);
             downsPage.SetBounds(m, pageTop, W - 2 * m, Math.Max(S(200), H - pageTop - S(12)));
 
@@ -824,12 +831,13 @@ namespace Installer
                 cmtBox.SetBounds(0, cy + S(20), dw, cmtBoxH);
             }
 
-            btnBack.SetBounds(0, btnY, S(88), S(32));
-            btnGet.SetBounds(S(96), btnY, S(116), S(32));
-            btnDeps.SetBounds(S(220), btnY, S(132), S(32));
-            btnOpen.SetBounds(btnDeps.Visible ? S(360) : S(228), btnY, S(120), S(32));
+            // 返回收进右上角那颗键之后，底排从 0 起排（2026-12-04）
+            btnGet.SetBounds(0, btnY, S(116), S(32));
+            btnDeps.SetBounds(S(124), btnY, S(132), S(32));
+            btnOpen.SetBounds(btnDeps.Visible ? S(264) : S(132), btnY, S(120), S(32));
             btnFav.SetBounds(btnOpen.Right + S(8), btnY, S(96), S(32));
             btnLang.SetBounds(dw - S(96), btnY, S(96), S(32));
+            SyncCaption();          // 右上角键的形态：详情页 = ←，其余 = ×
         }
 
         // ---------------------------------------------------------- 找
@@ -1297,15 +1305,6 @@ namespace Installer
             ShowDetail(it);
         }
 
-        /// <summary>返回键上写什么：栈里还有上一条就是「返回」，否则按这窗口的来路给（关闭 / 我的下载 / 返回）。</summary>
-        private string BackCaption()
-        {
-            if (detailStack.Count > 0) return Lang.S("← 返回");
-            if (DetailOnly) return Lang.S("← 关闭");
-            if (fromDowns) return Lang.S("← 我的下载");
-            return Lang.S("← 返回");
-        }
-
         /// <summary>
         /// 详情页里再点一条（配套、合集、正文链接）：先把当前这条压进栈，返回时能回到它。
         /// 直接调 ShowDetail 就是「换一页」，返回会一步跳回卡片墙 —— 那就是用户说的不合理。
@@ -1357,6 +1356,22 @@ namespace Installer
             grid.Relayout();
             host.Relayout();
             grid.Focus();                 // 回到墙上就把焦点交给它，滚轮/键盘立刻可用
+            SyncCaption();
+        }
+
+        /// <summary>
+        /// 右上角那颗键的形态（2026-12-04 用户要求：全程序只有「关闭」和「返回上一级」两种）：
+        /// 详情页有上一级 → ←；卡片墙 / 我的下载是这一层的根 → ×。
+        /// 两颗叠在同一个位置、只亮一颗，所以「右上角那个按钮」永远只有一个动作，不会跳级。
+        /// </summary>
+        private void SyncCaption()
+        {
+            if (capClose == null || capBack == null) return;
+            bool atDetail = detail != null && detail.Visible;
+            capBack.Visible = atDetail;
+            capClose.Visible = !atDetail;
+            if (atDetail) capBack.BringToFront();
+            else capClose.BringToFront();
         }
 
         private void ShowDetail(WsItem it)
@@ -1390,10 +1405,10 @@ namespace Installer
             if (it == null) return;
             detailItem = it;
             int token = ++detailToken;
-            btnBack.Text = BackCaption();
             host.Visible = false;
             detail.Visible = true;
             detail.BringToFront();
+            SyncCaption();                  // 右上角从「×」换成「← 返回上一级」
             btnTop.Visible = false;         // 详情页是一屏独立页面，翻页按钮属于卡片墙
             btnPrevPage.Visible = false;
             btnNextPage.Visible = false;
@@ -3290,7 +3305,7 @@ namespace Installer
             string where = (detail != null && detail.Visible)
                 ? (detailItem == null ? "详情?" : detailItem.Id)
                 : ((downsPage != null && downsPage.Visible) ? "我的下载" : "卡片墙");
-            return "栈=" + detailStack.Count + " 在=" + where + " 键=" + btnBack.Text;
+            return "栈=" + detailStack.Count + " 在=" + where + " 键=" + ((detail != null && detail.Visible) ? "←" : "×");
         }
 
         /// <summary>外部（前置底座卡片双击等）直接开某一条的详情，不经过搜索。</summary>
