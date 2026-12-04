@@ -193,6 +193,15 @@ namespace Installer
         // 注意：Timer 必须活在 UI 线程（后台线程上建的 Timer 没有 Pump，永远不会响）。
         private System.Windows.Forms.Timer scanWatch;
         private int scanWatchSec;
+        // 扫库看门狗（2026-12-04）：下载完成后那次自动重扫，后台几十毫秒就扫完了，
+        // 界面却一直停在「正在扫库… 160 s」——收尾只靠一次 BeginInvoke，那一下丢了就再没人复位。
+        // 现在 UI 侧自己盯：线程报完成号就收尾；超过 ScanTimeoutMs 还没报就判定卡住、强制复位。
+        private int scanSeq;                 // 每开扫 +1
+        private volatile int scanDoneSeq;    // 后台线程扫完写进来的完成号
+        private int scanStartTick;
+        private Action scanFinish;           // 扫完要在 UI 线程补做的刷新（null = 只复位）
+        private System.Windows.Forms.Timer scanGuard;
+        internal int ScanTimeoutMs = 45000;  // 自检会临时改小；实测 45 个 vpk 扫完只要 163 ms，45 秒还不报完成就是真出事
 
         private void StartScanWatch()
         {
@@ -210,6 +219,14 @@ namespace Installer
                         if (scanWatchSec == 30)
                             Core.Log("WARN", "扫库超过 30 s 还没结束，明显不对劲；对照上面的阶段计时找卡点");
                         lblStatus.Text = "正在扫库… " + scanWatchSec + " s";
+                        // 兜底：连心跳都跑到 120 s 了，就别再装作「正在扫库」，直接告诉用户去重开程序。
+                        if (scanWatchSec * 1000 >= 120000)
+                        {
+                            Core.Log("WARN", "扫库心跳到了 " + scanWatchSec + " s，判定卡死（阶段=" + (Core.Phase ?? "") + "）");
+                            scanWatch.Stop();
+                            SetBusy(false);
+                            SetStatus("扫库卡住了，请重开程序（详情看日志）");
+                        }
                     };
                 }
                 scanWatchSec = 0;
@@ -218,6 +235,58 @@ namespace Installer
         }
 
         internal bool Ready { get { return !initializing; } }
+
+        // ---- 扫库看门狗 ----
+        /// <summary>开一次扫库的盯人计时（必须在 UI 线程调用）。finish = 真扫完后要补的刷新，可为 null。</summary>
+        private void StartScanGuard(Action finish)
+        {
+            scanSeq++;
+            scanDoneSeq = 0;
+            scanStartTick = Environment.TickCount;
+            scanFinish = finish;
+            if (scanGuard == null)
+            {
+                scanGuard = new System.Windows.Forms.Timer();
+                scanGuard.Interval = 250;
+                scanGuard.Tick += delegate { TickScanGuard(); };
+            }
+            scanGuard.Start();
+        }
+
+        private void TickScanGuard()
+        {
+            if (scanGuard == null) return;
+            if (scanDoneSeq == scanSeq)
+            {
+                scanGuard.Stop();
+                EndScanUi();
+                return;
+            }
+            int ms = Environment.TickCount - scanStartTick;
+            if (ms < 0) ms = 0;
+            if (ms < ScanTimeoutMs) return;
+            scanGuard.Stop();
+            // 卡住时只收进度条，闸门（scanning）保持关闭：
+            // 后台可能还在写 ModList / Groups，这时候放开闸门让界面去读，会从「卡」变成「集合已修改」的真崩溃。
+            Core.Log("WARN", "扫库看门狗：" + ScanTimeoutMs + " ms 还没完成号（阶段=" + (Core.Phase ?? "") + "），先收起进度条；闸门保持关闭，避免后台还在写时界面去读");
+            if (scanWatch != null) scanWatch.Stop();      // 别再让心跳把状态行改回「正在扫库… N s」
+            SetBusy(false);
+            SetStatus("扫库很慢，还在后台跑；等不下去就重开程序");
+        }
+
+        /// <summary>扫库真跑完了：闸门 / 忙碌条 / 状态行一起复位，再补做刷新。卡死路径不走这里。</summary>
+        private void EndScanUi()
+        {
+            Action f = scanFinish;
+            scanFinish = null;
+            scanning = false;
+            if (scanWatch != null) scanWatch.Stop();
+            SetBusy(false);
+            SetStatus("就绪");
+            if (f == null) return;
+            try { f(); }
+            catch (Exception ex) { Core.Log("FAIL", "扫库后收尾失败: " + ex.Message); }
+        }
 
         private void BeginInit()
         {
@@ -2937,25 +3006,21 @@ namespace Installer
             StartScanWatch();
             // 不再用顶部那条走动进度带：它压在右栏顶上，用户会以为「状态栏跑到上面去了」。
             // 重扫的进度交给底部状态行 + 扫库心跳，界面保持原样。
+            // 收尾不再只靠一次 BeginInvoke（12-04 就是那一下丢了，界面永远「正在扫库…160 s」）：
+            // 后台线程只负责写完成号，刷新由看门狗在 UI 线程上执行，卡住也会自己复位。
+            StartScanGuard(delegate
+            {
+                RefreshMods();
+                Core.Log("OK", "已重扫：共 " + Core.ModList.Count + " 个 vpk");
+                if (then != null) then();
+                FlushAfterScan();
+            });
+            int mySeq = scanSeq;
             System.Threading.Thread th = new System.Threading.Thread(delegate()
             {
-                string err = null;
                 try { Core.ScanMods(); }
-                catch (Exception ex) { err = ex.Message; Core.Log("FAIL", "重扫失败: " + ex.Message); }
-                SafeBeginInvoke(delegate()
-                {
-                    scanning = false;
-                    SetBusy(false);
-                    SetStatus("就绪");
-                    try
-                    {
-                        RefreshMods();
-                        if (err == null) Core.Log("OK", "已重扫：共 " + Core.ModList.Count + " 个 vpk");
-                        if (then != null) then();
-                        FlushAfterScan();
-                    }
-                    catch (Exception ex) { Core.Log("FAIL", "重扫后刷新失败: " + ex.Message); }
-                });
+                catch (Exception ex) { Core.Log("FAIL", "重扫失败: " + ex.Message); }
+                scanDoneSeq = mySeq;
             });
             th.IsBackground = true;
             th.Start();
@@ -4973,13 +5038,22 @@ namespace Installer
             });
             th.IsBackground = true;
             th.Start();
+            // 兜底超时：后台活卡住时这里以前会永远 DoEvents，界面看着活着、其实什么都点不动（像崩了）。
+            int woken = Environment.TickCount;
+            bool bgTimeout = false;
             while (!bgDone)
             {
                 Application.DoEvents();
                 System.Threading.Thread.Sleep(40);
+                if (Environment.TickCount - woken > 180000) { bgTimeout = true; break; }
             }
             Cursor = Cursors.Default;
             bar.Style = ProgressBarStyle.Blocks;
+            if (bgTimeout && !bgDone)
+            {
+                Core.Log("WARN", "后台任务超过 180 秒没结束（" + status + "），放弃等待、恢复界面");
+                throw new InvalidOperationException("后台任务超时：超过 180 秒还没结束");
+            }
             if (bgError != null)
             {
                 Core.Log("FAIL", "后台任务出错: " + bgError.Message);

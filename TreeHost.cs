@@ -355,6 +355,44 @@ namespace Installer
             else Core.Log("INFO", "SCANRACE 补切完成，目录 = " + Core.Cfg.GameRoot);
 
             Console.WriteLine("scanrace failures = " + bad);
+
+            // 扫库看门狗 ①：后台早已扫完、只是那次 BeginInvoke 丢了（12-04 的真实现场）—— 看门狗要照样收尾
+            bool finished = false;
+            scanning = true;
+            StartScanGuard(delegate { finished = true; });
+            scanDoneSeq = scanSeq;              // 模拟后台线程写完完成号
+            DateTime t1 = DateTime.Now;
+            while ((DateTime.Now - t1).TotalMilliseconds < 1200)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(50);
+            }
+            if (scanning || !finished)
+            {
+                Core.Log("FAIL", "扫库看门狗：完成号已写、回调没了，界面没被收尾（还会永远是「正在扫库」）");
+                bad++;
+            }
+            else Core.Log("INFO", "扫库看门狗：回调丢了也能收尾，耗时 " + (int)(DateTime.Now - t1).TotalMilliseconds + " ms");
+
+            // 扫库看门狗 ②：后台真的卡死、永远不报完成 —— 只许收起进度条，闸门必须保持关闭（否则界面读正在写的表会真崩）
+            int oldMs = ScanTimeoutMs;
+            ScanTimeoutMs = 800;
+            scanning = true;
+            StartScanGuard(null);
+            DateTime t2 = DateTime.Now;
+            while ((DateTime.Now - t2).TotalMilliseconds < 2500)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(50);
+            }
+            bool saidSlow = lblStatus.Text != null && lblStatus.Text.StartsWith("扫库很慢");
+            if (!scanning) { Core.Log("FAIL", "扫库看门狗：卡死时放开了闸门，后台还在写就会被界面读成「集合已修改」"); bad++; }
+            if (!saidSlow) { Core.Log("FAIL", "扫库看门狗：卡死后状态行没提示（用户不知道发生了什么），实际状态行=「" + lblStatus.Text + "」"); bad++; }
+            if (scanGuard != null && scanGuard.Enabled) { Core.Log("FAIL", "扫库看门狗：超时后计时器还在跑"); bad++; }
+            if (scanning && saidSlow) Core.Log("INFO", "扫库看门狗：卡死只收进度条、闸门没松");
+            scanning = false;
+            ScanTimeoutMs = oldMs;
+            Console.WriteLine("scanrace(含看门狗) failures = " + bad);
             return bad;
         }
 
