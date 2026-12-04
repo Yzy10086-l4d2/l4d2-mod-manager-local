@@ -624,37 +624,8 @@ namespace Installer
         /// </summary>
         private void DrawSkeletonCard(Graphics g, Rectangle r, int idx)
         {
-            using (GraphicsPath p = Theme.Round(r, Dpi.S(Theme.CardR)))
-            {
-                using (SolidBrush b = new SolidBrush(Theme.Surface)) g.FillPath(b, p);
-                using (Pen pen = new Pen(Theme.CardEdge)) g.DrawPath(pen, p);
-            }
-            Rectangle ir = new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, imgH);
-            using (SolidBrush b = new SolidBrush(Theme.SkeletonFill)) g.FillRectangle(b, ir);
-
-            // 三条灰条对应真实卡片的「标题第一行 / 标题第二行 / 订阅·大小」三块
-            int tx = r.X + Dpi.S(10);
-            int w = r.Width - Dpi.S(20);
-            int[] pct = new int[]
-            {
-                64 + (idx * 13) % 24,        // 标题一：64% ~ 87%
-                38 + (idx * 17) % 26,        // 标题二：38% ~ 63%
-                22 + (idx * 11) % 16         // 元信息：22% ~ 37%
-            };
-            using (SolidBrush b = new SolidBrush(Theme.SkeletonBar))
-            {
-                g.FillRectangle(b, tx, ir.Bottom + Dpi.S(10), Math.Max(Dpi.S(24), w * pct[0] / 100), Dpi.S(11));
-                g.FillRectangle(b, tx, ir.Bottom + Dpi.S(27), Math.Max(Dpi.S(24), w * pct[1] / 100), Dpi.S(11));
-                g.FillRectangle(b, tx, ir.Bottom + Dpi.S(46), Math.Max(Dpi.S(20), w * pct[2] / 100), Dpi.S(9));
-            }
-            // 扫光：静态骨架看起来像"卡住了"，一道走动的光才像"在加载"
-            Region old = g.Clip;
-            using (GraphicsPath p = Theme.Round(r, Dpi.S(Theme.CardR)))
-            {
-                g.SetClip(p);
-                Pulse.PaintSheen(g, r);
-            }
-            g.Clip = old;
+            // 画法只留一份：Theme.PaintCardSkeleton（画廊与推荐区共用，长得必须一样）
+            Theme.PaintCardSkeleton(g, r, idx, imgH, Pulse.Animating ? 1 : -1);
         }
 
         // 单张卡片到位就淡：只淡这一张、460ms ease-out、上浮 8px，不缩放、不排队（12-05 用户选 B）

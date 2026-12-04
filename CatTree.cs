@@ -7768,9 +7768,7 @@ namespace Installer
         private readonly List<Image> pics = new List<Image>();
         private bool skeleton;
         private int hover = -1;
-        private readonly Timer shimmer = new Timer();     // 骨架屏扫光：30ms 一动
-        private int shimmerMs = -1;                       // 骨架已经挂了多久（毫秒）；<0 = 不扫
-        private int shimmerStart;                         // 骨架挂上的时刻（Environment.TickCount）
+        // 扫光不再自带定时器：和画廊一样挂到 Pulse 上（同一个 33ms 心跳、同一道柔光带）
         // 缩略图到了不要"啪"地出现：按卡片顺序错开 35ms 依次淡入（2026-12-01 用户要求）
         private readonly Dictionary<string, DateTime> fadeAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly Timer fadeTimer = new Timer();
@@ -7803,16 +7801,6 @@ namespace Installer
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Surface;
-            // 2026-12-04（用户定）：扫光一直扫到内容出来为止，中间不再「扫一次歇 2.6 秒」——
-            // 以前静下来那段看着像动画提前结束，其实还在加载。节奏仍是 1.6 秒一遍，每张卡按序号
-            // 顺延 90ms 起步（Theme 里算），这里只负责报「挂了多久」。
-            shimmer.Interval = 33;
-            shimmer.Tick += delegate
-            {
-                int t0 = unchecked(Environment.TickCount - shimmerStart);
-                shimmerMs = t0 < 0 ? 0 : t0;
-                Invalidate();
-            };
         }
 
         private int Cols { get { int w = Width - Pad * 2 + G; return Math.Max(0, w / (CW + G)); } }
@@ -7824,9 +7812,7 @@ namespace Installer
             skeleton = true; hover = -1; emptyText = ""; emptyHint = "";
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
             pics.Clear(); items.Clear(); fadeAt.Clear();
-            shimmerMs = -1;
-            shimmerStart = Environment.TickCount;
-            if (!shimmer.Enabled) shimmer.Start();
+            Pulse.Watch(this);                 // 骨架挂着就一直扫，内容到了再 Forget
             Invalidate();
         }
 
@@ -7834,7 +7820,7 @@ namespace Installer
         {
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
             pics.Clear(); items.Clear(); fadeAt.Clear();
-            if (shimmer.Enabled) shimmer.Stop();
+            Pulse.Forget(this);
             skeleton = false; hover = -1; emptyText = ""; emptyHint = "";
             int n = Math.Min(its.Count, imgs.Count);
             for (int i = 0; i < n; i++) { items.Add(its[i]); pics.Add(imgs[i]); }
@@ -7850,7 +7836,7 @@ namespace Installer
         {
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
             pics.Clear(); items.Clear(); fadeAt.Clear();
-            if (shimmer.Enabled) shimmer.Stop();
+            Pulse.Forget(this);
             skeleton = false; hover = -1; emptyHot = false;
             emptyText = text ?? ""; emptyHint = hint ?? "";
             Invalidate();
@@ -7940,18 +7926,14 @@ namespace Installer
             g.Clear(BackColor);
             if (skeleton)
             {
-                // 系统关了动画（或用户勾了减少动效）就不扫光，直接画一帧静态骨架
-                if (Theme.MotionEnabled)
-                {
-                    if (!shimmer.Enabled) { shimmerMs = 0; shimmerStart = Environment.TickCount; shimmer.Start(); }
-                }
-                else if (shimmer.Enabled) shimmer.Stop();
-                // 2026-12-04：加载中不再只画第 0 张 —— 整页卡片一次列出来，每张按序号错开相位自己扫光
+                // 扫光挂 Pulse：和画廊同一个心跳、同一道柔光带（关掉动效就只画静态骨架）
+                if (Pulse.Animating) Pulse.Watch(this); else Pulse.Forget(this);
                 int capSk = Math.Min(Math.Max(1, Capacity), 24);
                 for (int i = 0; i < capSk; i++)
                 {
-                    Theme.PaintCardSkeleton(g, CardRect(i), i, CH,
-                        Theme.MotionEnabled ? shimmerMs : -1);
+                    Rectangle sr = CardRect(i);
+                    sr.Height += TH;               // 卡片底要盖住标题区，灰条才落在卡里
+                    Theme.PaintCardSkeleton(g, sr, i, CH, Pulse.Animating ? 1 : -1);
                 }
                 return;
             }
@@ -7966,9 +7948,11 @@ namespace Installer
                 WsItem ri = items[i];
                 if (ri != null && !string.IsNullOrEmpty(ri.Preview) && (i >= pics.Count || pics[i] == null))
                 {
-                    bool sweep = Theme.MotionEnabled;               // 关掉动效时骨架不扫光，也不留定时器空转
-                    if (sweep && !shimmer.Enabled) { shimmerMs = 0; shimmerStart = Environment.TickCount; shimmer.Start(); }
-                    Theme.PaintCardSkeleton(g, r, i, CH, sweep ? shimmerMs : -1);   // 和画廊同一份骨架画法（起步顺延在画法里按 idx 走）
+                    bool sweep = Pulse.Animating;                   // 关掉动效时骨架不扫光
+                    if (sweep) Pulse.Watch(this);
+                    Rectangle sr = r;
+                    sr.Height += TH;                                // 卡片底盖住标题区
+                    Theme.PaintCardSkeleton(g, sr, i, CH, sweep ? 1 : -1);   // 和画廊同一份骨架画法
                     needShimmer = sweep;
                     continue;
                 }
@@ -8059,7 +8043,7 @@ namespace Installer
                 }
                 catch { }
             }
-            if (!needShimmer && shimmer.Enabled) shimmer.Stop();   // 没有骨架要画了，扫光别一直空转
+            if (!needShimmer) Pulse.Forget(this);                   // 没有骨架要画了，心跳别一直空转
         }
 
         /// <summary>失败/空结果那张卡：虚线框 + 两行字（第二行就是「点这里重试」）。</summary>
@@ -8090,7 +8074,7 @@ namespace Installer
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { try { shimmer.Stop(); shimmer.Dispose(); } catch { } }
+            if (disposing) { try { Pulse.Forget(this); } catch { } }
             base.Dispose(disposing);
         }
 

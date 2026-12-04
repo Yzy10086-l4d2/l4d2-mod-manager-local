@@ -685,44 +685,40 @@ namespace Installer
         /// </summary>
         internal static void PaintCardSkeleton(Graphics g, Rectangle r, int idx, int imgH, int animMs)
         {
-            using (System.Drawing.Drawing2D.GraphicsPath p = Round(r, Dpi.S(10)))
+            using (System.Drawing.Drawing2D.GraphicsPath p = Round(r, Dpi.S(CardR)))
             {
                 using (SolidBrush b = new SolidBrush(Surface)) g.FillPath(b, p);
                 using (Pen pen = new Pen(CardEdge)) g.DrawPath(pen, p);
             }
-            Rectangle ir = new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, Math.Min(imgH, r.Height - 2));
+            if (imgH > r.Height - 2) imgH = Math.Max(0, r.Height - 2);
+            Rectangle ir = new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, imgH);
             using (SolidBrush b = new SolidBrush(SkeletonFill)) g.FillRectangle(b, ir);
-            int tx = r.X + Dpi.S(10), w = r.Width - Dpi.S(20);
-            int[] pct = new int[] { 64 + (idx * 13) % 24, 38 + (idx * 17) % 26 };
+            // 文字区自适应：画廊卡高（66px 文字区）放三条，推荐区小卡（18px）只放得下两条。
+            // 以前固定放在 +5/+13 两处、条高 8 —— 推荐区卡只有 76 高，第二根就压到卡片外了。
+            int th = r.Height - (ir.Bottom - r.Y) - Dpi.S(2);
+            int tx = r.X + Dpi.S(10);
+            int w = Math.Max(Dpi.S(12), r.Width - Dpi.S(20));
+            int[] pct = new int[] { 64 + (idx * 13) % 24, 38 + (idx * 17) % 26, 22 + (idx * 11) % 16 };
+            int bh = Math.Max(3, Math.Min(Dpi.S(11), th / 4));
+            int gap = Math.Max(Dpi.S(2), th / 8);
+            int y = ir.Bottom + Math.Max(Dpi.S(3), th / 6);
             using (SolidBrush b = new SolidBrush(SkeletonBar))
             {
-                int y = ir.Bottom + Dpi.S(5);
-                g.FillRectangle(b, tx, y, Math.Max(Dpi.S(20), w * pct[0] / 100), Dpi.S(8));
-                g.FillRectangle(b, tx, y + Dpi.S(13), Math.Max(Dpi.S(18), w * pct[1] / 100), Dpi.S(8));
+                for (int k = 0; k < 3; k++)
+                {
+                    int h = k == 2 ? Math.Max(3, bh - Dpi.S(2)) : bh;
+                    if (y + h > r.Bottom - Dpi.S(2)) break;
+                    g.FillRectangle(b, tx, y, Math.Max(Dpi.S(14), w * pct[k] / 100), h);
+                    y += h + gap;
+                }
             }
-            if (animMs < 0) return;                 // 不扫的时候直接不画渐变
-            using (System.Drawing.Drawing2D.GraphicsPath p = Round(r, Dpi.S(10)))
+            if (animMs < 0 || !Pulse.Animating) return;
+            // 扫光和画廊同一道：Pulse 的 1.6 秒柔光带（40% 卡宽、整墙同相位），不再各扫各的
+            using (System.Drawing.Drawing2D.GraphicsPath p = Round(r, Dpi.S(CardR)))
             {
                 Region old = g.Clip;
                 g.SetClip(p);
-                int bw = Math.Max(Dpi.S(40), r.Width / 3);
-                // 2026-12-04（用户定）：参数是「骨架已经挂了多久（毫秒）」。每张卡自己 1.6 秒扫一遍、
-                // 扫完立刻从头再来（内容没出来就一直扫，不断档）；相邻卡只是起步时间顺延 90ms，
-                // 不做相位取模 —— 那样序号大的卡会「从半路冒出」，看着像闪一下。
-                int t0 = animMs - idx * 90;
-                if (t0 < 0) return;                       // 还没轮到这张，先不画光
-                int phPm = (int)((long)(t0 % 1600) * 1000 / 1600);
-                int sx = r.X + (int)((long)phPm * (r.Width + bw) / 1000) - bw;
-                Rectangle band = new Rectangle(sx, r.Y - Dpi.S(8), bw, r.Height + Dpi.S(16));
-                using (System.Drawing.Drawing2D.LinearGradientBrush lg = new System.Drawing.Drawing2D.LinearGradientBrush(
-                           band, Color.Transparent, Color.Transparent, System.Drawing.Drawing2D.LinearGradientMode.Horizontal))
-                {
-                    System.Drawing.Drawing2D.ColorBlend cb = new System.Drawing.Drawing2D.ColorBlend(3);
-                    cb.Colors = new Color[] { Color.FromArgb(0, 120, 136, 152), Color.FromArgb(44, 120, 136, 152), Color.FromArgb(0, 120, 136, 152) };
-                    cb.Positions = new float[] { 0f, 0.5f, 1f };
-                    lg.InterpolationColors = cb;
-                    g.FillRectangle(lg, band);
-                }
+                Pulse.PaintSheen(g, r);
                 g.Clip = old;
             }
         }
