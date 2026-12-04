@@ -74,6 +74,10 @@ namespace Installer
         private readonly FlatButton btnLocate = new FlatButton();
         private readonly FlatButton btnDelete = new FlatButton();
         private readonly FlatButton btnOpenDir = new FlatButton();
+        private readonly FlatButton btnCheckAll = new FlatButton();   // 全部检查：所有记录过一遍完整性和更新
+        private volatile bool checkAllBusy;
+        private string statusNote = "";                               // 检查结果：别让 300ms 的合并刷新把它冲掉
+        private readonly System.Windows.Forms.Timer statusTimer = new System.Windows.Forms.Timer();   // 到点把结果行收回常态
         private readonly Dictionary<string, string> slotOfFile = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         // 卡片右下角的「分类胶囊」：绘制时填矩形，点击/悬停都按它判（2026-12-04 用户要求）
         private readonly Dictionary<int, Rectangle> chipOf = new Dictionary<int, Rectangle>();
@@ -145,6 +149,20 @@ namespace Installer
             btnOpenDir.Soft = true;
             btnOpenDir.Click += delegate { OpenFolder(Workshop.DestDir()); };
             Controls.Add(btnOpenDir);
+
+            // 2026-12-04 用户要求：加一颗「全部检查」，对所有 MOD 过一遍完整性和更新
+            btnCheckAll.Text = Lang.S("全部检查");
+            btnCheckAll.Soft = true;
+            btnCheckAll.Click += delegate { CheckAll(); };
+            Controls.Add(btnCheckAll);
+            statusTimer.Interval = 6000;
+            statusTimer.Tick += delegate
+            {
+                statusTimer.Stop();
+                if (IsDisposed) return;
+                statusNote = "";
+                try { RefreshPage(); } catch { }
+            };
 
             rows = new RowCanvas(this);
             Controls.Add(rows);
@@ -251,6 +269,10 @@ namespace Installer
             // 同一件事不再给两个入口（2026-12-01 用户要求去掉多余按钮）
             btnOpenDir.Visible = emptyAll;
             btnOpenDir.SetBounds(W - m - S(126), top, S(126), S(28));
+            // 「全部检查」只在有记录时露头：一条都没有时没什么可查的。
+            // 不能贴最右：那一格是外层窗口的「创意工坊 / 我的下载」页签，会被压住（2026-12-04 实测）。
+            btnCheckAll.Visible = !emptyAll;
+            btnCheckAll.SetBounds(W - m - S(200) - S(8) - S(96), top, S(96), S(28));
 
             int bodyTop = emptyAll ? top : top + S(28) + S(10);
             int bodyH = Math.Max(S(120), H - bodyTop - S(40));
@@ -506,7 +528,14 @@ namespace Installer
             lblEmpty.Visible = empty;
             if (empty) lblEmpty.BringToFront();
 
-            lblStatus.Text = all.Count == 0 ? "" : "共 " + all.Count + " 条 · 已下载 " + nDone + " · 异常 " + nBad + (nDown > 0 ? " · 下载中 " + nDown : "");
+            // 检查结果刚出来时先别被这行的统计冲掉：保留几秒，之后回到常态统计
+            if (statusNote.Length > 0)
+                lblStatus.Text = statusNote;
+            else
+            {
+                statusNote = "";
+                lblStatus.Text = all.Count == 0 ? "" : "共 " + all.Count + " 条 · 已下载 " + nDone + " · 异常 " + nBad + (nDown > 0 ? " · 下载中 " + nDown : "");
+            }
             UpdateButtons();
             UpdateDetail();
             LayoutPage();          // 筛选条 / 右栏按钮的显隐刚变过，位置要跟着重排
@@ -1041,6 +1070,81 @@ namespace Installer
         /// 「检查完整性」：结构完整就只报一句、不重下；缺件或坏包返回 false，交给 Redownload 去修。
         /// 校验本身走 WsState.IsIntact（同一份文件按 路径+大小+时间 缓存，不会每次都重读 119MB 的目录表）。
         /// </summary>
+        /// <summary>
+        /// 「全部检查」：把「我的下载」里每一条都过一遍 —— 先联网问作者有没有更新，再逐个校验 vpk 结构。
+        /// 只诊断、不自动下载：缺件的把名字列出来，要不要修由用户自己点（2026-12-04 用户要求）。
+        /// 放后台线程跑：几十条记录要读目录表，UI 线程会卡。
+        /// </summary>
+        private void CheckAll()
+        {
+            if (checkAllBusy) return;
+            List<WsDownload> all = WorkshopDownloads.All();
+            if (all.Count == 0) return;
+            checkAllBusy = true;
+            btnCheckAll.Enabled = false;
+            SetStatusNote(Lang.S("正在检查全部 MOD…"));
+            Thread t = new Thread(delegate()
+            {
+                int total = all.Count, ok = 0, bad = 0, upd = 0;
+                List<string> badNames = new List<string>();
+                try
+                {
+                    // 1) 更新：接口一次问 100 条；CheckUpdates 会把「服务器最新版本」回填进索引
+                    try { Workshop.CheckUpdates(null); } catch { }
+                    // 2) 完整性：按真实文件逐条校验（WsState 有缓存，不会每条都重读整份目录表）
+                    for (int i = 0; i < all.Count; i++)
+                    {
+                        WsDownload d = all[i];
+                        if (d == null || d.Running) continue;
+                        string f = FileOf(d);
+                        string why = "";
+                        bool intact = false;
+                        try { intact = WsState.IsIntact(f, out why); } catch { intact = false; }
+                        if (intact) ok++;
+                        else
+                        {
+                            bad++;
+                            if (badNames.Count < 8) badNames.Add(d.Title.Length > 0 ? d.Title : d.Id);
+                        }
+                    }
+                    // 3) 有更新的：上一步已经把最新版本写回去了，这里按状态数
+                    for (int i = 0; i < all.Count; i++)
+                    {
+                        try { if (WsState.Of(all[i].Id).State == WsState.HasUpdate) upd++; } catch { }
+                    }
+                }
+                catch (Exception ex) { Core.Log("FAIL", "全部检查出错：" + ex.Message); }
+                string[] badArr = badNames.ToArray();
+                int okF = ok, badF = bad, updF = upd, totF = total;
+                try
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    BeginInvoke((MethodInvoker)delegate()
+                    {
+                        checkAllBusy = false;
+                        btnCheckAll.Enabled = true;
+                        RefreshPage();
+                        string tail = "";
+                        if (badF > 0)
+                            tail = Lang.F(" · 缺件 {0}：", badF) + string.Join("、", badArr) + (badF > badArr.Length ? "…" : "");
+                        SetStatusNote(Lang.F("全部检查完成：共 {0} 条 · 完整 {1} · 有更新 {2}", totF, okF, updF) + tail);
+                    });
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Priority = ThreadPriority.BelowNormal;
+            t.Start();
+        }
+
+        /// <summary>状态行写一句话并压住几秒（300ms 的合并刷新不会立刻把它冲掉）。</summary>
+        private void SetStatusNote(string text)
+        {
+            statusNote = text == null ? "" : text;
+            lblStatus.Text = statusNote;
+            statusTimer.Stop();
+            statusTimer.Start();          // 6 秒后自动收回常态统计
+        }
         private int VerifyIntact()
         {
             WsDownload d = Sel();

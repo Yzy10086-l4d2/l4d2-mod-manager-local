@@ -2601,6 +2601,7 @@ namespace Installer
             {
                 int ok = 0, fail = 0;
                 List<string> gotNames = new List<string>();
+                List<string> noUrlNames = new List<string>();      // Steam 不给下载地址的（受限物品）
                 try
                 {
                     List<WsItem> items = Workshop.Fetch(ids);
@@ -2608,7 +2609,14 @@ namespace Installer
                     // 并把自己那一行的状态刷成「下载中 42%」——以前批量下完全不进记录，所以哪儿都看不到。
                     foreach (WsItem one in items)
                     {
-                        if (one == null || one.IsCollection || one.Url.Length == 0) { fail++; continue; }
+                        if (one == null || one.IsCollection || one.Url.Length == 0)
+                        {
+                            fail++;
+                            // 接口返回 result=9（文件对第三方不可见）时就是这样：没直链，只能去客户端订阅
+                            if (one != null && noUrlNames.Count < 5)
+                                noUrlNames.Add(one.Title.Length > 0 ? one.Title : one.Id);
+                            continue;
+                        }
                         string id = one.Id;
                         string dest = Path.Combine(dir, Workshop.SafeFileName(one.Title, one.Id));
                         WorkshopDownloads.Begin(id, one.Title, one.Url, dir);
@@ -2658,10 +2666,15 @@ namespace Installer
                 }
                 int okF = ok, failF = fail;
                 string[] gotArr = gotNames.ToArray();
+                string[] noUrlArr = noUrlNames.ToArray();
                 Ui(delegate()
                 {
                     btnDeps.Enabled = true;
-                    lblState.Text = Lang.F("配套 MOD 下载完成：成功 {0} / 失败 {1}", okF, failF);
+                    lblState.Text = Lang.F("配套 MOD 下载完成：成功 {0} / 失败 {1}", okF, failF)
+                        + (noUrlArr.Length > 0
+                            ? Lang.S("　·　拿不到下载地址（Steam 对第三方隐藏了这几个），请到 Steam 客户端订阅：")
+                              + string.Join("、", noUrlArr)
+                            : "");
                     RefreshDepRows();
                     try { if (owner != null) owner.RefreshAfterImport(gotArr); } catch { }
                 });
