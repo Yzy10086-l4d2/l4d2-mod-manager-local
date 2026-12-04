@@ -1842,7 +1842,7 @@ namespace Installer
             SetModCatFor(g);
         }
 
-        /// <summary>给指定的一个 MOD 打开「设置 MOD 分类」（下载页那行「改位置」也走这里，同一个窗口）。</summary>
+        /// <summary>给指定的一个 MOD 打开「设置 MOD 分类」（下载页卡片右下角的分类胶囊也走这里，同一个窗口）。</summary>
         internal void SetModCatFor(ModGroup g)
         {
             if (g == null) { MessageBox.Show("先选中一个 MOD。"); return; }
@@ -2746,6 +2746,9 @@ namespace Installer
                 g.Refresh();
                 Application.DoEvents();
                 Core.Log("INFO", "DOWNSHOT 行 dump " + g.DownsRowsForTest());
+                Core.Log("INFO", "DOWNSHOT 按钮 " + g.DownsButtonsForTest());
+                // 右栏是嵌套面板，PrintWindow 会漏掉它的子控件（截出来一整块黑），所以另存一张只画右栏的图
+                try { g.DownsPanelShotForTest(Path.Combine(Core.LogDir, "downloads-right.png")); } catch { }
                 Shot(g, "downloads-real");
                 // 抓完这一下才会真的走一遍自绘（PrintWindow 会触发 WM_PRINT），胶囊矩形到这时才填好
                 Core.Log("INFO", "DOWNSHOT 分类胶囊 " + g.DownsChipsForTest());   // 画在哪就得能点哪

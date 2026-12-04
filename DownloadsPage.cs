@@ -74,7 +74,6 @@ namespace Installer
         private readonly FlatButton btnLocate = new FlatButton();
         private readonly FlatButton btnDelete = new FlatButton();
         private readonly FlatButton btnOpenDir = new FlatButton();
-        private readonly FlatButton btnSlot = new FlatButton();       // 右栏「改位置」：归错了自己挑
         private readonly Dictionary<string, string> slotOfFile = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         // 卡片右下角的「分类胶囊」：绘制时填矩形，点击/悬停都按它判（2026-12-04 用户要求）
         private readonly Dictionary<int, Rectangle> chipOf = new Dictionary<int, Rectangle>();
@@ -179,11 +178,7 @@ namespace Installer
             btnCancel.Text = Lang.S("取消下载"); btnCancel.Soft = true; btnCancel.Click += delegate { CancelTask(); };
             btnLocate.Text = Lang.S("打开文件位置"); btnLocate.Soft = true; btnLocate.Click += delegate { Locate(); };
             btnDelete.Text = Lang.S("从磁盘删除"); btnDelete.Soft = false; btnDelete.Danger = true; btnDelete.Click += delegate { DeleteFile(); };
-            // 归错位置了能自己改：复用「设置 MOD 分类」那个窗口，改完重扫建树（12-02 用户要求）
-            // 12-04 起卡片右下角的分类胶囊也走同一条 ChangeCat，两处只有一份实现
-            btnSlot.Text = Lang.S("改位置");
-            btnSlot.Soft = true;
-            btnSlot.Click += delegate { ChangeCat(selIndex); };
+            // 12-04：右栏这颗「改位置」删了 —— 卡片右下角的分类胶囊已经能改（同一条 ChangeCat），一件事只留一个入口
             lblPrevHead.Text = Lang.S("预览图");
             lblInfoHead.Text = Lang.S("mod 详情");
             foreach (Label head in new Label[] { lblPrevHead, lblInfoHead })
@@ -193,7 +188,7 @@ namespace Installer
                 head.AutoSize = false;
                 right.Controls.Add(head);
             }
-            right.Controls.AddRange(new Control[] { lblTitle, lblMeta, lblState, lblPath, bar, lblProgLeft, lblProgRight, btnAgain, btnPause, btnCancel, btnLocate, btnSlot, btnDelete });
+            right.Controls.AddRange(new Control[] { lblTitle, lblMeta, lblState, lblPath, bar, lblProgLeft, lblProgRight, btnAgain, btnPause, btnCancel, btnLocate, btnDelete });
             Controls.Add(right);
 
             lblStatus.ForeColor = Theme.Ink3;
@@ -852,19 +847,11 @@ namespace Installer
             btnCancel.Visible = down;
             btnLocate.Visible = onDisk;
             btnDelete.Visible = onDisk;
-            // 能在这条记录对应的库里找到那一组，才给「改位置」
-            bool hasGroup = false;
-            if (has && sel.Path.Length > 0)
-            {
-                try { hasGroup = owner.GroupOfFile(Path.GetFileName(sel.Path)) != null; } catch { }
-            }
-            btnSlot.Visible = hasGroup;
-            foreach (FlatButton b in new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnSlot, btnDelete })
+            foreach (FlatButton b in new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnDelete })
                 b.Enabled = b.Visible;
             LayoutButtons();
         }
 
-        /// <summary>把可见的那几颗按钮从左往右摆，超宽就换行（宽度按各自的文字定，不硬塞两排）。</summary>
         /// <summary>进度目标值：开了「减少动态效果」就直接到位，否则交给 barAnim 追。</summary>
         private void SetBarTarget(int pct)
         {
@@ -878,21 +865,28 @@ namespace Installer
             if (!barAnim.Enabled) barAnim.Start();
         }
 
+        /// <summary>
+        /// 摆按钮：主操作（检查完整性 / 重新下载）独占一行、占满整栏；
+        /// 其余按文字宽度从左往右排，放不下再换行。12-04 删掉「改位置」后，把那一格还给主按钮。
+        /// </summary>
         private void LayoutButtons()
         {
             if (btnInnerW <= 0) return;
-            FlatButton[] bs = new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnSlot, btnDelete };
-            int rightEdge = S(12) + btnInnerW;
-            int x = S(12), y = btnRowY, h = S(30);
-            for (int i = 0; i < bs.Length; i++)
+            int x0 = S(12), rightEdge = S(12) + btnInnerW, h = S(30), gap = S(8);
+            int y = btnRowY;
+            if (btnAgain.Visible)
             {
-                FlatButton b = bs[i];
+                btnAgain.SetBounds(x0, y, btnInnerW, h);
+                y += h + gap;
+            }
+            int x = x0;
+            foreach (FlatButton b in new FlatButton[] { btnPause, btnCancel, btnLocate, btnDelete })
+            {
                 if (!b.Visible) continue;
-                // 宽度按文字量算（原来写死 96/80/90/112/88/96，换个语言或字号就截字）
                 int w = S(Theme.FitW(b.Text ?? "", Theme.UI, 76, 26));
-                if (x + w > rightEdge && x > S(12)) { x = S(12); y += h + S(8); }
+                if (x + w > rightEdge && x > x0) { x = x0; y += h + gap; }
                 b.SetBounds(x, y, w, h);
-                x += w + S(8);
+                x += w + gap;
             }
         }
 
@@ -950,6 +944,25 @@ namespace Installer
 
         /// <summary>已经画出来的胶囊个数：>0 说明列表这一帧真的走过自绘（截图前用它判"画面好了没"）。</summary>
         internal int ChipCountForTest() { return chipOf.Count; }
+
+        /// <summary>自检：右栏这排按钮摆在哪（画在哪就得能点哪，不许压边、不许叠）。</summary>
+        internal string ButtonsForTest()
+        {
+            string s = "innerW=" + btnInnerW + " ";
+            foreach (FlatButton b in new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnDelete })
+                if (b.Visible) s += "[" + (b.Text ?? "") + " " + b.Left + "," + b.Top + " " + b.Width + "x" + b.Height + "] ";
+            return s;
+        }
+
+        /// <summary>自检：单独把右栏画成一张图。PrintWindow 抓嵌套面板会漏子控件，截出来是一整块黑。</summary>
+        internal void RightPanelShotForTest(string path)
+        {
+            using (Bitmap b = new Bitmap(Math.Max(1, right.Width), Math.Max(1, right.Height)))
+            {
+                right.DrawToBitmap(b, new Rectangle(0, 0, b.Width, b.Height));
+                b.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
 
         internal string ItemsDumpForTest()
         {

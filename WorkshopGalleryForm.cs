@@ -672,8 +672,10 @@ namespace Installer
             bool dm = downsMode;
             lblCat.Visible = !dm; cboCat.Visible = !dm; txtQuery.Visible = !dm; btnSearch.Visible = !dm;
             cboSort.Visible = !dm;
-            btnTop.Visible = !dm; btnPrevPage.Visible = !dm; btnNextPage.Visible = !dm;
-            txtJump.Visible = !dm; lblJump.Visible = !dm; lblStatus.Visible = !dm;
+            // 翻页条和「已加载 N 个」是卡片墙自己的东西：详情页是一屏独立页面，不挂这一行（12-04）
+            bool wallBar = !dm && !(detail != null && detail.Visible);
+            btnTop.Visible = wallBar; btnPrevPage.Visible = wallBar; btnNextPage.Visible = wallBar;
+            txtJump.Visible = wallBar; lblJump.Visible = wallBar; lblStatus.Visible = wallBar;
             // 下载页不再给「← 创意工坊」单留一行（那一行中间全是空白）：返回走右上角那颗键，
             // 整块内容往上顶 42px，列表直接多出近两行的高度。
             segMode.Visible = true;              // 两段始终在场：在下载页里也要能看见「自己在哪」
@@ -1346,17 +1348,10 @@ namespace Installer
             host.Visible = true;
             detailItem = null;
             detailToken++;
-            // 翻页和「第 N 页」是卡片墙的东西，回详情页时不该跟着亮
-            btnTop.Visible = true;
-            btnPrevPage.Visible = true;
-            btnNextPage.Visible = true;
-            txtJump.Visible = true;
-            lblJump.Visible = true;
-            lblStatus.Visible = true;
+            ApplyLayout();          // 回墙上：翻页条重新露出来（详情页里这一行不挂）
             grid.Relayout();
             host.Relayout();
             grid.Focus();                 // 回到墙上就把焦点交给它，滚轮/键盘立刻可用
-            SyncCaption();
         }
 
         /// <summary>
@@ -1409,12 +1404,6 @@ namespace Installer
             detail.Visible = true;
             detail.BringToFront();
             SyncCaption();                  // 右上角从「×」换成「← 返回上一级」
-            btnTop.Visible = false;         // 详情页是一屏独立页面，翻页按钮属于卡片墙
-            btnPrevPage.Visible = false;
-            btnNextPage.Visible = false;
-            txtJump.Visible = false;
-            lblJump.Visible = false;
-            lblStatus.Visible = false;
 
             lblTitle.Text = it.Title.Length > 0 ? it.Title : "(无标题)";
             string meta = "";
@@ -2997,6 +2986,8 @@ namespace Installer
         internal int DownsCountForTest() { return downsPage.ItemCountForTest(); }
         internal string DownsChipsForTest() { return downsPage.ChipsForTest(); }
         internal int DownsChipCountForTest() { return downsPage.ChipCountForTest(); }
+        internal string DownsButtonsForTest() { return downsPage.ButtonsForTest(); }
+        internal void DownsPanelShotForTest(string path) { downsPage.RightPanelShotForTest(path); }
 
         private void OnDownloadsChanged()
         {
