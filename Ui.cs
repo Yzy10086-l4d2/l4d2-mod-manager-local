@@ -201,6 +201,7 @@ namespace Installer
         private int scanStartTick;
         private Action scanFinish;           // 扫完要在 UI 线程补做的刷新（null = 只复位）
         private System.Windows.Forms.Timer scanGuard;
+        private bool scanSlow;               // 看门狗判定「很慢」：心跳文案改成实话说，别再假装正常
         internal int ScanTimeoutMs = 45000;  // 自检会临时改小；实测 45 个 vpk 扫完只要 163 ms，45 秒还不报完成就是真出事
 
         private void StartScanWatch()
@@ -218,7 +219,7 @@ namespace Installer
                         Core.Log("INFO", "扫库心跳: " + scanWatchSec + " s");
                         if (scanWatchSec == 30)
                             Core.Log("WARN", "扫库超过 30 s 还没结束，明显不对劲；对照上面的阶段计时找卡点");
-                        lblStatus.Text = "正在扫库… " + scanWatchSec + " s";
+                        lblStatus.Text = (scanSlow ? "扫库很慢，还在后台跑… " : "正在扫库… ") + scanWatchSec + " s";
                         // 兜底：连心跳都跑到 120 s 了，就别再装作「正在扫库」，直接告诉用户去重开程序。
                         if (scanWatchSec * 1000 >= 120000)
                         {
@@ -230,6 +231,7 @@ namespace Installer
                     };
                 }
                 scanWatchSec = 0;
+                scanSlow = false;
                 scanWatch.Start();
             });
         }
@@ -269,7 +271,7 @@ namespace Installer
             // 卡住时只收进度条，闸门（scanning）保持关闭：
             // 后台可能还在写 ModList / Groups，这时候放开闸门让界面去读，会从「卡」变成「集合已修改」的真崩溃。
             Core.Log("WARN", "扫库看门狗：" + ScanTimeoutMs + " ms 还没完成号（阶段=" + (Core.Phase ?? "") + "），先收起进度条；闸门保持关闭，避免后台还在写时界面去读");
-            if (scanWatch != null) scanWatch.Stop();      // 别再让心跳把状态行改回「正在扫库… N s」
+            scanSlow = true;                              // 心跳接着跑，只是文案改成「很慢」，别再显示得像一切正常
             SetBusy(false);
             SetStatus("扫库很慢，还在后台跑；等不下去就重开程序");
         }
