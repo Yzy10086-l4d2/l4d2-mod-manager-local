@@ -650,6 +650,8 @@ namespace Installer
         private const string AuthorCardApi = "https://api.bilibili.com/x/web-interface/card?mid=301514985";
         private const string AuthorUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) L4D2Setup/2.53";
         private const string RepoPage = "https://github.com/Yzy10086-l4d2/l4d2-mod-manager-local";
+        private const string QqGroup = "273943977";
+        private Label lblQq;                    // 「Q 群」那一行：点一下把群号复制走
 
         /// <summary>
         /// 「作者与仓库」：B 站头像 + 昵称（后台抓，接口不通就用缓存或兜底名）+ GitHub 地址。
@@ -657,7 +659,7 @@ namespace Installer
         /// </summary>
         private void BuildAbout()
         {
-            Card s = AddGroup(0, 176);
+            Card s = AddGroup(0, 208);
 
             RowTitle(s, Lang.S("作者"), 16, 8, 200);
 
@@ -711,17 +713,51 @@ namespace Installer
             lblRepoLink.Click += delegate { OpenUrl(RepoPage); };
             s.Controls.Add(lblRepoLink);
 
-            RowNote(s, Lang.F("版本 {0} · 源码、更新日志、问题反馈都在这个仓库", AppUpdate.Current), 16, 152, 520);
+            // 12-04：GitHub 底下那行「版本 … 源码、更新日志、问题反馈都在这个仓库」删掉（用户不要这行小字），
+            // 位置换成联系方式：Q 群号点一下复制。
+            s.Separate(152);
+            RowTitle(s, Lang.S("Q 群"), 16, 160, 120);
+
+            lblQq = new Label();
+            lblQq.Text = QqGroup;
+            lblQq.SetBounds(16, 182, 520, 18);
+            lblQq.Font = Theme.UISmall;
+            lblQq.ForeColor = Theme.Accent;
+            lblQq.BackColor = Color.Transparent;
+            lblQq.Cursor = Cursors.Hand;
+            lblQq.Click += delegate { CopyQq(); };
+            s.Controls.Add(lblQq);
 
             LoadAuthorCard();
 
             // 新手引导入口（2026-12-04）：引导是独立窗口，这里只负责叫它一声，
             // 讲什么、怎么翻页都在 Guide.cs 里，改引导不用动设置窗口。
-            Card gd = AddGroup(206, 76);   // 作者卡 18..194，留 12 间距，别压上去
+            Card gd = AddGroup(238, 76);   // 作者卡 18..226，留 12 间距，别压上去
             RowTitle(gd, Lang.S("怎么玩 MOD"), 16, 8, 300);
             RowNote(gd, Lang.S("4 件事：为什么用本工具 / 搬订阅 / 填 key / 两张测试图"), 16, 28, 430);
             FlatButton bgd = SoftButton(gd, "再看一遍", 460, 16, 104, 30);
             bgd.Click += delegate { using (GuideForm g1 = new GuideForm(owner)) g1.ShowDialog(this); };
+        }
+
+        /// <summary>点「Q 群」那行：把群号复制到剪贴板，文案改一下再改回来（没有提示框，不打断）。</summary>
+        private void CopyQq()
+        {
+            try
+            {
+                Clipboard.SetText(QqGroup);
+                if (lblQq == null) return;
+                lblQq.Text = QqGroup + Lang.S("（已复制，去 QQ 粘贴搜索）");
+                System.Windows.Forms.Timer back = new System.Windows.Forms.Timer();
+                back.Interval = 1800;
+                back.Tick += delegate
+                {
+                    back.Stop();
+                    back.Dispose();
+                    if (lblQq != null && !lblQq.IsDisposed) lblQq.Text = QqGroup;
+                };
+                back.Start();
+            }
+            catch (Exception ex) { Core.Log("WARN", "复制 Q 群号失败: " + ex.Message); }
         }
 
         /// <summary>先吃本地缓存（秒出），再后台刷一遍接口；一路失败就停在兜底名和底色块上。</summary>
