@@ -505,7 +505,8 @@ namespace Installer
             int y = 0;
             for (int i = 0; i < data.Count; i++)
             {
-                int h = levelOf[i] == 0 ? S(64) : S(56);      // 附加行也给足高度，才放得下小预览图
+                // 2026-12-05 用户定：窗口开大了，卡片跟着放大（主行 64→88、配套行 56→74）
+                int h = levelOf[i] == 0 ? S(88) : S(74);
                 hOf.Add(h); yOf.Add(y); y += h;
             }
             totalHeight = y;
@@ -640,7 +641,7 @@ namespace Installer
                 }
 
                 int tx = S(16);
-                int th = levelOf[i] == 0 ? rh - S(12) : rh - S(14), tw = th * 16 / 10;
+                int th = rh - S(22), tw = th * 16 / 10;      // 上下各留 11，图跟着行高一起放大
                 Image img = Cover(d);
                 Rectangle tr = new Rectangle(tx + indent, y + (rh - th) / 2, tw, th);
                 try { g.DrawImage(img != null ? img : Placeholder(), tr); } catch { }
@@ -656,7 +657,7 @@ namespace Installer
                 }
                 WsState.Info st = i < rowState.Count ? rowState[i] : WsState.Of(d.Id);
                 string title = (levelOf[i] == 1 ? "└ 配套 · " : "") + (Favorites.Has(d.Id) ? "★ " : "") + (d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id));
-                TextRenderer.DrawText(g, title, Theme.UI, new Rectangle(cx, y + S(8), avail, S(20)), Theme.Ink,
+                TextRenderer.DrawText(g, title, levelOf[i] == 0 ? Theme.H2 : Theme.UI, new Rectangle(cx, y + S(13), avail, S(24)), Theme.Ink,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 // 同一条理由：没下完不定位置，也就不写「位置 未归类」；下完刷新时自然会补上
                 string slotSeg = "";
@@ -666,21 +667,21 @@ namespace Installer
                     slotSeg = " · " + Lang.S("位置") + " " + (slotTxt.Length > 0 ? slotTxt : Lang.S("未归类"));
                 }
                 string meta = SizeTextOf(st, d) + " · " + MetaText(st, d) + WorkshopDownloads.ParentText(d.Id) + slotSeg;
-                TextRenderer.DrawText(g, meta, Theme.UISmall, new Rectangle(cx, y + S(27), avail, S(16)), Theme.Ink3,
+                TextRenderer.DrawText(g, meta, Theme.UISmall, new Rectangle(cx, y + S(42), avail, S(18)), Theme.Ink3,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 if (d.Running || d.Paused)
                 {
                     int pct = d.Size > 0 ? (int)Math.Min(100, d.Got * 100 / d.Size) : 0;
                     int bw = Math.Max(S(60), avail - S(50));
-                    Rectangle br = new Rectangle(cx, y + rh - S(14), bw, S(5));
+                    Rectangle br = new Rectangle(cx, y + rh - S(17), bw, S(6));
                     using (SolidBrush pb = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(pb, br);
                     using (SolidBrush fb = new SolidBrush(d.Paused ? Theme.Warn : Theme.Info)) g.FillRectangle(fb, br.X, br.Y, Math.Max(S(2), br.Width * pct / 100), br.Height);
-                    TextRenderer.DrawText(g, pct + "%", Theme.UISmall, new Rectangle(cx + bw + S(6), y + rh - S(18), S(38), S(14)), Theme.Ink3,
+                    TextRenderer.DrawText(g, pct + "%", Theme.UISmall, new Rectangle(cx + bw + S(6), y + rh - S(21), S(38), S(14)), Theme.Ink3,
                         TextFormatFlags.Left | TextFormatFlags.NoPrefix);
                 }
                 else if (st.State == WsState.Broken)
                 {
-                    TextRenderer.DrawText(g, "进游戏会缺件：" + Short(st.Why), Theme.UISmall, new Rectangle(cx, y + rh - S(13), avail, S(14)), Theme.Accent,
+                    TextRenderer.DrawText(g, "进游戏会缺件：" + Short(st.Why), Theme.UISmall, new Rectangle(cx, y + rh - S(17), avail, S(16)), Theme.Accent,
                         TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 }
 

@@ -587,7 +587,11 @@ namespace Installer
         private void DrawMoreHint(Graphics g, int top, int viewH)
         {
             if (top != 0) return;                       // 只在第一屏提示
-            if (Height - viewH <= Dpi.S(40)) return;    // 一屏放得下，不扰
+            // 2026-12-05 边界修正：只按「卡片墙」判断有没有东西没露出来。
+            // 原来用 Height-viewH，把 footer（翻页条）那 60px 算进去了，一屏正好放满卡片时会误提示。
+            int rowsAll = (TotalCount + cols - 1) / cols;
+            int cardsBottom = gap + rowsAll * (cardH + gap);
+            if (cardsBottom - viewH <= Dpi.S(24)) return;   // 一屏放得下，不扰
             int hb = Dpi.S(104);                        // 渐隐带要高一点，卡片在底部淡出，字才不会压着标题
             Rectangle band = new Rectangle(0, viewH - hb, Math.Max(1, Width), hb);
             using (System.Drawing.Drawing2D.LinearGradientBrush lg = new System.Drawing.Drawing2D.LinearGradientBrush(
