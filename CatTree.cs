@@ -1036,6 +1036,7 @@ namespace Installer
         private RecGrid recGrid;                               // 自绘卡片墙：带边框、悬停高亮、没有滚动条
         private int recGen;                                    // 换位置后，在途的旧结果作废
         private string recKey = "";
+        private bool recIdle;          // 推荐区在「摆占位」状态（没选位置、没搜词）：布局要按它保留高度（12-05 用户定 A）
         private int recPage;                                   // 上一批推荐用的页码（换一换要避开它）
         private readonly HashSet<string> recShown = new HashSet<string>(StringComparer.Ordinal);   // 本会话已经露过脸的推荐 id
         private readonly FlatButton btnRecShuffle = new FlatButton();
@@ -4565,7 +4566,8 @@ namespace Installer
             // ---- 工坊推荐区：占候选列下方三成多（最多 220px），列表让位 ----
             if (recPanel != null)
             {
-                bool show = lv != null && lv.Visible && recKey.Length > 0 && lv.Width > Dpi.S(160);
+                // 常驻占位（12-05 用户定 A）：没选位置也把推荐区摆着，点位置那一刻整栏不再跳。
+                bool show = lv != null && lv.Visible && lv.Width > Dpi.S(160) && (recIdle || recKey.Length > 0);
                 if (!show) recPanel.Visible = false;
                 else
                 {
@@ -4797,7 +4799,25 @@ namespace Installer
             if (recPanel == null) return;
             string q = RecQuery();
             string tag = RecTag();
-            if (q.Length == 0 && tag.Length == 0) { recGen++; recKey = ""; recBusyKey = ""; recPanel.Visible = false; return; }
+            if (q.Length == 0 && tag.Length == 0)
+            {
+                recGen++; recKey = ""; recBusyKey = "";
+                // 只有「什么都没选、也没搜词」才摆常驻占位（12-05 用户定 A）；搜索/特殊视图照旧让位给列表
+                string sl0 = selKey == null ? "" : selKey;
+                recIdle = (mf == null || string.IsNullOrEmpty(mf.SearchText))
+                          && (sl0.Length == 0 || sl0.StartsWith("#mine", StringComparison.Ordinal));
+                if (recIdle)
+                {
+                    recGrid.ShowIdleSkeleton();
+                    recTitle.Text = Lang.S("工坊推荐：选一个位置，这里给同类 MOD");
+                    recTitle.ForeColor = Theme.Ink3;
+                    recPanel.Visible = true;
+                }
+                else recPanel.Visible = false;
+                LayoutSelf();
+                return;
+            }
+            recIdle = false;
             // Steam 处于离线冷却时不再去敲它，但也不能就此空白：下面直接走 GameBanana 兜底
             // 有 key 时看 API 通不通：steamcommunity 被墙不代表 API 不通（实测前者被 RST、后者仍能搜）
             // 体检说过主站不通、或最近刚失败过，就别再为它等：直接走备用源（「直接走活路线」）。
@@ -7789,8 +7809,9 @@ namespace Installer
         private readonly Timer shimmer = new Timer();     // 骨架屏扫光：30ms 一动
         private int shimmerMs = -1;                       // 骨架已经挂了多久（毫秒）；<0 = 不扫
         private int shimmerStart;                         // 骨架挂上的时刻（Environment.TickCount）
-        // 推荐区整块淡入一次：这一批内容共用一个起跑时刻，图后到的按当前透明度落位（2026-12-05 用户定）
-        private DateTime wallAt = DateTime.MinValue;
+        // 谁到位谁淡：只让这一张淡，不等整片（12-05 用户定）
+        private readonly Dictionary<string, DateTime> fadeAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        private bool skeletonIdle;                        // 常驻占位骨架：不扫光，免得像一直在加载
         private readonly Timer fadeTimer = new Timer();
 
         public event Action<WsItem> Pick;
@@ -7819,9 +7840,12 @@ namespace Installer
             fadeTimer.Tick += delegate
             {
                 Invalidate();
-                // 整块淡完就停表：慢图后到的按当前 α 直接落位，不再冻在半透明（也不再 3 秒一刀切）
-                if (wallAt == DateTime.MinValue
-                    || (DateTime.Now - wallAt).TotalMilliseconds >= Theme.CardEnterMs) fadeTimer.Stop();
+                // 都淡完就停表，别空转（慢图后到的按当前 α 直接落位）
+                DateTime now = DateTime.Now;
+                bool busy = false;
+                foreach (KeyValuePair<string, DateTime> kv in fadeAt)
+                    if ((now - kv.Value).TotalMilliseconds < Theme.CardEnterMs) { busy = true; break; }
+                if (!busy) fadeTimer.Stop();
             };
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
@@ -7844,22 +7868,33 @@ namespace Installer
 
         public void ShowSkeleton()
         {
-            skeleton = true; hover = -1; emptyText = ""; emptyHint = "";
+            skeleton = true; skeletonIdle = false; hover = -1; emptyText = ""; emptyHint = "";
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
-            pics.Clear(); items.Clear(); wallAt = DateTime.MinValue; if (fadeTimer.Enabled) fadeTimer.Stop();
+            pics.Clear(); items.Clear(); fadeAt.Clear();
+            if (fadeTimer.Enabled) fadeTimer.Stop();
             shimmerMs = -1;
             shimmerStart = Environment.TickCount;
             if (!shimmer.Enabled) shimmer.Start();
             Invalidate();
         }
 
+        /// <summary>常驻占位（12-05 用户定 A）：没选位置也把骨架位摆着，点位置那一刻整栏不跳；不扫光。</summary>
+        public void ShowIdleSkeleton()
+        {
+            skeleton = true; skeletonIdle = true; hover = -1; emptyText = ""; emptyHint = "";
+            foreach (Image p in pics) { try { p.Dispose(); } catch { } }
+            pics.Clear(); items.Clear(); fadeAt.Clear();
+            if (fadeTimer.Enabled) fadeTimer.Stop();
+            shimmerMs = -1;
+            if (shimmer.Enabled) shimmer.Stop();
+            Invalidate();
+        }
+
         public void SetItems(List<WsItem> its, List<Image> imgs)
         {
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
-            pics.Clear(); items.Clear();
-            // 这一批内容的统一起跑线：整块淡入一次（12-05 用户定）
-            wallAt = Theme.MotionEnabled ? DateTime.Now : DateTime.MinValue;
-            if (wallAt != DateTime.MinValue && !fadeTimer.Enabled) fadeTimer.Start();
+            pics.Clear(); items.Clear(); fadeAt.Clear();
+            if (fadeTimer.Enabled) fadeTimer.Stop();
             if (shimmer.Enabled) shimmer.Stop();
             skeleton = false; hover = -1; emptyText = ""; emptyHint = "";
             int n = Math.Min(its.Count, imgs.Count);
@@ -7875,7 +7910,7 @@ namespace Installer
         public void ShowEmpty(string text, string hint)
         {
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
-            pics.Clear(); items.Clear(); wallAt = DateTime.MinValue; if (fadeTimer.Enabled) fadeTimer.Stop();
+            pics.Clear(); items.Clear(); fadeAt.Clear(); if (fadeTimer.Enabled) fadeTimer.Stop();
             if (shimmer.Enabled) shimmer.Stop();
             skeleton = false; hover = -1; emptyHot = false;
             emptyText = text ?? ""; emptyHint = hint ?? "";
@@ -7919,6 +7954,7 @@ namespace Installer
                 pics.RemoveAt(idx);
             }
             items.RemoveAt(idx);
+            fadeAt.Remove(id);
             if (hover == idx) hover = -1;
             Invalidate();
         }
@@ -7964,29 +8000,20 @@ namespace Installer
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
             g.Clear(BackColor);
-            // 推荐区整块淡入一次（12-05 用户定）：α 只跟这一批的起跑时刻有关，卡片不再各淡各的；
-            // 骨架块也吃同一个 α，所以「灰块 + 卡」是整片浮出来的，不是一张张往外冒。
-            int alpha = 255;
-            if (Theme.MotionEnabled && wallAt != DateTime.MinValue)
-            {
-                double ft = (DateTime.Now - wallAt).TotalMilliseconds / Theme.CardEnterMs;
-                if (ft <= 0) alpha = 0;
-                else if (ft < 1) alpha = (int)(255 * (1 - Math.Pow(1 - ft, 3)));
-            }
             if (skeleton)
             {
                 // 系统关了动画（或用户勾了减少动效）就不扫光，直接画一帧静态骨架
-                if (Theme.MotionEnabled)
+                if (Theme.MotionEnabled && !skeletonIdle)
                 {
                     if (!shimmer.Enabled) { shimmerMs = 0; shimmerStart = Environment.TickCount; shimmer.Start(); }
                 }
                 else if (shimmer.Enabled) shimmer.Stop();
                 // 2026-12-04：加载中不再只画第 0 张 —— 整页卡片一次列出来，每张按序号错开相位自己扫光
                 int capSk = Math.Min(Math.Max(1, Capacity), 24);
+                int skAnim = Theme.MotionEnabled && !skeletonIdle ? shimmerMs : -1;
                 for (int i = 0; i < capSk; i++)
                 {
-                    Theme.PaintCardSkeleton(g, CardRect(i), i, CH,
-                        Theme.MotionEnabled ? shimmerMs : -1, alpha);
+                    Theme.PaintCardSkeleton(g, CardRect(i), i, CH, skAnim);
                 }
                 return;
             }
@@ -7995,14 +8022,6 @@ namespace Installer
             bool needShimmer = false;      // 这一帧画没画骨架：没画就把扫光定时器停掉，别空转（2026-12-01）
             // 2026-12-04：不再有「前沿」限制 —— 卡片一次全列出来，谁还没图谁自己扫光，
             // 图在哪张到就哪张替换，互不挡路（以前后面全空着等第一张，看着像卡死了）。
-
-            // 交叉淡（12-05）：内容淡入的同时把骨架按剩余不透明度垫在下面。
-            // 否则骨架一撤、内容还没上来，中间会空一下，看着就是「整块重建」。
-            if (alpha < 255)
-            {
-                int back = 255 - alpha;
-                for (int i = 0; i < cap; i++) Theme.PaintCardSkeleton(g, CardRect(i), i, CH, -1, back);
-            }
             for (int i = 0; i < cap; i++)
             {
                 Rectangle r = CardRect(i);
@@ -8011,7 +8030,7 @@ namespace Installer
                 {
                     bool sweep = Theme.MotionEnabled;               // 关掉动效时骨架不扫光，也不留定时器空转
                     if (sweep && !shimmer.Enabled) { shimmerMs = 0; shimmerStart = Environment.TickCount; shimmer.Start(); }
-                    Theme.PaintCardSkeleton(g, r, i, CH, sweep ? shimmerMs : -1, alpha);   // 和画廊同一份骨架画法（起步顺延在画法里按 idx 走）
+                    Theme.PaintCardSkeleton(g, r, i, CH, sweep ? shimmerMs : -1);   // 和画廊同一份骨架画法（起步顺延在画法里按 idx 走）
                     needShimmer = sweep;
                     continue;
                 }
@@ -8020,6 +8039,22 @@ namespace Installer
                     using (SolidBrush b = new SolidBrush(Theme.SurfaceAlt))
                         g.FillRectangle(b, new Rectangle(r.X - 1, r.Y - 1, r.Width + 2, r.Height + TH + 2));
                 bool havePic = i < pics.Count && pics[i] != null;
+                int alpha = 255;
+                if (havePic && Theme.MotionEnabled)
+                {
+                    // 谁到位谁淡（12-05 用户定）：只淡这一张，不等整片；460ms ease-out，不位移。
+                    string fkey = items[i] == null ? "" : items[i].Id;
+                    DateTime at;
+                    if (!fadeAt.TryGetValue(fkey, out at))
+                    {
+                        at = DateTime.Now;
+                        fadeAt[fkey] = at;
+                        if (!fadeTimer.Enabled) fadeTimer.Start();
+                    }
+                    double ft0 = (DateTime.Now - at).TotalMilliseconds / Theme.CardEnterMs;
+                    if (ft0 <= 0) alpha = 0;
+                    else if (ft0 < 1) alpha = (int)(255 * (1 - Math.Pow(1 - ft0, 3)));
+                }
                 if (havePic)
                 {
                     if (alpha >= 255) g.DrawImage(pics[i], r);
