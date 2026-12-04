@@ -589,27 +589,6 @@ namespace Installer
             return true;
         }
 
-        public static void AddSlot(string cat, string name)
-        {
-            Ensure();
-            cat = (cat ?? "").Trim();
-            name = (name ?? "").Trim();
-            if (cat.Length == 0 || name.Length == 0) return;
-            List<string> l = SlotList(cat);
-            if (!l.Contains(name)) l.Add(name);
-            Save();
-        }
-
-        public static void MoveSlot(string cat, string name, int delta)
-        {
-            Ensure();
-            List<string> l = SlotList(cat ?? "");
-            int i = l.IndexOf(name), j = i + delta;
-            if (i < 0 || j < 0 || j >= l.Count) return;
-            string t = l[i]; l[i] = l[j]; l[j] = t;
-            Save();
-        }
-
         // ---------------------------------------------------------- 拖动排序（小分类 / 位置）
 
         /// <summary>这个大类的小分类顺序被手工排过吗。没排过 = 走自动顺序。</summary>
@@ -743,8 +722,8 @@ namespace Installer
 
     // ============================================================
     //  「设置 MOD 分类」独立窗口
-    //  左：大类（顺序就是树里的顺序，可新建 / 改名 / 上移下移）
-    //  右：这一类下「替换什么」（可新建 / 排序，也可并到自动认出来的位置）
+    //  左：大类（顺序就是树里的顺序，只能新建，2026-12-04 用户要求砍掉改名/上下移）
+    //  右：这一类下「替换什么」（只点选，不能新建/排序）
     //  点左边某一行 = 这个 MOD 归到这一类；点右边某一行 = 它替换那个位置。
     // ============================================================
 
@@ -851,15 +830,9 @@ namespace Installer
             slotBox.SetBounds(256, 96, 412, 296);
             Controls.Add(slotBox);
 
+            // 2026-12-04 用户定稿：这一排只留「新建分类…」。原来的「改名…/↑/↓」、
+            // 「新建位置…/↑/↓/并到上面的位置」全砍掉 —— 分类窗只干两件事：改归属、恢复自动。
             Small("新建分类…", 12, 400, 104).Click += delegate { NewCat(); };
-            Small("改名…", 120, 400, 56).Click += delegate { RenameCat(); };
-            Small("↑", 180, 400, 26).Click += delegate { MoveCat(-1); };
-            Small("↓", 210, 400, 26).Click += delegate { MoveCat(1); };
-
-            Small("新建位置…", 256, 400, 104).Click += delegate { NewSlot(); };
-            Small("↑", 364, 400, 26).Click += delegate { MoveSlot(-1); };
-            Small("↓", 394, 400, 26).Click += delegate { MoveSlot(1); };
-            Small("并到上面的位置", 424, 400, 152).Click += delegate { HintSlot(); };
 
             lblTip = new Label();
             lblTip.SetBounds(12, 436, 656, 48);
@@ -986,7 +959,7 @@ namespace Installer
 
         private void NewCat()
         {
-            string n = PromptForm.Ask("新分类的名字。加在树的末尾，再用 ↑ ↓ 调位置。", "新建分类");
+            string n = PromptForm.Ask("新分类的名字。加在树的末尾。", "新建分类");
             if (n == null) return;
             n = n.Trim();
             if (n.Length == 0) return;
@@ -996,64 +969,6 @@ namespace Installer
             FillSlots();
             int i = lbCat.Items.IndexOf(n);
             if (i >= 0) lbCat.SelectedIndex = i;
-        }
-
-        private void RenameCat()
-        {
-            if (lbCat.SelectedItem == null) return;
-            string old = lbCat.SelectedItem.ToString();
-            string n = PromptForm.Ask("改名后，归在这一类的 MOD 一起跟着走。", "重命名分类「" + old + "」", old);
-            if (n == null) return;
-            n = n.Trim();
-            if (n.Length == 0 || n == old) return;
-            CatPrefs.RenameCat(old, n);
-            Catalog.AdoptCatRename(old, n);      // 原来在这一类的 MOD 跟着搬，不然会掉出树
-            curCat = n;
-            FillCats();
-            FillSlots();
-            int i = lbCat.Items.IndexOf(n);
-            if (i >= 0) lbCat.SelectedIndex = i;
-        }
-
-        private void MoveCat(int delta)
-        {
-            if (lbCat.SelectedItem == null) return;
-            string n = lbCat.SelectedItem.ToString();
-            CatPrefs.MoveCat(n, delta);
-            FillCats();
-            int i = lbCat.Items.IndexOf(n);
-            if (i >= 0) lbCat.SelectedIndex = i;
-        }
-
-        private void NewSlot()
-        {
-            string n = PromptForm.Ask("新位置的名字，写被替换的那件东西（例：AK-47 / 医疗包 / 教练）。\r\n"
-                                     + "填成现成的名字就会并到那一行。", "在「" + curCat + "」下新建位置");
-            if (n == null) return;
-            n = n.Trim();
-            if (n.Length == 0) return;
-            CatPrefs.AddSlot(curCat, n);
-            curSlot = n; resetMode = false;
-            FillSlots();
-            int i = lbSlot.Items.IndexOf(n);
-            if (i >= 0) lbSlot.SelectedIndex = i;
-        }
-
-        private void MoveSlot(int delta)
-        {
-            if (lbSlot.SelectedItem == null) return;
-            string n = lbSlot.SelectedItem.ToString();
-            if (n.StartsWith("（", StringComparison.Ordinal)) return;   // 自动那一行不参与排序
-            CatPrefs.MoveSlot(curCat, n, delta);
-            FillSlots();
-            int i = lbSlot.Items.IndexOf(n);
-            if (i >= 0) lbSlot.SelectedIndex = i;
-        }
-
-        private void HintSlot()
-        {
-            MessageBox.Show("右边列表里排在下面是这一类「已经认出来的位置」，点谁就和谁并成一行。\r\n"
-                          + "想并的名字不在列表里，就用「新建位置…」直接写那个名字。", "怎么并");
         }
 
         private void ResetAll()
