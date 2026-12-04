@@ -289,7 +289,7 @@ namespace Installer
         {
             int w = Math.Max(Dpi.S(200), Width);
             gap = Dpi.S(Theme.G);
-            int minW = Dpi.S(210);
+            int minW = Dpi.S(190);      // 210→190：同样宽度多挤一列（12-05 用户：一屏卡太少）
             cols = Math.Max(1, (w + gap) / (minW + gap));
             cardW = (w - gap * (cols - 1)) / cols;
             imgH = cardW * 9 / 16;

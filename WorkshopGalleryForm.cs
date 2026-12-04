@@ -197,7 +197,12 @@ namespace Installer
             owner = o;
             Text = Lang.S("创意工坊 · 画廊");
             Theme.UseDpi(this);
-            ClientSize = Dpi.Sz(1180, 814);      // +34：自绘标题条
+            // 2026-12-05 用户：窗口开大点，一屏能看更多卡。默认按屏幕工作区铺开（留 60 边），
+            // 小屏退回 1180x814 的下限，最大 1480x980 —— 再宽卡片就稀了。
+            Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+            int gw = Math.Min(S(1480), Math.Max(S(1180), wa.Width - S(60)));
+            int gh = Math.Min(S(980), Math.Max(S(814), wa.Height - S(60)));
+            ClientSize = new Size(gw, gh);
             MinimumSize = Dpi.Sz(900, 654);
             Font = Theme.UI;
             BackColor = Theme.Bg;
@@ -2992,6 +2997,8 @@ namespace Installer
         internal int DownsChipCountForTest() { return downsPage.ChipCountForTest(); }
         internal string DownsButtonsForTest() { return downsPage.ButtonsForTest(); }
         internal void DownsPanelShotForTest(string path) { downsPage.RightPanelShotForTest(path); }
+        internal string DownsStatusOf(int row) { return downsPage.DownsStatusOf(row); }
+        internal void DownsSetStatusForTest(int row, string st) { downsPage.DownsSetStatusForTest(row, st); }
 
         private void OnDownloadsChanged()
         {

@@ -321,6 +321,25 @@ namespace Installer
             rows.Invalidate();
         }
 
+        /// <summary>还在下 / 中断 / 排队：文件没落地，归类结果还没算出来。</summary>
+        private static bool Pending(WsDownload d)
+        {
+            return d != null && (d.Running || d.Paused || d.Queued);
+        }
+
+        /// <summary>自检用：读 / 改某条的状态（只改内存，不落盘），验证「下载中不挂归类胶囊」。</summary>
+        internal string DownsStatusOf(int row)
+        {
+            return (row >= 0 && row < data.Count) ? data[row].Status : null;
+        }
+
+        internal void DownsSetStatusForTest(int row, string st)
+        {
+            if (row < 0 || row >= data.Count || st == null) return;
+            data[row].Status = st;
+            if (st == "downloading" && data[row].Got <= 0) data[row].Got = Math.Max(1, data[row].Size / 3);
+            RefreshPage();
+        }
         /// <summary>这条下载记录归在树的哪个位置（"大类 › 小类 › 位置"）；没归上返回空串。</summary>
         private string SlotTextOf(WsDownload d)
         {
@@ -595,7 +614,8 @@ namespace Installer
                     // 胶囊挂「主行」那条的中间，不挂整张卡：卡里带配套子行时，整卡中线正好落在子行标题上，
                     // 会把「└ 配套 · …」压掉一截（2026-12-04 用户反馈「挤在一起重叠」）。
                     Rectangle mr = new Rectangle(cr.X, cr.Y, cr.Width, hOf[s0] - S(10));
-                    chipOf[s0] = ChipBounds(mr, ChipLabel(SlotTextOf(data[s0])));
+                    // 还没下完就没有归类结果：这时候挂一颗「未归类」是假话，等下完再挂（12-05 用户反馈）
+                    if (!Pending(data[s0])) chipOf[s0] = ChipBounds(mr, ChipLabel(SlotTextOf(data[s0])));
                     cardOf[s0] = cr;
                 }
                 s0 = e0;
@@ -638,9 +658,14 @@ namespace Installer
                 string title = (levelOf[i] == 1 ? "└ 配套 · " : "") + (Favorites.Has(d.Id) ? "★ " : "") + (d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id));
                 TextRenderer.DrawText(g, title, Theme.UI, new Rectangle(cx, y + S(8), avail, S(20)), Theme.Ink,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                string slotTxt = SlotTextOf(d);
-                string meta = SizeTextOf(st, d) + " · " + MetaText(st, d) + WorkshopDownloads.ParentText(d.Id)
-                    + " · " + Lang.S("位置") + " " + (slotTxt.Length > 0 ? slotTxt : Lang.S("未归类"));
+                // 同一条理由：没下完不定位置，也就不写「位置 未归类」；下完刷新时自然会补上
+                string slotSeg = "";
+                if (!Pending(d))
+                {
+                    string slotTxt = SlotTextOf(d);
+                    slotSeg = " · " + Lang.S("位置") + " " + (slotTxt.Length > 0 ? slotTxt : Lang.S("未归类"));
+                }
+                string meta = SizeTextOf(st, d) + " · " + MetaText(st, d) + WorkshopDownloads.ParentText(d.Id) + slotSeg;
                 TextRenderer.DrawText(g, meta, Theme.UISmall, new Rectangle(cx, y + S(27), avail, S(16)), Theme.Ink3,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 if (d.Running || d.Paused)

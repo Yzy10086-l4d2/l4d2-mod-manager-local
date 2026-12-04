@@ -2759,6 +2759,23 @@ namespace Installer
                 Shot(g, "downloads-real");
                 // 抓完这一下才会真的走一遍自绘（PrintWindow 会触发 WM_PRINT），胶囊矩形到这时才填好
                 Core.Log("INFO", "DOWNSHOT 分类胶囊 " + g.DownsChipsForTest());   // 画在哪就得能点哪
+                // 12-05：下载中的卡不该挂「未归类」胶囊。把第一条临时标成下载中（只改内存）拍一张对照图，
+                // 拍完立刻还原；胶囊数应当正好少一颗。
+                string keep = g.DownsStatusOf(0);
+                if (keep != null)
+                {
+                    int before = g.DownsChipCountForTest();
+                    g.DownsSetStatusForTest(0, "downloading");
+                    for (int i = 0; i < 3; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(60); }
+                    g.Refresh();
+                    Application.DoEvents();
+                    Shot(g, "downloads-running");
+                    int after = g.DownsChipCountForTest();
+                    Core.Log(after < before ? "INFO" : "FAIL",
+                        "DOWNSHOT 下载中不挂胶囊：胶囊 " + before + " → " + after);
+                    g.DownsSetStatusForTest(0, keep);
+                    Application.DoEvents();
+                }
                 g.Close();
             }
         }
