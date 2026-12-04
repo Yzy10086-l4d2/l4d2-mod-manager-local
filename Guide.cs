@@ -656,7 +656,7 @@ namespace Installer
         /// <summary>第 1 屏：Steam 订阅 → 本工具 → addons，下面一条「等检查 vs 直接读」。</summary>
         void DrawAddonsShot(Graphics g, Rectangle all)
         {
-            int bw = 88, bh = 54, y = 52;
+            int bw = 88, bh = 54, y = 96;
             int x1 = 24, x2 = (all.Width - bw) / 2, x3 = all.Width - 24 - bw;
             string[] caps = new string[] { Lang.S("Steam 订阅"), Lang.S("本工具"), Lang.S("addons") };
 
@@ -672,40 +672,35 @@ namespace Installer
             Arrow(g, x1 + bw + 4, y + bh / 2, x2 - 6, y + bh / 2, Theme.Ink3);
             Arrow(g, x2 + bw + 4, y + bh / 2, x3 - 6, y + bh / 2, Theme.Ink3);
 
-            Txt(g, Lang.S("订阅：每次启动都要等 Steam 核对"), Theme.UISmall, Theme.Ink3, 24, 122);
-            Txt(g, Lang.S("addons：游戏直接读，进图快一截"), Theme.UISmall, Theme.Ok, 24, 146);
+            // 两条对比条：左边框是「等核对」，右边是「直接读」，谁慢谁快一眼看得出来。
+            // 原来这里还有两行图注，跟对比条说的是同一件事，删掉了。
+            Txt(g, Lang.S("等核对"), Theme.UISmall, Theme.Ink3, 24, 216);
+            RR(g, new Rectangle(76, 216, 190, 10), 5, Color.FromArgb(230, 60, 60, 70), Color.Empty);
+            Txt(g, Lang.S("30 秒＋"), Theme.UISmall, Theme.Warn, 276, 212);
 
-            // 两条对比条
-            int bw2 = all.Width - 48;
-            Txt(g, Lang.S("等核对"), Theme.UISmall, Theme.Ink3, 24, 190);
-            RR(g, new Rectangle(76, 190, 190, 10), 5, Color.FromArgb(230, 60, 60, 70), Color.Empty);
-            Txt(g, Lang.S("30 秒＋"), Theme.UISmall, Theme.Warn, 276, 186);
-
-            Txt(g, Lang.S("直接读"), Theme.UISmall, Theme.Ink3, 24, 220);
-            RR(g, new Rectangle(76, 220, 62, 10), 5, Theme.Ok, Color.Empty);
-            Txt(g, Lang.S("2 秒"), Theme.UISmall, Theme.Ok, 146, 216);
+            Txt(g, Lang.S("直接读"), Theme.UISmall, Theme.Ink3, 24, 250);
+            RR(g, new Rectangle(76, 250, 62, 10), 5, Theme.Ok, Color.Empty);
+            Txt(g, Lang.S("2 秒"), Theme.UISmall, Theme.Ok, 146, 246);
         }
 
         /// <summary>第 2 屏：两个文件夹 + 箭头 + 文件名变化，附「取消订阅」提醒。</summary>
         void DrawMoveShot(Graphics g, Rectangle all)
         {
-            int fw = 132, fh = 92;
-            int y = 46;
+            int fw = 132, fh = 112;
+            int y = 120;
             RR(g, new Rectangle(20, y, fw, fh), 7, Theme.SurfaceAlt, Theme.CardEdge);
-            Txt(g, "workshop", Theme.UISmall, Theme.Ink2, 30, y + 10);
-            Txt(g, Lang.S("550\\数字ID"), Theme.UISmall, Theme.Ink3, 30, y + 30);
-            Txt(g, Lang.S("数字ID.vpk"), Theme.UISmall, Theme.Ink3, 30, y + 52);
+            Txt(g, "workshop", Theme.UISmall, Theme.Ink2, 30, y + 14);
+            Txt(g, Lang.S("550\\数字ID"), Theme.UISmall, Theme.Ink3, 30, y + 40);
+            Txt(g, Lang.S("数字ID.vpk"), Theme.UISmall, Theme.Ink3, 30, y + 66);
 
             RR(g, new Rectangle(all.Width - 20 - fw, y, fw, fh), 7, Color.FromArgb(30, 44, 36), Theme.OkEdge);
-            Txt(g, "addons", Theme.UISmall, Theme.Ink2, all.Width - 20 - fw + 10, y + 10);
-            Txt(g, Lang.S("枪店测试图.vpk"), Theme.UISmall, Theme.Ok, all.Width - 20 - fw + 10, y + 32);
-            Txt(g, Lang.S("（按 MOD 名）"), Theme.UISmall, Theme.Ink3, all.Width - 20 - fw + 10, y + 52);
+            Txt(g, "addons", Theme.UISmall, Theme.Ink2, all.Width - 20 - fw + 10, y + 14);
+            Txt(g, Lang.S("枪店测试图.vpk"), Theme.UISmall, Theme.Ok, all.Width - 20 - fw + 10, y + 40);
+            Txt(g, Lang.S("（按 MOD 名）"), Theme.UISmall, Theme.Ink3, all.Width - 20 - fw + 10, y + 66);
 
             Arrow(g, 20 + fw + 6, y + fh / 2, all.Width - 20 - fw - 8, y + fh / 2, Theme.Accent);
 
-            Txt(g, Lang.S("搬完必须做："), Theme.UIBold, Theme.Warn, 20, 202);
-            Txt(g, Lang.S("Steam → 库 → 订阅，全部取消"), Theme.UISmall, Theme.Ink2, 20, 226);
-            Txt(g, Lang.S("不取消：Steam 再下一份，游戏里两个同样的 MOD"), Theme.UISmall, Theme.Ink3, 20, 250);
+
         }
 
         /// <summary>第 3 屏：一根钥匙 + 两条速度对比。</summary>
