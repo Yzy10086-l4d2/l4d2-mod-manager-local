@@ -328,9 +328,10 @@ namespace Installer
             Size sz = TextRenderer.MeasureText(label, Theme.UISmall);
             int cw = Math.Min(S(200), sz.Width + S(18));
             int ch = S(20);
-            // 下半部分为准，但**底边必须留空**：距卡片下沿 14（贴 8 时看着像要掉出去，压到底边更像）
-            int y = card.Bottom - S(14) - ch;
+            // 用户定稿：胶囊顶边正好贴着卡片高度中点（底边 14px 那版还嫌低）
+            int y = card.Top + card.Height / 2;
             if (y < card.Top + S(6)) y = card.Top + S(6);
+            if (y > card.Bottom - S(6) - ch) y = card.Bottom - S(6) - ch;
             return new Rectangle(card.Right - S(8) - cw, y, cw, ch);
         }
 
@@ -927,10 +928,10 @@ namespace Installer
 
         internal int ItemCountForTest() { return data.Count; }
 
-        /// <summary>自检：每张卡片的分类胶囊都要能被点中自己（画在哪就得能点哪），并且底边不许压到卡片下沿。</summary>
+        /// <summary>自检：胶囊要能点中自己（画在哪就得能点哪）、顶边贴卡片高度中点、底边不许压到卡片下沿。</summary>
         internal string ChipsForTest()
         {
-            int hit = 0, gapMin = int.MaxValue;
+            int hit = 0, gapMin = int.MaxValue, topOff = 0;
             foreach (KeyValuePair<int, Rectangle> kv in chipOf)
             {
                 Point c = new Point(kv.Value.Left + kv.Value.Width / 2, kv.Value.Top + kv.Value.Height / 2);
@@ -940,10 +941,11 @@ namespace Installer
                 {
                     int gap = cr.Bottom - kv.Value.Bottom;
                     if (gap < gapMin) gapMin = gap;
+                    topOff = kv.Value.Top - (cr.Top + cr.Height / 2);
                 }
             }
             if (gapMin == int.MaxValue) gapMin = -1;
-            return "chips=" + chipOf.Count + " hit=" + hit + " 底边留空=" + gapMin + "px";
+            return "chips=" + chipOf.Count + " hit=" + hit + " 顶边距中点=" + topOff + "px 底边留空=" + gapMin + "px";
         }
 
         /// <summary>已经画出来的胶囊个数：>0 说明列表这一帧真的走过自绘（截图前用它判"画面好了没"）。</summary>
