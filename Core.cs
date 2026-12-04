@@ -193,6 +193,7 @@ namespace Installer
             // 日志改成攒批落了，正常退出时也要把最后几行写下去（以前只有致命异常那条路会关日志）
             try { AppDomain.CurrentDomain.ProcessExit += delegate { CloseLog(); }; } catch { }
             PruneLogs();
+            PruneSnapshots();
             SweepTemps();
             MigrateLegacyConfig();
             LoadConfig();
@@ -466,6 +467,57 @@ namespace Installer
             if (n > 0) Log("INFO", "清掉 7 天前的日志/截图 " + n + " 个");
         }
 
+        /// <summary>
+        /// 装机快照 / 还原备份也轮转：留最近 3 份、超过 30 天的删掉。
+        /// 正在用的那份不动 —— 最近一次.ini 里点名的事务目录永远保留（取消安装 / 一键还原还要靠它）。
+        /// 还原备份是纯手救副本（程序只写不读），按同样规则清。
+        /// </summary>
+        private static void PruneSnapshots()
+        {
+            string keepText = "";
+            try
+            {
+                string mf = Path.Combine(LogDir, "最近一次.ini");
+                if (File.Exists(mf)) keepText = File.ReadAllText(mf, Encoding.UTF8);
+            }
+            catch { }
+            int n = PruneTxnRoot(Path.Combine(LogDir, "装机快照"), 30, keepText);
+            n += PruneTxnRoot(Path.Combine(LogDir, "还原备份"), 30, "");
+            if (n > 0) Log("INFO", "清掉过期的装机快照/还原备份 " + n + " 份");
+        }
+
+        /// <summary>留最近 3 份、超过 days 天删；keepText 里出现过的目录名一律不删。返回删了几份。</summary>
+        private static int PruneTxnRoot(string root, int days, string keepText)
+        {
+            int n = 0;
+            try
+            {
+                if (!Directory.Exists(root)) return 0;
+                string[] ds = Directory.GetDirectories(root);
+                if (ds.Length <= 3) return 0;
+                Comparison<string> byTime = delegate(string a, string b)
+                {
+                    DateTime ta = DateTime.MinValue, tb = DateTime.MinValue;
+                    try { ta = Directory.GetLastWriteTime(a); } catch { }
+                    try { tb = Directory.GetLastWriteTime(b); } catch { }
+                    return tb.CompareTo(ta);        // 新的在前
+                };
+                Array.Sort(ds, byTime);
+                DateTime cutoff = DateTime.Now.AddDays(-days);
+                for (int i = 0; i < ds.Length; i++)
+                {
+                    if (i < 3) continue;                                  // 最近 3 份留着
+                    string name = Path.GetFileName(ds[i]);
+                    if (keepText.Length > 0 && keepText.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    DateTime t2;
+                    try { t2 = Directory.GetLastWriteTime(ds[i]); } catch { continue; }
+                    if (t2 >= cutoff) continue;
+                    try { Directory.Delete(ds[i], true); n++; } catch { }
+                }
+            }
+            catch { }
+            return n;
+        }
         /// <summary>删 dir 里老于 cutoff 的文件；总数超过 keep 就按时间从老到新砍。返回删了几个。</summary>
         private static int DeleteOld(string dir, string pattern, DateTime cutoff, int keep)
         {

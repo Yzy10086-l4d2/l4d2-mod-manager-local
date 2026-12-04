@@ -745,7 +745,13 @@ namespace Installer
             try
             {
                 if (!Directory.Exists(CacheDir)) return;
-                string[] files = Directory.GetFiles(CacheDir, "img-*.bin");
+                // 主图 img-* 和详情截图 shot-* 一起算：原来只数 img-*，
+                // 实测 shot-* 攒到 50 个 / 15.9 MB 也从没被删过（同一个 ID 的新图才会覆盖旧图）。
+                string[] imgs = Directory.GetFiles(CacheDir, "img-*.bin");
+                string[] shots = Directory.GetFiles(CacheDir, "shot-*.bin");
+                string[] files = new string[imgs.Length + shots.Length];
+                imgs.CopyTo(files, 0);
+                shots.CopyTo(files, imgs.Length);
                 if (files.Length == 0) return;
                 long total = 0;
                 for (int i = 0; i < files.Length; i++) { try { total += new FileInfo(files[i]).Length; } catch { } }
