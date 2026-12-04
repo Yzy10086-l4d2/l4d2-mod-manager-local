@@ -69,36 +69,6 @@ namespace Installer
         // ---------- L4N ----------
         // ---------- dxvk ----------
         // ---------- Skeeto ----------
-        /// <summary>
-        /// skeeto.dll 这次是不是真的到位：本来没有 → 在就行；
-        /// 本来就有（覆盖重装）→ 要么大小/时间变了，要么内容已经和包里那份一致。
-        /// 只判「文件在不在」的话，安装器一次没写成也会被算成功（v2.51 就是这么误报的）。
-        /// </summary>
-        static bool SkeetoWritten(string dll, bool already, long baseLen, DateTime baseTime)
-        {
-            try
-            {
-                FileInfo f = new FileInfo(dll);
-                if (!f.Exists) return false;
-                if (!already) return true;
-                if (f.Length != baseLen || f.LastWriteTimeUtc != baseTime) return true;
-                return SkeetoPayloadMatches(dll);
-            }
-            catch { return false; }
-        }
-
-        static bool SkeetoPayloadMatches(string dll)
-        {
-            try
-            {
-                string payload = Path.Combine(Path.Combine(Core.PkgRoot, "Skeeto\\Skeeto"), "skeeto.dll");
-                if (!File.Exists(payload)) return false;
-                string a = Core.HashOf(dll), b = Core.HashOf(payload);
-                return a != null && b != null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-            }
-            catch { return false; }
-        }
-
         // ---------- 素材包 ----------
         // ---------- autoexec.cfg ----------
         // ---------- MQCam ----------
@@ -685,26 +655,6 @@ namespace Installer
                 if (miss > 0) report.Add("未完成：有 " + miss + " 个插件旧版本快照已被清理，没能回填");
                 if (fail > 0) report.Add("未完成：有 " + fail + " 个插件旧版本回填失败（详见日志）");
             }
-            return n;
-        }
-
-        /// <summary>取消安装时用：删掉本次写进去的插件文件，再把被覆盖的旧版本放回去。</summary>
-        public static int RemovePluginFiles(string gameRoot, List<string> rels)
-        {
-            if (rels == null || rels.Count == 0) return 0;
-            int n = 0;
-            foreach (string rel in rels)
-            {
-                if (string.IsNullOrEmpty(rel) || rel.IndexOf("..", StringComparison.Ordinal) >= 0) continue;
-                string p = Path.Combine(gameRoot, rel);
-                if (!Core.IsUnder(gameRoot, p)) continue;
-                try
-                {
-                    if (File.Exists(p)) { File.Delete(p); n++; }
-                }
-                catch (Exception ex) { Core.Log("WARN", "删除插件文件失败 " + rel + ": " + ex.Message); }
-            }
-            PrunePluginDirs(gameRoot, rels);
             return n;
         }
 
@@ -1981,32 +1931,6 @@ namespace Installer
                 SaveManifest(path, sections);
             }
             catch (Exception ex) { Core.Log("WARN", "装机记录写失败: " + ex.Message); }
-        }
-
-        /// <summary>从当前游戏目录的记录里摘掉这些文件名（取消安装后删掉了本次复制的文件时用）。</summary>
-        public static void ForgetManifest(string gameRoot, List<string> names)
-        {
-            try
-            {
-                if (names == null || names.Count == 0) return;
-                string path = Path.Combine(Core.LogDir, "最近一次.ini");
-                if (!File.Exists(path)) return;
-                List<ManifestSection> sections = ReadManifest(path);
-                ManifestSection sec = SectionFor(sections, gameRoot, false);
-                if (sec == null) return;
-                HashSet<string> drop = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string n in names)
-                {
-                    string name = Path.GetFileName((n ?? "").Trim());
-                    if (name.Length > 0) drop.Add(name);
-                }
-                sec.Added.RemoveAll(delegate(string s) { return drop.Contains(s); });
-                // 回填成功的快照文件已经删掉了，对应记录跟着清；没回填成功的留着，下次还能再试
-                if (sec.Backups.Count > 0)
-                    sec.Backups.RemoveAll(delegate(string line) { return !SnapshotExists(line); });
-                SaveManifest(path, sections);
-            }
-            catch (Exception ex) { Core.Log("WARN", "更新装机记录失败: " + ex.Message); }
         }
 
         /// <summary>

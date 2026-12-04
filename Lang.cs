@@ -41,7 +41,6 @@ namespace Installer
         // 记录英文模式下依然没翻到的中文，供 --langcover 出清单，一条一条补
         private static readonly HashSet<string> missing = new HashSet<string>(StringComparer.Ordinal);
         public static IEnumerable<string> Missing { get { return missing; } }
-        public static int MissingCount { get { return missing.Count; } }
         /// <summary>取显示文案：英文模式下查词表，查不到就原样返回中文。</summary>
         public static string S(string zh)
         {

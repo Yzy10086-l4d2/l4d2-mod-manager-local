@@ -494,7 +494,6 @@ namespace Installer
             return Preferred(host) == NetRoute.Proxy ? SystemProxy() : null;
         }
 
-
         // ---- 上次成功的档位：只在「这条线自己失败」时作废，不跟着体检和其他请求清空 ----
         // 目的：同一域名十分钟内不重复走「直连→代理→DNS」这一整套阶梯（每档 4 秒封顶）。
         static readonly Dictionary<string, NetRoute> goodRoute = new Dictionary<string, NetRoute>(StringComparer.OrdinalIgnoreCase);
@@ -2382,8 +2381,6 @@ namespace Installer
             }
         }
 
-
-
         /// <summary>
         /// 组一次搜索要用的词序：**中文优先**（面向国内用户），但保留英文主词和备选，不全是中文。
         /// 顺序 = 中文叫法 → 英文主词 → 其余备选；重名（忽略大小写）只留第一次出现的。
@@ -3529,21 +3526,6 @@ namespace Installer
             }
             try { File.Delete(part); } catch { }
             savedPath = dest;
-        }
-
-        /// <summary>是不是 vpk（看头 4 字节）。</summary>
-        static bool IsVpkFile(string path)
-        {
-            try
-            {
-                using (FileStream fs = File.OpenRead(path))
-                {
-                    byte[] h = new byte[4];
-                    if (fs.Read(h, 0, 4) < 4) return false;
-                    return h[0] == 0x34 && h[1] == 0x12 && h[2] == 0xAA && h[3] == 0x55;
-                }
-            }
-            catch { return false; }
         }
 
         /// <summary>

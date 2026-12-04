@@ -2,6 +2,21 @@
 
 ## 未发版（v0.6.83 之后）
 
+- 死代码清理（12-05）：全仓扫「声明了、但没有任何代码引用」的成员（连注释里的引用都不算），逐条核实后删 42 处，
+  17 个文件 -1026 行 / +6 行（那 6 行是上一版的滚动条槽与「只刷一格」，不是这次加的）。界面一个像素没动。
+- 删得最多的是整套旧装机流水线（`Ui.cs` -695）：`DoInstall` / `StartInstall` / `RunInstall` / `InstallModsStep` /
+  `CollectInstallJob` / `FinishInstall` / `OfferLaunchGame` / `ReportInstallCanceled` / `BeginStep` / `InstallJob` /
+  `SplitBackups` / `StartGameDirect` / `SetBar`。本地版早就不「把 vpk 铺进 addons」了，替换只写 addonlist，这条路没人走。
+- 连带孤儿：`Work.RemovePluginFiles` / `ForgetManifest` / `SkeetoPayloadMatches`、`Mods.SetSelfTest`、`Workshop.IsVpkFile`、
+  `VpkPack.Crc2`、`CatPrefs.MoveCat`、`WorkshopDownloads.PauseRequested`、`Core.SetWorkshopDir`、`TreeHost.ShotCanvas`、
+  `Bases.PreviewCountForTest`、`Lang.MissingCount`、`ShadowClassify.Ratio`、`Theme.StyleListRows`、`Theme.TopBar` / `BottomBar`、
+  `Theme.RightPad`（连同 `rightPad` 字段和绘制里那一下减法）、`Theme.HP`、`Cover.KeepDays`、`CatTree.HasSet` / `IsLoading`、
+  `CatTree.UiTestDragEnd`、`Ui.ShowModInfo` / `SetNotice` / `InScheme` / `SafePost`、`WorkshopGalleryForm.StartUpdates`。
+- 没删的两个：`RuleTable.ClassifyOrder`（只作对照的判定顺序常量，属文档性质）、`Catalog.ProbeArchives`（没人调用，
+  疑似漏接线 —— 删了会把线索抹掉，先留着查）。
+- 验证：`build.bat` 零错零警；十组离线自检全 exit=0；`--idcheck` 对 12-05 基线 PASS；真机图 `main.png` 与上一版同为
+  59,156 字节、画面无差异。
+
 - 推荐区动画与占位整段回退（12-05 用户定：不如 v0.6.83 原样）。`CatTree.cs` 用 `git checkout 250d1c9 -- CatTree.cs`
   换回 v0.6.83 文件，再叠回两处纯 bug 修复（滚动条槽固定、`SetPicById` 只刷一格）——`git diff 250d1c9 -- CatTree.cs` 只剩这 4 增 2 删。
   随回退删掉：常驻占位 `ShowIdleSkeleton()` / `recIdle` / `skeletonIdle`、RecGrid 的逐卡 `fadeAt` 与私有淡入计时器、

@@ -297,13 +297,6 @@ namespace Installer
             catch { return false; }
         }
 
-        static uint Crc2(byte[] b, int start, int len)
-        {
-            uint c = 0xFFFFFFFFu;
-            for (int i = 0; i < len; i++) c = Table[(c ^ b[start + i]) & 0xFF] ^ (c >> 8);
-            return c ^ 0xFFFFFFFFu;
-        }
-
         static void WriteStr(Stream s, string v)
         {
             byte[] b = Encoding.ASCII.GetBytes(v ?? "");

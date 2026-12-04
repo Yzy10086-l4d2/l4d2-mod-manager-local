@@ -85,17 +85,6 @@ namespace Installer
             while (DateTime.Now < until) { Application.DoEvents(); Thread.Sleep(15); }
         }
 
-        private void ShotCanvas(string tag)
-        {
-            if (map == null) return;
-            using (Bitmap b = new Bitmap(Math.Max(2, map.Width), Math.Max(2, map.Height)))
-            {
-                map.DrawToBitmap(b, new Rectangle(0, 0, map.Width, map.Height));
-                b.Save(System.IO.Path.Combine(Core.LogDir, tag + ".png"),
-                       System.Drawing.Imaging.ImageFormat.Png);
-            }
-        }
-
         /// <summary>总览自检：数字对得上、每个大类都排得下、点一行跳得到对应位置。返回失败条数。</summary>
         internal int OverviewSelfTest()
         {

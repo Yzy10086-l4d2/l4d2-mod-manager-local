@@ -297,7 +297,6 @@ namespace Installer
             downsPage.Visible = false;
             Controls.Add(downsPage);
 
-
             // ---- 主体：卡片墙 ----
             host.BackColor = Theme.Bg;
             host.Attach(grid);
@@ -522,7 +521,6 @@ namespace Installer
             picHero.Click += delegate { OpenShotInBrowser(); };
             lblHeroHint.Cursor = Cursors.Hand;
             lblHeroHint.Click += delegate { OpenShotInBrowser(); };
-
 
             btnOpen.Text = Lang.S("在浏览器打开");
             btnOpen.Plain = true;      // 三档视觉重量：下载实心 / 这一颗和「配套」描边 / 喜爱与译文只做幽灵
@@ -2683,54 +2681,6 @@ namespace Installer
             t.Start();
         }
 
-        /// <summary>把勾中的更新逐个下下来（覆盖原来的文件名，档位不变），完事刷新主界面。</summary>
-        private void StartUpdates(List<Workshop.UpdateInfo> todo)
-        {
-            if (todo == null || todo.Count == 0) return;
-            string dir;
-            try { dir = Workshop.DestDir(); }
-            catch (Exception ex) { lblStatus.Text = ex.Message; return; }
-            Thread t = new Thread(delegate()
-            {
-                int ok = 0, fail = 0;
-                List<string> gotNames = new List<string>();
-                foreach (Workshop.UpdateInfo u in todo)
-                {
-                    string dest = Path.Combine(dir, u.Rec.File);
-                    try
-                    {
-                        string saved3, note3;
-                        Workshop.Download(u.Item, dest, null, out saved3, out note3, WorkshopDownloads.Ctl(u.Item.Id));
-                        if (!string.IsNullOrEmpty(saved3)) dest = saved3;
-                        string rn3 = Workshop.RenameToAddonTitle(dest);
-                        if (rn3 != null) dest = Path.Combine(Path.GetDirectoryName(dest) ?? dir, rn3);
-                        Workshop.SavePreview(u.Item, dest);
-                        long sz = 0;
-                        try { sz = new FileInfo(dest).Length; } catch { }
-                        Workshop.RememberDownload(u.Item.Id, Path.GetFileName(dest), u.Item.Updated, sz);
-                        if (File.Exists(dest)) gotNames.Add(Path.GetFileName(dest));
-                        ok++;
-                    }
-                    catch (WsNet.DlAbort ab)
-                    {
-                        if (ab.Canceled) { try { Workshop.CleanPartial(dest); } catch { } WorkshopDownloads.Cancel(u.Item.Id); }
-                        else WorkshopDownloads.Pause(u.Item.Id);
-                    }
-                    catch { fail++; }
-                }
-                int okF = ok, failF = fail;
-                string[] gotArr = gotNames.ToArray();
-                Ui(delegate()
-                {
-                    lblStatus.Text = Lang.F("更新完成：成功 {0} / 失败 {1}", okF, failF);
-                    try { if (owner != null) owner.RefreshAfterImport(gotArr); } catch { }
-                });
-            });
-            t.IsBackground = true;
-            t.Priority = ThreadPriority.BelowNormal;
-            t.Start();
-        }
-
         private void DownloadOne()
         {
             WsItem it = detailItem;
@@ -3373,7 +3323,8 @@ namespace Installer
         }
     }
 
-    /// <summary>
+
+/// <summary>
     /// 「检查更新」的结果窗口：像应用商店的更新列表 —— 每条一个 MOD，自己勾要更新哪些。
     /// 勾完点「开始更新」，只覆盖原文件，分类/档位不动。
     /// </summary>

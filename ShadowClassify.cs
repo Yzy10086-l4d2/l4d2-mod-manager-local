@@ -461,8 +461,6 @@ namespace Installer
             return sb.ToString();
         }
 
-        private static string Ratio(Pkg p) { return p.VmtRead == 0 ? "0.00" : ((double)p.ParticleBase / p.VmtRead).ToString("0.00"); }
-
         private static string Q(string s)
         {
             if (s == null) s = "";

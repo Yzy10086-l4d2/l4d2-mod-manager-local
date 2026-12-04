@@ -733,8 +733,6 @@ namespace Installer
                 || s == "其他" || s.Length == 0;
         }
 
-
-
         // 泛称补全用：关键词 → 标准位置名。长的排前面，免得 "M4" 抢走 "M4A1"。
         private static readonly string[,] GunPairs = new string[,]
         {
@@ -1354,8 +1352,6 @@ namespace Installer
             lblExtraTitle = new Label();
             lblExtraTitle.Visible = false;
             Controls.Add(lblExtraTitle);
-
-
 
             lblTitle = new Label();
             lblTitle.Font = Theme.UIBold;
@@ -1995,7 +1991,6 @@ namespace Installer
             foreach (ModGroup g in s.Items) if (mf.CountChecked(g) > 0) n++;
             return n;
         }
-
 
         /// <summary>
         /// 多选模式下点一行：开着的关掉、关着的打开，同位置别的**不动**。
@@ -2903,7 +2898,6 @@ namespace Installer
                 }
                 g = unmatchedGroups[0];
 
-
                 // 2) 落到第一个普通位置行：必须真归类，且离开未归类列表
                 Rebuild();
                 int target = -1;
@@ -3788,7 +3782,6 @@ namespace Installer
                 // 有一批候选时，这行只留给「已移到 / 已开关」这类临时反馈，平时不写废话小字：
                 // 「N 个模型候选 · 点一个就换掉原来的…」整句删掉，把行高让给下面的推荐区。
 
-
             }
             finally { lv.EndUpdate(); }
             peekIdx = -2;                 // 列表整批换过了，之前的悬停行号作废
@@ -4231,13 +4224,6 @@ namespace Installer
                 lblFoot.Text = "已替换「" + s.Name + "」为 " + g.Name + "（只写开关，没动文件）"
                     + (running ? "　· 游戏正在运行：下次进游戏生效，游戏退出时可能把这个文件覆盖回去" : "");
             Core.Log("OK", "点选即生效：" + s.Name + " → " + g.Name + "（同位置其它写成 0）");
-        }
-
-        /// <summary>这个位置的候选里有没有组合装（模型+材质+颜色的套装）。</summary>
-        private static bool HasSet(Slot s)
-        {
-            foreach (ModGroup g in s.Items) if (g.IsSet) return true;
-            return false;
         }
 
         /// <summary>右键菜单里的「用这个替换」：拿这一行的 Tag 去换，位置用当前选中的那个。</summary>
@@ -5737,7 +5723,6 @@ namespace Installer
                         continue;
                     }
 
-
                     Slot s = r.Slot;
                     if (s == null) continue;
 
@@ -7181,9 +7166,6 @@ namespace Installer
             Core.Log("INFO", "DRAG 预览：「" + s.Name + "」拖到第 " + to + " 行（成为子分支）");
         }
 
-        /// <summary>截图收尾：把拖动状态清掉，免得留在真界面上。</summary>
-        internal void UiTestDragEnd() { if (treeView != null) treeView.Body.TestDragEnd(); }
-
         /// <summary>截图用：摆成「正拖着某大类、落点在另一大类行」的样子，不动数据。</summary>
         internal void UiTestCatDrag(string catName, string ontoCat)
         {
@@ -7802,8 +7784,6 @@ namespace Installer
         private string emptyText = "", emptyHint = "";
         /// <summary>现在是空态/失败态（没卡片可画）。排版时据此收成一条细行，别占整块高度。</summary>
         public bool IsEmpty { get { return !skeleton && items.Count == 0 && emptyText.Length > 0; } }
-        /// <summary>正在拉推荐（骨架态）：也算「没有内容」，按一条 40px 的细条排，别铺一墙灰块。</summary>
-        public bool IsLoading { get { return skeleton; } }
         private bool emptyHot, copyHot;
 
         private int G { get { return Dpi.S(8); } }
@@ -7811,8 +7791,6 @@ namespace Installer
         private int CH { get { return Dpi.S(58); } }
         private int TH { get { return Dpi.S(18); } }
         private int Pad { get { return Dpi.S(2); } }
-
-
 
         public RecGrid()
         {

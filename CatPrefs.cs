@@ -562,17 +562,6 @@ namespace Installer
             Save();
         }
 
-        public static void MoveCat(string name, int delta)
-        {
-            Ensure();
-            int i = cats.IndexOf(name);
-            int j = i + delta;
-            if (i < 0 || j < 0 || j >= cats.Count) return;
-            string t = cats[i]; cats[i] = cats[j]; cats[j] = t;
-            Touch();
-            Save();
-        }
-
         /// <summary>拖动大类排序：移到 target 前面；after=true 则移到它后面。</summary>
         public static bool MoveCatTo(string name, string target, bool after)
         {

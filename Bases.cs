@@ -589,17 +589,6 @@ namespace Installer
         internal string ToggleTextForTest { get { return btnToggle == null ? "" : btnToggle.Text; } }
         internal int ItemCountForTest { get { return grid.Items.Count; } }
 
-        /// <summary>自检用：墙上有几条填了封面地址（0 说明工坊数据没回来或被清空）。</summary>
-        internal int PreviewCountForTest
-        {
-            get
-            {
-                int n = 0;
-                foreach (WsItem it in items) if (it.Preview.Length > 0) n++;
-                return n;
-            }
-        }
-
         /// <summary>自检用：把第一张卡的中心点交给卡片墙做命中测试，返回命中的标题（没中就返回空）。</summary>
         internal string ProbeFirstCard()
         {

@@ -871,7 +871,7 @@ namespace Installer
             byte[] tree = TreeOfArchive(container, inner);
             Result r = AnalyzeBuffer(tree);
             // 标题顺手从已经拿到的目录表里取，不额外解一次包。
-            // 正文在数据段的那种包这里取不到，等用户点详情时再读（见 Ui.ShowModInfo）。
+            // 正文在数据段的那种包这里取不到，等用户点详情时再读。
             FillAddonInfoFromTree(r, tree);
             try
             {

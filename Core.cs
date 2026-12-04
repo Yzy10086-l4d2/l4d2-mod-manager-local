@@ -758,33 +758,6 @@ namespace Installer
             Log("WARN", "指定的 MOD 主库当前不可用: " + p + "；本次先跟随程序使用 " + DefaultModRoot);
         }
 
-        /// <summary>
-        /// 工坊下载位置。传空 = 恢复「跟随主库」。
-        /// 目录不存在就建：用户常直接填 U 盘上的新文件夹，不该因为"还没建"就被拒。
-        /// </summary>
-        public static bool SetWorkshopDir(string path, bool save)
-        {
-            string p = (path ?? "").Trim().TrimEnd('\\');
-            if (p.Length == 0)
-            {
-                Cfg.WorkshopDir = "";
-                if (save) SaveConfig();
-                return true;
-            }
-            try
-            {
-                if (!Directory.Exists(p)) Directory.CreateDirectory(p);
-            }
-            catch (Exception ex)
-            {
-                Log("WARN", "工坊下载位置不可用: " + p + "（" + ex.Message + "）");
-                return false;
-            }
-            Cfg.WorkshopDir = p;
-            if (save) SaveConfig();
-            return true;
-        }
-
         /// <summary>默认的记录与缓存目录（配置目录下的 _本地版记录）。</summary>
         public static string DefaultDataDir { get { return Path.Combine(CfgDir, "_本地版记录"); } }
 
@@ -898,7 +871,6 @@ namespace Installer
         // 本地版：游戏目录 addons 就是库，没有第二条路。
         // （便携版是另一个程序：U 盘库 → 复制进游戏。）
         public static bool IsLocal { get { return true; } }
-
 
         public static bool TestGame(string path)
         {

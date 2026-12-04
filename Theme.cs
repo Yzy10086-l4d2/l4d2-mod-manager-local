@@ -727,65 +727,6 @@ namespace Installer
             }
         }
 
-        public static void StyleListRows(ListView lv)
-        {
-            if (lv == null || lv.CheckBoxes) return;      // 带勾选框的不能自绘，否则勾没了
-            lv.OwnerDraw = true;
-            lv.DrawColumnHeader += delegate(object s, DrawListViewColumnHeaderEventArgs e)
-            {
-                using (SolidBrush b = new SolidBrush(SurfaceAlt)) e.Graphics.FillRectangle(b, e.Bounds);
-                using (Pen p = new Pen(LineSoft))
-                    e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-                Rectangle r = e.Bounds;
-                r.X += 10;
-                r.Width = Math.Max(0, r.Width - 14);
-                TextRenderer.DrawText(e.Graphics, e.Header == null ? "" : e.Header.Text, UISmall, r, Ink3,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            };
-            lv.DrawItem += delegate(object s, DrawListViewItemEventArgs e)
-            {
-                // 行背景统一在 DrawSubItem 里铺（见下），这里不画，避免覆盖子项文字
-            };
-            lv.DrawSubItem += delegate(object s, DrawListViewSubItemEventArgs e)
-            {
-                bool sel = e.Item.Selected;
-                Color bg = sel ? TreeSel
-                    : (e.Item.BackColor.A == 255 && e.Item.BackColor != SystemColors.Window ? e.Item.BackColor : Surface);
-                using (SolidBrush b = new SolidBrush(bg)) e.Graphics.FillRectangle(b, e.Bounds);
-
-                Color fg;
-                if (e.SubItem != null && e.SubItem.ForeColor.A == 255) fg = e.SubItem.ForeColor;
-                else if (e.Item.ForeColor.A == 255 && e.Item.ForeColor != SystemColors.WindowText) fg = e.Item.ForeColor;
-                else fg = Ink;
-
-                Rectangle r = e.Bounds;
-                r.X += 10;
-                r.Width = Math.Max(0, r.Width - 14);
-                // 有缩略图的列表（下载管理）：第 0 列先把封面铺在左边，文字往右让位
-                if (e.ColumnIndex == 0 && e.Item != null && e.Item.ImageIndex >= 0 && lv.SmallImageList != null)
-                {
-                    try
-                    {
-                        Image im = lv.SmallImageList.Images[e.Item.ImageIndex];
-                        if (im != null)
-                        {
-                            int iw = lv.SmallImageList.ImageSize.Width;
-                            int ih = lv.SmallImageList.ImageSize.Height;
-                            Rectangle ir = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top + Math.Max(0, (e.Bounds.Height - ih) / 2), iw, ih);
-                            e.Graphics.DrawImage(im, ir);
-                            r.X = ir.Right + 8;
-                            r.Width = Math.Max(0, e.Bounds.Right - r.X - 4);
-                        }
-                    }
-                    catch { }
-                }
-                // 分组行通常是粗体（DupForm 的「187.9 MB x2」那种），按 item 自己的字体走
-                Font f = (e.Item.Font != null && e.Item.Font.Bold) ? UIBold : UISmall;
-                TextRenderer.DrawText(e.Graphics, e.SubItem == null ? "" : e.SubItem.Text, f, r, fg,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-            };
-        }
-
         /// <summary>给去掉原生边框的控件套一圈 1px 主题线（ListBox 用）。返回的 Panel 自己设 Bounds。</summary>
         public static Panel Frame(Control inner)
         {
@@ -870,7 +811,7 @@ namespace Installer
         public const int G = 12;
         public const int S = 8;
         public const int H = 32;   // 普通控件高（桌面端最小可点目标，也是列表行高）
-        public const int HP = 32;  // 主操作高
+  // 主操作高
         public const int R = 6;    // 控件圆角
         public const int RowH = 30;      // 列表行高：与控件高同一档
         public const int ExtraW = 340;   // 方案树右半「可叠加的扩展」栏定宽
@@ -896,17 +837,6 @@ namespace Installer
             get { return Color.FromArgb(0, 0, 0, 0); }
         }
 
-        /// <summary>顶栏底色：比画布略深/略亮一档，让"标题栏"和内容区分开，不再靠一条线硬切。</summary>
-        public static Color TopBar
-        {
-            get { return Color.FromArgb(21, 24, 28); }
-        }
-
-        /// <summary>底栏（开始安装那一排）底色，和顶栏成对。</summary>
-        public static Color BottomBar
-        {
-            get { return Color.FromArgb(19, 22, 26); }
-        }
         public static Color SegTrack { get { return pal.SegTrack; } }   // 分段控件底
         public static Color SegEdge { get { return pal.SegEdge; } }
         public static Color TrackOff { get { return pal.TrackOff; } }   // 开关·关
@@ -1485,14 +1415,6 @@ namespace Installer
             set { caption = value == null ? "" : value; Invalidate(); }
         }
 
-        /// <summary>标题右端预留的宽度：给「套用将改 N 处」这种右侧小字让位，别和标题叠在一起。</summary>
-        public int RightPad
-        {
-            get { return rightPad; }
-            set { rightPad = value < 0 ? 0 : value; Invalidate(); }
-        }
-        private int rightPad;
-
         public Section()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
@@ -1522,7 +1444,7 @@ namespace Installer
                 g.DrawLine(pen, 0, 22, Width, 22);
             using (SolidBrush mark = new SolidBrush(Theme.Mark))
                 g.FillRectangle(mark, 0, 6, 3, 10);
-            TextRenderer.DrawText(g, caption, Theme.UIBold, new Rectangle(10, 0, Math.Max(0, Width - 10 - rightPad), 22), Theme.Ink,
+            TextRenderer.DrawText(g, caption, Theme.UIBold, new Rectangle(10, 0, Math.Max(0, Width - 10), 22), Theme.Ink,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         }
     }

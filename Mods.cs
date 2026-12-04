@@ -500,14 +500,6 @@ namespace Installer
         }
 
         // 把自检结果写回方案（kind = PASS / FAIL）
-        public static void SetSelfTest(string name, string kind, int seconds)
-        {
-            Profile p = Load(name);
-            if (p == null) return;
-            p.SelfTest = kind + "|" + seconds + "|" + DateTime.Now.ToString("yyyy-MM-dd HH:mm");
-            Save(p);
-        }
-
         public static void Delete(string name)
         {
             string f = Path.Combine(DirOf(), Core.SafeName(name) + ".txt");

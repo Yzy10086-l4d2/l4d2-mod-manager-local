@@ -128,8 +128,6 @@ namespace Installer
 
         public static void RequestPause(string id) { WsNet.DlCtl c = FindCtl(id); if (c != null) c.Pause = true; }
         public static void RequestCancel(string id) { WsNet.DlCtl c = FindCtl(id); if (c != null) c.Cancel = true; }
-        public static bool PauseRequested(string id) { WsNet.DlCtl c = FindCtl(id); return c != null && c.Pause; }
-
         private static WsNet.DlCtl FindCtl(string id)
         {
             lock (gate) { WsNet.DlCtl c; return ctls.TryGetValue(id ?? "", out c) ? c : null; }

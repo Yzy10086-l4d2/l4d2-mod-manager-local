@@ -1076,11 +1076,10 @@ namespace Installer
             th.Start();
         }
 
-
         /// <summary>
         /// 常驻校验：能提前算出来的阻塞条件直接写在界面上，主按钮跟着亮灭。
         /// 只做便宜判定（File.Exists / 进程枚举 / 勾选数）；写盘检测要真写文件，
-        /// 留给 CollectInstallJob 在装机前做一次，不然每次勾选都往游戏目录写一遍又删一遍。
+        /// 留给真正替换那一次（TestWritable）去做，不然每次勾选都往游戏目录写一遍又删一遍。
         /// </summary>
         private void RefreshPrecheck()
         {
@@ -1317,7 +1316,6 @@ namespace Installer
                 b.Save(Path.Combine(Core.LogDir, tag + ".png"), System.Drawing.Imaging.ImageFormat.Png);
             }
         }
-
 
         /// <summary>自测用：打开「启动项」放大编辑并截图，同时核对默认值与清洗结果。</summary>
         internal void UiTestLaunch()
@@ -3100,17 +3098,6 @@ namespace Installer
             return true;
         }
 
-        /// <summary>状态行右段（常驻提示）。传空串 = 清掉。</summary>
-        internal void SetNotice(string text)
-        {
-            SafeInvoke(delegate
-            {
-                if (lblNotice == null) return;
-                lblNotice.Text = text ?? "";
-                lblNotice.ForeColor = string.IsNullOrEmpty(text) ? Theme.Ink2 : Theme.Accent;
-            });
-        }
-
         /// <summary>设置页读它：启动时已经查到的那个新版本（null = 没有）。</summary>
         internal UpdateInfo PendingUpdate { get { return pendingUpdate; } }
 
@@ -3168,14 +3155,6 @@ namespace Installer
         }
 
         // 大类各一种颜色。只用来区分，不做装饰：同色系深浅差别够看就行。
-        /// <summary>这条在不在当前方案里（套装里任意一个 vpk 在就算在）。</summary>
-        internal bool InScheme(ModGroup g)
-        {
-            if (schemeKeys.Count == 0) return false;
-            foreach (ModItem p in g.Parts) if (schemeKeys.Contains(p.Key)) return true;
-            return false;
-        }
-
         // 方案列：一句话说清「这条跟当前方案是什么关系」
         // 把当前方案读进 schemeKeys（下拉换了 / 方案存过之后都要刷一次）
         private void LoadSchemeKeys()
@@ -3692,69 +3671,6 @@ namespace Installer
             catch { }
         }
 
-        private void ShowModInfo(ModGroup g)
-        {
-            ModItem m = g.Main;
-            System.Text.StringBuilder sb = new System.Text.StringBuilder();
-            sb.AppendLine("名字  : " + g.Name);
-            sb.AppendLine("分类  : " + g.Where);
-            sb.AppendLine("大小  : " + Core.Human(g.Size));
-            if (g.IsSet) sb.AppendLine("组成  : " + g.Parts.Count + " 个 vpk（双击这一行可以挑部件）");
-            sb.AppendLine("改了什么: " + (g.Subject.Length == 0 ? "（认不出来）" : g.Subject + "  [" + g.SubjectLevel + "]"));
-            // 装进去之后游戏 addons 菜单显示的是包内 addonTitle，不是文件名。
-            // 两个名字对不上时用户只能靠猜，所以这里直接把「游戏里叫什么」写出来。
-            if (m != null)
-            {
-                string at = m.AddonTitle, aa = m.AddonAuthor;
-                bool infoFound = !string.IsNullOrEmpty(at);
-                // 压缩包里的 vpk，扫库时可能还没补到标题（正文在数据段，只有目录表读不出来）。
-                // 点开详情就为这一个包读一次：rar/zip 从头读到那一小段，7z 只能看到预载部分。
-                if (string.IsNullOrEmpty(at) && m.IsArchive && !string.IsNullOrEmpty(m.Container))
-                {
-                    Cursor = Cursors.WaitCursor;
-                    try
-                    {
-                        Vpk.AddonMeta am = m.FullPath.EndsWith(".7z", StringComparison.OrdinalIgnoreCase)
-                            ? Vpk.InfoFromTreeBuffer(ModIdentify.TreeOfArchive(m.FullPath, m.Inner))
-                            : Vpk.ReadAddonInfoFromArchive(m.FullPath, m.Inner);
-                        if (am != null) { at = am.Title; aa = am.Author; infoFound = am.Found; }
-                    }
-                    catch { }
-                    Cursor = Cursors.Default;
-                }
-                if (!string.IsNullOrEmpty(at))
-                    sb.AppendLine("游戏里显示: " + at
-                        + (string.IsNullOrEmpty(aa) ? "" : "（作者 " + aa + "）"));
-                else if (infoFound)
-                    sb.AppendLine("游戏里显示: 读不出来（包里的 addoninfo.txt 在分卷里）");
-                else
-                    sb.AppendLine("游戏里显示: 文件名（包里没有 addoninfo.txt）");
-            }
-            sb.AppendLine();
-            foreach (ModItem p in g.Parts)
-            {
-                sb.AppendLine("· [" + p.Role + "] " + p.Name + "  " + Core.Human(p.Size));
-                if (p.IsArchive) sb.AppendLine("      在压缩包里：" + p.Container);
-                else sb.AppendLine("      路径：" + p.RelPath);
-                if (p.Subject.Length > 0) sb.AppendLine("      改了什么：" + p.Subject);
-                // 多件套里各件的标题常常不一样（主体/材质/音效各写各的），对齐一下就能看出装的是哪几份
-                if (!string.IsNullOrEmpty(p.AddonTitle) && m != null
-                    && !string.Equals(p.AddonTitle, m.AddonTitle, StringComparison.Ordinal))
-                    sb.AppendLine("      游戏里显示：" + p.AddonTitle);
-            }
-            if (!m.IsArchive)
-            {
-                Cursor = Cursors.WaitCursor;
-                List<string> paths = Vpk.Paths(m.FullPath, 200000);
-                Cursor = Cursors.Default;
-                sb.AppendLine();
-                sb.AppendLine("内部条目: " + paths.Count + " 个");
-                int n = Math.Min(6, paths.Count);
-                for (int i = 0; i < n; i++) sb.AppendLine("  " + paths[i]);
-            }
-            MessageBox.Show(sb.ToString(), "MOD 信息");
-        }
-
         /// <summary>
         /// 真正的「只装这几个 vpk」：复制文件 + 写 addonlist，平台/启动项/参数一概不碰。
         /// what 用来在提示里说清楚这次装的是哪一份。
@@ -3929,7 +3845,6 @@ namespace Installer
                 if (!quiet) MessageBox.Show(q, "方案有失效引用", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
-
 
         // ---------------------------------------------------------- 方案弹层
 
@@ -4215,7 +4130,6 @@ namespace Installer
             if (ApplySwitches(st)) Log("已切到方案「" + name + "」并写进游戏：" + st.Count + " 条开关");
         }
 
-
         /// <summary>
         /// 方案行右侧的差异摘要：当前勾选 vs 选中的方案，各差几个。
         /// 只做统计，不改任何东西 —— 用户点「套用」之前就能看到会发生什么。
@@ -4268,7 +4182,6 @@ namespace Installer
             if (!stored.SetEquals(checkedKeys)) return true;
             return false;
         }
-
 
         // 方案套用后把行的勾选状态跟 checkedKeys 对齐（不逐个触发部件默认逻辑）
         private void CheckRowsByKeys()
@@ -5060,19 +4973,6 @@ namespace Installer
             LoadProfileIntoUi(p, true, false);
         }
 
-
-        /// <summary>把活排到界面线程，不等待（Invoke 是等，BeginInvoke 是排队）。</summary>
-        private void SafePost(Action a)
-        {
-            try
-            {
-                if (IsDisposed || Disposing || !IsHandleCreated) return;
-                if (InvokeRequired) BeginInvoke(a); else a();
-            }
-            catch (ObjectDisposedException) { }
-            catch (InvalidOperationException) { }
-        }
-
         // 统一的“安全”调用：窗口已经关掉 / 句柄没了就直接放弃，别再抛 ObjectDisposedException
         private void SafeInvoke(Action a)
         {
@@ -5454,588 +5354,6 @@ namespace Installer
             return off;
         }
 
-        /// <summary>
-        /// 一次装机的全部输入：在 UI 线程收齐（所有弹框确认都在那之前问完），后台线程只读它。
-        /// 原来 400 行方法里，勾选状态、弹框答案、进度计数全是闭包局部变量，
-        /// 谁在哪个线程改的都看不出来；现在换成这个对象，读写边界一眼可见。
-        /// </summary>
-        private sealed class InstallJob
-        {
-            public string Root;
-            public List<ModItem> Sel = new List<ModItem>();
-            /// <summary>同一位置里以前装过、这次没勾的（只翻开关写成 0，文件不动）。</summary>
-            public List<ModItem> Off = new List<ModItem>();
-                public string Tweak = "";
-                /// <summary>没做成的步骤名（给用户看的一句话）。</summary>
-            public List<string> Failed = new List<string>();
-            /// <summary>这次新写进 addons 的文件名，最后写还原清单用。</summary>
-            public List<string> Added = new List<string>();
-            /// <summary>这次实际装成功的平台组件（L4N / Dxvk / Skeeto / Asset / Mqcam），还原时只删这些。</summary>
-            public List<string> Platform = new List<string>();
-            /// <summary>覆盖安装前快照下来的旧版本（"文件名|装机快照\事务\文件名"），取消/还原时按它回填。</summary>
-            public List<string> Backups = new List<string>();
-            /// <summary>这次写进 bin\neko\plugins 的独占插件文件（相对游戏根的路径），还原清单用。</summary>
-            public List<string> Plugins = new List<string>();
-            /// <summary>addonlist 的开关是否已经写入（取消时别把已写好的开关又改掉）。</summary>
-            public bool SwitchesWritten;
-            public int StepDone, StepTotal;
-            public volatile bool Canceled;
-        }
-
-        private void BeginStep(InstallJob j, string what)
-        {
-            j.StepDone++;
-            SetStatus("第 " + j.StepDone + "/" + j.StepTotal + " 步 · " + what);
-        }
-
-        /// <summary>收勾选、做装机前的所有确认。返回 null = 用户取消或校验没过（提示已经给过）。</summary>
-        private InstallJob CollectInstallJob(string root)
-        {
-            // 「目录不对 / 游戏在跑 / 什么都没勾」这三件事在底栏校验条上常驻显示，按钮也跟着灰掉；
-            // 能走到这里基本只剩竞态（比如刚把游戏启动起来）。竞态就刷新那条提示，不再弹长文案。
-            if (!TestWritable(root))
-            {
-                writeProbeFor = root; writeProbeOk = false;
-                QueuePrecheck();
-                MessageBox.Show("游戏目录写不进去（可能只读、被占用或权限不足）。\r\n试试以管理员身份运行，或换一个可写的目录。", "目录不可写");
-                return null;
-            }
-            if (GameRunning())
-            {
-                QueuePrecheck();
-                SetStatus("游戏正在运行，装不进去 · 先完全退出游戏");
-                return null;
-            }
-
-            InstallJob j = new InstallJob();
-            j.Root = root;
-            j.Sel = Selected();
-
-            if (j.Sel.Count == 0)
-            {
-                QueuePrecheck();
-                SetStatus("还没选任何 MOD 或组件 · 左上「装什么」勾一项，或树上选个位置");
-                return null;
-            }
-
-            if (j.Sel.Count >= 2)
-            {
-                SetBusy(true);
-                try
-                {
-                    List<string> deep = RunBusy<List<string>>("正在检查 " + j.Sel.Count + " 个 MOD 有没有文件重叠…", delegate { return ConflictCheck.DeepAll(j.Sel); });
-                    if (deep != null && deep.Count > 0)
-                    {
-                        string msg = string.Join("\r\n", deep.ToArray()) + "\r\n\r\n仍然继续装吗？";
-                        if (MessageBox.Show(msg, "这些 MOD 有文件重叠", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return null;
-                        foreach (string l in deep) Core.Log("WARN", l);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Core.Log("FAIL", "冲突检查失败: " + ex.Message);
-                    MessageBox.Show("安装前的冲突检查失败，这次没有开始安装。\r\n\r\n"
-                        + ex.Message + "\r\n\r\n详细信息见日志。", "冲突检查失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return null;
-                }
-                finally { SetBusy(false); }
-            }
-
-            // 带插件组件的包（CFX 那类）：先确认加载器在。
-            // 不在的话插件根本不会被加载，进游戏是空手 —— 不崩、不报错，最难查，所以要在装之前说清楚。
-            List<PluginPack> pluginPacks = new List<PluginPack>();
-            foreach (ModItem it in j.Sel)
-            {
-                ModGroup g;
-                if (it.GroupKey == null || !Catalog.GroupByKey.TryGetValue(it.GroupKey, out g)) continue;
-                if (g != null && g.Plugin != null && !pluginPacks.Contains(g.Plugin)) pluginPacks.Add(g.Plugin);
-            }
-            if (pluginPacks.Count > 0)
-            {
-                bool hasLoader = false;
-                try { hasLoader = File.Exists(Path.Combine(root, "bin\\left4neko.dll")); } catch { }
-                if (!hasLoader)
-                {
-                    string tip = "这套里有 " + pluginPacks.Count + " 个 MOD 带插件组件，要写进 bin\\neko\\plugins。\r\n\r\n"
-                        + "但游戏目录下没有 bin\\left4neko.dll（L4N 加载器）—— 插件不会被加载，\r\n"
-                        + "进游戏只会看到空手，不崩也不报错。\r\n\r\n"
-                        + "· 是：先停下，把 left4neko.dll 放进游戏的 bin\\ 目录，再来装\r\n"
-                        + "· 否：照装（模型能用，插件等你自己补上 L4N 之后才生效）";
-                    if (MessageBox.Show(tip, "这套 MOD 要 L4N", MessageBoxButtons.YesNo,
-                            MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1) == DialogResult.Yes)
-                    {
-                        SetStatus("已暂停 · 先把 L4N 放进 bin 再装");
-                        return null;
-                    }
-                    Core.Log("WARN", "用户选择在缺 L4N 的情况下继续装插件组件");
-                }
-            }
-
-            // 装之前先看目标盘放不放得下
-            long need = 0;
-            foreach (ModItem it in j.Sel) need += it.Size;
-            foreach (PluginPack pk in pluginPacks) need += pk.Size;
-            try
-            {
-                DriveInfo di = new DriveInfo(Path.GetPathRoot(root));
-                if (di.AvailableFreeSpace < need + 300L * 1024 * 1024)
-                {
-                    if (MessageBox.Show("目标盘只剩 " + Core.Human(di.AvailableFreeSpace) + "，这次要铺 " + Core.Human(need) + "。\r\n空间可能不够，仍然继续吗？", "空间可能不足", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return null;
-                }
-            }
-            catch { }
-
-            Work.Overwrite = false;       // 所有 Install* 都读这个开关；本地版永远不重写已装的文件
-            Core.Cfg.GameRoot = root;
-            Core.Cfg.Recent.RemoveAll(delegate(string s) { return string.Equals(s, root, StringComparison.OrdinalIgnoreCase); });
-            Core.Cfg.Recent.Insert(0, root);
-            while (Core.Cfg.Recent.Count > 6) Core.Cfg.Recent.RemoveAt(Core.Cfg.Recent.Count - 1);
-            Core.Cfg.Mods = new List<string>();
-            foreach (ModItem it in j.Sel) Core.Cfg.Mods.Add(it.Key);
-            Core.SaveConfig();
-            return j;
-        }
-
-        private void DoInstall()
-        {
-            // 本地版这个按钮 = 把游戏换成「当前选中的方案」。没选方案时不能继续：
-            // 否则它实际替换的是零散勾选，和按钮名对不上（用户实测就是被这个坑到的）。
-            string prof = schemeName;
-            if (string.IsNullOrEmpty(prof))
-            {
-                // 没有方案时不再一味拦死：按当前勾选这套替换，先把话说明白。
-                int n = checkedKeys.Count;
-                if (n == 0)
-                {
-                    MessageBox.Show("还没选任何 MOD。\r\n\r\n· 整套换：在树上勾好各位置，或先「存为方案」再用「替换此方案」\r\n· 只换一处：右边点一下候选，立刻生效",
-                        "没有可替换的", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-                if (MessageBox.Show("还没有选方案。\r\n\r\n按当前勾选的 " + n + " 个 MOD 替换游戏里的开关吗？（同位置没勾的会被关掉）",
-                        "按当前勾选替换", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-            }
-            else
-            {
-                // 勾选可能是零散的：先对齐成这个方案，按钮说的和做的才一致
-                try { ApplyProfileByName(prof); } catch { }
-            }
-
-            bool gameOn = false;
-            try { gameOn = System.Diagnostics.Process.GetProcessesByName("left4dead2").Length > 0; } catch { }
-            if (gameOn && MessageBox.Show(
-                    "游戏正在运行。\r\n\r\n开关会写进 addonlist.txt，但游戏是启动时读的：现在改，要重进游戏才生效；而且游戏退出时可能把这个文件覆盖回去。\r\n\r\n建议先退出游戏再替换。仍然继续吗？",
-                    "游戏正在运行", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-
-            // 装机期间会 DoEvents 泵消息：菜单、快捷键、桌面卡片都可能再点进来一次。
-            // 第二次进来什么都不做 —— 否则两条线程同时往 addons 里写。
-            if (!EnterLongOp("替换方案")) return;
-            bool handed = false;
-            try
-            {
-                string root = gameRoot.Trim();
-                if (!Core.TestGame(root)) { MessageBox.Show("这个目录里没有 left4dead2.exe，先选对游戏根目录。", "路径不对"); return; }
-                InstallJob j = CollectInstallJob(root);
-                if (j == null) return;
-                // 同一位置的旧 MOD 要在 UI 线程上算：位置表是界面那份，后台线程不碰它
-                j.Off = SameSlotLeftovers(j.Sel);
-                StartInstall(j);           // 交给后台线程，由 RunInstall 的 finally 放守卫
-                handed = true;
-            }
-            finally { if (!handed) ExitLongOp(); }
-        }
-
-        private void StartInstall(InstallJob j)
-        {
-            j.StepTotal = j.Sel.Count > 0 ? 1 : 0;
-            j.StepDone = 0;
-            Work.CancelRequested = false;
-            btnCancel.Enabled = true;
-            btnCancel.Text = Lang.S("停止剩余");
-            btnCancel.Visible = true;
-            SetBusy(true);
-            bar.Style = ProgressBarStyle.Marquee;
-            lblStatus.Text = Lang.S("正在准备…");
-            Thread th = new Thread(delegate() { RunInstall(j); });
-            th.IsBackground = true;
-            th.SetApartmentState(ApartmentState.STA);
-            th.Start();
-        }
-
-        /// <summary>后台线程主体：按顺序把勾选的组件写进游戏目录。</summary>
-        private void RunInstall(InstallJob j)
-        {
-            try
-            {
-                Core.Log("STEP", "开始写入");
-                Core.Log("INFO", "模式：跳过已装（只写缺的和不一样的）");
-
-                if (!j.Canceled && j.Sel.Count > 0)                    InstallModsStep(j);
-
-                if (j.Canceled || Work.CancelRequested) { ReportInstallCanceled(j); return; }
-                FinishInstall(j);
-            }
-            catch (Exception ex)
-            {
-                Core.Log("FAIL", "中断: " + ex.Message);
-                SetStatus("失败 · 查看日志");
-            }
-            finally
-            {
-                Work.CancelRequested = false;
-                SetBusy(false);
-                SetBar(0);
-                SafeBeginInvoke(delegate()
-                {
-                    btnCancel.Visible = false;
-                    btnCancel.Enabled = true;
-                    btnCancel.Text = Lang.S("停止剩余");
-                    ExitLongOp();
-                });
-                // 不再无条件改回“就绪”：失败、部分完成、完成都应留在状态栏上，
-                // 这是用户离开安装按钮后唯一能确认结果的常驻反馈。
-            }
-        }
-
-        /// <summary>铺 MOD：复制（失败可重试）→ 写 addonlist 开关。</summary>
-        private void InstallModsStep(InstallJob j)
-        {
-            if (j.Sel.Count > 0)
-            {
-                Core.Log("STEP", "铺 MOD（" + j.Sel.Count + " 个）");
-                BeginStep(j, "正在铺 MOD…");
-                int finalFailed = 0;
-                List<ModItem> todo = new List<ModItem>(j.Sel);
-                for (int attempt = 0; attempt <= 2; attempt++)
-                {
-                    int copied, skipped;
-                    List<string> addedThis, failed, backedThis;
-                    Work.CopyMods(j.Root, todo, delegate(long done, long total)
-                    {
-                        int pct = total > 0 ? (int)(done * 1000 / total) : 0;
-                        SetBar(pct);
-                    }, out copied, out skipped, out addedThis, out failed, out backedThis);
-                    if (addedThis.Count > 0) j.Added.AddRange(addedThis);
-                    if (backedThis.Count > 0) j.Backups.AddRange(backedThis);
-                    finalFailed = failed.Count;
-                    if (Work.CancelRequested) { j.Canceled = true; break; }
-                    if (failed.Count == 0 || attempt == 2) break;
-                    List<ModItem> retryList = new List<ModItem>();
-                    foreach (ModItem it in todo) if (failed.Contains(it.Name)) retryList.Add(it);
-                    if (retryList.Count == 0) break;
-                    string q = "有 " + retryList.Count + " 个 MOD 复制失败，重试一次？（最多重试 2 次）";
-                    bool yes = false;
-                    Invoke(new Action(delegate { yes = MessageBox.Show(q, "复制失败", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes; }));
-                    if (!yes) break;
-                    Core.Log("WARN", "重试 " + retryList.Count + " 个失败的 MOD");
-                    todo = retryList;
-                }
-                if (finalFailed > 0) j.Failed.Add("MOD 复制（" + finalFailed + " 个）");
-            }
-
-            // 插件组件（bin\neko\plugins）：vpk 铺完之后跟着装。
-            // 顺序有讲究 —— 放在 vpk 后面，中途停下时最坏情况是「插件没装、模型装了」，
-            // 而不是「插件装了、模型没装」；后者进游戏是两把枪叠在一起，更难收拾。
-            if (!j.Canceled && j.Sel.Count > 0)
-            {
-                List<PluginPack> packs = new List<PluginPack>();
-                foreach (ModItem it in j.Sel)
-                {
-                    ModGroup g;
-                    if (it.GroupKey == null || !Catalog.GroupByKey.TryGetValue(it.GroupKey, out g)) continue;
-                    if (g != null && g.Plugin != null) packs.Add(g.Plugin);
-                }
-                if (packs.Count > 0)
-                {
-                    Core.Log("STEP", "铺插件组件（" + packs.Count + " 套）");
-                    SetStatus("正在装插件组件…");
-                    Work.PluginResult pr = new Work.PluginResult();
-                    Work.CopyPlugins(j.Root, packs, delegate(long done, long total)
-                    {
-                        if (total > 0) SetBar((int)(done * 1000 / total));
-                    }, pr);
-                    if (pr.Written.Count > 0) j.Plugins.AddRange(pr.Written);
-                    // 快照和 addons 的混在一个列表里：还原时按「带不带目录分隔符」分派，不用两套记录
-                    if (pr.Backups.Count > 0) j.Backups.AddRange(pr.Backups);
-                    if (pr.Failed.Count > 0) j.Failed.Add("插件组件（" + pr.Failed.Count + " 个文件没写进去）");
-                    if (pr.SharedWritten.Count > 0)
-                        Core.Log("INFO", "共用框架写了 " + pr.SharedWritten.Count + " 个文件（还原时保留）");
-                    if (Work.CancelRequested) { j.Canceled = true; return; }
-                }
-            }
-
-            // 停止时不改 addonlist：已经复制完的文件先留在 addons 里，但不把它们突然启用。
-            if (j.Canceled) return;
-            // 同一位置互斥：j.Off（在 UI 线程算好的）里是这次没勾、但以前装进游戏的同位置旧 MOD，
-            // 只把开关写成 0。「换整套」勾着时 SwitchAddons 已经把库里认识的都关了；
-            // 这里补的是库外那些（只在游戏目录里、或创意工坊下的），它们不在 known 里，
-            // 以前会被漏掉，结果同一把枪两套模型同时开着。
-            // 套用方案 = 换整套（这个开关已经删掉，改成永远这么做）：只翻 addonlist 的开关，
-            // 选中的打开、库里认识的其它全关掉，文件一个都不动。不然换方案会变成几套混着开。
-            Core.Log("STEP", "换方案：把不在这套里的 MOD 关掉");
-            SetStatus("正在切换 MOD 开关…");
-            int onN, offN, keepN;
-            Work.SwitchAddons(j.Root, j.Sel, null, out onN, out offN, out keepN);
-            if (j.Off.Count > 0)
-            {
-                Dictionary<string, bool> offOnly = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-                foreach (ModItem it in j.Off) offOnly[it.Name] = false;
-                AddonList.Write(j.Root, offOnly);
-                Core.Log("OK", "同位置的旧 MOD 关掉 " + j.Off.Count + " 个（库外的）");
-            }
-            j.SwitchesWritten = true;
-            return;
-        }
-
-        private void ReportInstallCanceled(InstallJob j)
-        {
-            int copied = j == null ? 0 : j.Added.Count;
-            int plug = j == null ? 0 : j.Plugins.Count;
-            SetStatus(copied > 0 || plug > 0 ? "已停止 · 已复制文件待处理" : "已停止 · 后续步骤未继续");
-            Core.Log("WARN", "安装已停止：没有继续后续步骤；已写入的 " + copied + " 个 MOD 文件、"
-                + plug + " 个插件文件保留。");
-            SafeBeginInvoke(delegate()
-            {
-                if (j != null && (j.Added.Count > 0 || j.Platform.Count > 0 || j.Backups.Count > 0 || j.Plugins.Count > 0))
-                {
-                    // 先把本次写的记进还原清单：不管用户选删还是留，都不至于变成“谁都找不到”的孤儿文件。
-                    Work.WriteManifest(j.Root, j.Added, j.Platform, j.Backups, j.Plugins);
-                }
-                if (j != null && (j.Added.Count > 0 || j.Plugins.Count > 0))
-                {
-                    bool remove = MessageBox.Show(
-                        "安装已停止。\r\n\r\n"
-                        + "· 已经复制完的 " + j.Added.Count + " 个 MOD 文件还在游戏目录里\r\n"
-                        + (j.Plugins.Count > 0
-                            ? "· " + j.Plugins.Count + " 个插件文件已经写进 bin\\neko\\plugins\r\n" : "")
-                        + "· 后续组件没有继续安装\r\n\r\n"
-                        + "要现在删掉这些文件吗？\r\n"
-                        + "选「是」会删掉本次复制的文件，并把被覆盖的旧版本放回去（共用框架会保留）；\r\n"
-                        + "选「否」会保留文件、记入还原清单，并把 MOD 的开关先设为关闭。",
-                        "安装已停止",
-                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                        MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-                    if (remove)
-                    {
-                        List<string> cleared = Work.RemoveAddedFiles(j.Root, j.Added);
-                        // 插件走自己的删除（还要收掉空目录），共用框架不在记录里，自然不会动
-                        int plugGone = plug > 0 ? Work.RemovePluginFiles(j.Root, j.Plugins) : 0;
-                        // 覆盖安装的：把原来那一版放回 addons / plugins，才算真的回到装机前
-                        List<string> addonBak = new List<string>();
-                        List<string> plugBak = new List<string>();
-                        SplitBackups(j.Backups, addonBak, plugBak);
-                        List<string> rep = new List<string>();
-                        int back = Work.RestoreBackups(j.Root, addonBak, rep);
-                        int plugBack = Work.RestorePluginBackups(j.Root, plugBak);
-                        Work.ForgetManifest(j.Root, cleared);
-                        SetStatus("已停止 · 已删除本次复制 " + cleared.Count + " 个文件"
-                            + (plugGone > 0 ? "、" + plugGone + " 个插件" : "")
-                            + (back + plugBack > 0 ? "，已放回 " + (back + plugBack) + " 个旧版本" : ""));
-                        Core.Log("OK", "取消安装：删除本次复制 " + cleared.Count + " 个、插件 " + plugGone
-                            + " 个，回填旧版本 " + (back + plugBack) + " 个");
-                    }
-                    else
-                    {
-                        if (!j.SwitchesWritten && j.Added.Count > 0)
-                        {
-                            Dictionary<string, bool> off = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-                            foreach (string n in j.Added) off[n] = false;
-                            try { AddonList.Write(j.Root, off); }
-                            catch (Exception ex) { Core.Log("WARN", "取消安装后关闭开关失败: " + ex.Message); }
-                        }
-                        SetStatus("已停止 · 文件已保留（清单见日志）");
-                        Core.Log("WARN", "取消安装：本次复制的 " + j.Added.Count + " 个文件、"
-                            + j.Plugins.Count + " 个插件已记入还原清单"
-                            + (j.SwitchesWritten ? "（开关已写入，未改动）" : "，开关先设为关闭"));
-                    }
-                }
-                else
-                {
-                    MessageBox.Show(
-                        "安装已停止。\r\n\r\n"
-                        + "· 还没有复制完的 MOD 文件\r\n"
-                        + "· 后续组件没有继续安装\r\n"
-                        + "\r\n需要继续时，可以再点一次「开始装」。",
-                        "安装已停止", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                try { Core.ScanMods(); } catch { }
-                RefreshMods();
-                RefreshConflicts(true);
-            });
-        }
-
-        /// <summary>快照清单按「带不带目录分隔符」分两拨：addons 的按文件名回填，bin 下的按相对路径回填。</summary>
-        private static void SplitBackups(List<string> backups, List<string> addonBak, List<string> plugBak)
-        {
-            if (backups == null) return;
-            foreach (string line in backups)
-            {
-                int bar = (line ?? "").IndexOf('|');
-                string nm = bar > 0 ? line.Substring(0, bar).Trim() : (line ?? "").Trim();
-                if (nm.IndexOfAny(new char[] { '\\', '/' }) >= 0) plugBak.Add(line); else addonBak.Add(line);
-            }
-        }
-
-        /// <summary>核对、写还原清单、把结果告诉用户。</summary>
-        private void FinishInstall(InstallJob j)
-        {
-            Core.Log("STEP", "逐项核对");
-            Work.Verify(j.Root, j.Platform);
-            Work.WriteManifest(j.Root, j.Added, j.Platform, j.Backups, j.Plugins);
-            if (j.Failed.Count == 0)
-            {
-                SetStatus("完成");
-                Core.Log("OK", "全部完成。进游戏即可，开关在「已装 MOD 开关」里调。");
-            }
-            else
-            {
-                SetStatus("部分完成 · " + j.Failed.Count + " 项需要处理");
-                Core.Log("FAIL", "安装结束，但有 " + j.Failed.Count + " 项失败：" + string.Join("、", j.Failed.ToArray()));
-            }
-            SafeBeginInvoke(delegate
-            {
-                // 装完必须重扫：状态列（已装·开 / 已装·关）是现读 addons 和 addonlist 得出的，
-                // 不重扫的话回到列表看到的还是装机前的旧状态
-                try { Core.ScanMods(); }
-                catch (Exception exs) { Core.Log("WARN", "装完重扫失败: " + exs.Message); }
-                RefreshMods();
-                RefreshConflicts(true);
-                if (j.Failed.Count > 0)
-                {
-                    // 有失败就不引导启动：先让用户看到“哪些没成”，而不是一句笼统的“装好了”。
-                    MessageBox.Show(
-                        "安装结束，但不是全部成功。\r\n\r\n没完成的 " + j.Failed.Count + " 项：\r\n  · "
-                        + string.Join("\r\n  · ", j.Failed.ToArray())
-                        + "\r\n\r\n已经写入的文件会保留；请查看下面的日志，处理后可以再装一次。\r\n"
-                        + "这次不会自动启动游戏。",
-                        "部分完成 · 需要处理", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-                OfferLaunchGame(j);
-            });
-        }
-
-        /// <summary>装完之后问一句要不要立刻起游戏，起了就顺带盯 2 分钟崩溃记录。</summary>
-        private void OfferLaunchGame(InstallJob j)
-        {
-            // 本地模式下选中的条目全在游戏目录里，CopyMods 直接跳过：一个字节都不复制，
-            // 真正落地的只有 addonlist.txt 的开关。这句必须说准，否则「装好了」会让人
-            // 以为文件被重新写了一遍 —— 勾过「覆盖重装」的人更会以为坏包已经修好。
-            bool switchOnly = Core.IsLocal && j.Added.Count == 0 && j.Platform.Count == 0;
-            string head = switchOnly
-                ? "已替换为当前设定：这套里有 " + j.Sel.Count + " 个 MOD 会进游戏启用。\r\n\r\n"
-                  + "这次没有复制、移动或删除任何文件 —— 本地模式下它们本来就在 addons 里，这里只改 addonlist。\r\n\r\n"
-                : "装好了。现在启动一次游戏吗？\r\n\r\n";
-            if (j.Off.Count > 0)
-                head += "同一位置的旧 MOD 已经关掉 " + j.Off.Count + " 个（文件留在 addons 里，想换回去把开关翻回来就行）。\r\n\r\n";
-            bool go = MessageBox.Show(
-                head
-                + "启动会顺带盯 2 分钟崩溃记录，全程不改任何文件；崩了会弹提示，说明这次至少有一个坏包。",
-                switchOnly ? "完成 · 启动游戏（只写了开关）" : "完成 · 启动游戏",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
-            if (!go) return;
-            Core.Log("STEP", "启动游戏（同时盯崩溃记录，不再二次启动）");
-            SetBusy(true);
-            SetStatus("正在启动游戏…");
-            Thread thTest = new Thread(delegate()
-            {
-                SelfTest.Result sr = null;
-                bool released = false;
-                Action<string> onStep = delegate(string s)
-                {
-                    SetStatus(s);
-                    // 游戏一旦起来就放开按钮，别让它一直锁着
-                    if (!released) { released = true; SetBusy(false); }
-                };
-                try
-                {
-                    sr = SelfTest.Run(j.Root, 120, j.Sel.Count, onStep, true,
-                        delegate(SelfTest.Result cr)
-                        {
-                            Core.Log("FAIL", "玩着玩着崩了: " + cr.Message.Replace("\r\n", " "));
-                            SafeBeginInvoke(delegate
-                            {
-                                MessageBox.Show(cr.Message, "游戏崩了", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                            });
-                        });
-                }
-                catch (Exception ex3) { Core.Log("FAIL", "启动出错: " + ex3.Message); }
-                SetBusy(false);
-                SetBar(0);
-                SetStatus("就绪");
-                if (sr == null) return;
-
-                // 自检前置条件不满足（Steam 没开 / 没 reports 目录 / 起不来）：
-                // 别把「启动游戏」一起吞掉，退化成就直接开
-                if (sr.Kind == "nosteam" || sr.Kind == "noreport" || sr.Kind == "launchfail")
-                {
-                    Core.Log("WARN", "这次盯不了崩溃记录（" + sr.Kind + "），改为直接启动游戏");
-                    StartGameDirect(j.Root);
-                    return;
-                }
-                if (sr.Kind == "busy")
-                {
-                    Core.Log("INFO", "游戏已经开着，不用再启动");
-                    SetStatus("游戏已经开着");
-                    return;
-                }
-
-                if (appliedProfile.Length > 0 && (sr.Kind == "crash" || sr.Kind == "clean"))
-                    ProfileStore.SetSelfTest(appliedProfile, sr.Kind == "crash" ? "FAIL" : "PASS", sr.Seconds);
-                Core.Log(sr.Kind == "crash" ? "FAIL" : "OK", "启动: " + sr.Message.Replace("\r\n", " "));
-
-                // 自己关掉游戏就别再弹框打扰
-                if (sr.Kind == "exited" || sr.Kind == "clean")
-                {
-                    if (sr.Kind == "clean") SetStatus("游戏已启动 · 后台盯着崩溃记录");
-                    return;
-                }
-                SafeBeginInvoke(delegate
-                {
-                    MessageBox.Show(sr.Message, "启动结果 - " + sr.Kind,
-                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                });
-            });
-            thTest.IsBackground = true;
-            thTest.Start();
-        }
-        /// <summary>直接开游戏：先走 Steam，起不来就直接跑 exe。盯不了崩溃记录时兜底用。</summary>
-        private void StartGameDirect(string root)
-        {
-            try
-            {
-                System.Diagnostics.Process.Start("steam://rungameid/550");
-                Core.Log("OK", "已通过 Steam 启动游戏（这次没盯崩溃记录）");
-                SetStatus("游戏已启动（这次没盯崩溃记录）");
-                return;
-            }
-            catch (Exception ex) { Core.Log("WARN", "steam:// 启动失败: " + ex.Message); }
-            try
-            {
-                string exe = Path.Combine(root, "left4dead2.exe");
-                if (!File.Exists(exe))
-                {
-                    SafeBeginInvoke(delegate
-                    {
-                        MessageBox.Show("找不到 left4dead2.exe，请在 Steam 里手动开游戏。", "启动失败",
-                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    });
-                    return;
-                }
-                System.Diagnostics.Process.Start(exe, "-novid");
-                Core.Log("OK", "已直接启动 left4dead2.exe（这次没盯崩溃记录）");
-                SetStatus("游戏已启动（这次没盯崩溃记录）");
-            }
-            catch (Exception ex2)
-            {
-                Core.Log("WARN", "直接启动失败: " + ex2.Message);
-                SafeBeginInvoke(delegate
-                {
-                    MessageBox.Show("游戏没启动：\r\n" + ex2.Message + "\r\n\r\n请在 Steam 里手动开。", "启动失败",
-                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                });
-            }
-        }
-
         private void SetStatus(string s)
         {
             SafeInvoke(delegate
@@ -6067,20 +5385,9 @@ namespace Installer
             });
         }
 
-        private void SetBar(int permille)
-        {
-            SafeInvoke(delegate
-            {
-                if (bar.Style != ProgressBarStyle.Continuous) { bar.Style = ProgressBarStyle.Continuous; bar.Maximum = 1000; }
-                int v = permille < 0 ? 0 : (permille > 1000 ? 1000 : permille);
-                bar.Value = v;
-            });
-        }
     }
 
     // 方案管理窗口（ProfileManageForm）已删除：和「总览」功能重复，总览能直接看一套方案里有哪些 MOD。
-
-
 
     /// <summary>分类下拉的一项：两级（大类 + 细分），屏幕上看人话，筛选用字段。</summary>
     public sealed class CatChoice

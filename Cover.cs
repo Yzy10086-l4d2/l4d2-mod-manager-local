@@ -23,9 +23,6 @@ namespace Installer
         public const int ThumbW = 640;
         public const int ThumbH = 360;
 
-        /// <summary>缓存最多留多久。封面只是加速用的，过期了重新解一次就行。</summary>
-        private const int KeepDays = 30;
-
         private static string dir;
         // 路径 → 缩略图路径（null 表示「查过了，确实没有」）。
         // 扫库时会反复问同一批文件，没有这一层就会每次去开 vpk。
