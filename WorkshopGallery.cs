@@ -55,6 +55,9 @@ namespace Installer
         /// <summary>这一行提示能不能点（加载更多 = 能，正在加载 / 已到底 = 不能）。</summary>
         public bool FooterClickable;
 
+        /// <summary>到底了：最后一行不满就把这一行整体居中，别让右侧空着半行（12-05 用户定 A）。</summary>
+        public bool CenterLastRow;
+
         /// <summary>样例模式：不联网，用代码画的色块占位，截图自检才能看出卡片排得对不对。</summary>
         public bool SampleMode;
 
@@ -415,7 +418,18 @@ namespace Installer
         private Rectangle CardRect(int i)
         {
             int r = i / cols, c = i % cols;
-            return new Rectangle(c * (cardW + gap), gap + r * (cardH + gap), cardW, cardH);
+            int x = c * (cardW + gap);
+            // 到底那一行不满：整行居中收尾（左对齐会像「后面还有卡没加载出来」）
+            if (CenterLastRow && TotalCount > 0)
+            {
+                int rows = (TotalCount + cols - 1) / cols;
+                if (r == rows - 1)
+                {
+                    int n = TotalCount - r * cols;
+                    if (n > 0 && n < cols) x += (cols - n) * (cardW + gap) / 2;
+                }
+            }
+            return new Rectangle(x, gap + r * (cardH + gap), cardW, cardH);
         }
 
         /// <summary>底部那一行「加载更多 / 正在加载 / 已到底」的位置：最后一行卡片下面。</summary>
@@ -560,11 +574,54 @@ namespace Installer
             if (items.Count == 0 && SkeletonCount == 0 && EmptyText.Length > 0) DrawEmpty(g, top, viewH);
 
             DrawFooter(g, top, viewH);
+            DrawMoreHint(g, top, viewH);
             QueueVisible(top, viewH);
             CheckNearEnd(top, viewH);
         }
 
-        /// <summary>空墙说明：居中一段话。分「没搜到」和「搜索失败」两种，调用方只给文字。</summary>
+        /// <summary>
+        /// 第一屏底部的「下滑看更多」：渐隐 + 一行小字 + 向下箭头（12-05 用户提）。
+        /// 只画第一屏（滚过就撤），目的是告诉用户墙下面还压着一屏半 —— 光靠右边那条细滑块没人看得见。
+        /// 必须画在卡片墙上（宿主 ScrollHost 的整片区域被子控件盖住，画在宿主上等于没画）。
+        /// </summary>
+        private void DrawMoreHint(Graphics g, int top, int viewH)
+        {
+            if (top != 0) return;                       // 只在第一屏提示
+            if (Height - viewH <= Dpi.S(40)) return;    // 一屏放得下，不扰
+            int hb = Dpi.S(104);                        // 渐隐带要高一点，卡片在底部淡出，字才不会压着标题
+            Rectangle band = new Rectangle(0, viewH - hb, Math.Max(1, Width), hb);
+            using (System.Drawing.Drawing2D.LinearGradientBrush lg = new System.Drawing.Drawing2D.LinearGradientBrush(
+                band, Color.FromArgb(0, Theme.Bg.R, Theme.Bg.G, Theme.Bg.B), Theme.Bg,
+                System.Drawing.Drawing2D.LinearGradientMode.Vertical))
+            {
+                System.Drawing.Drawing2D.ColorBlend cb = new System.Drawing.Drawing2D.ColorBlend(3);
+                cb.Colors = new Color[] {
+                    Color.FromArgb(0, Theme.Bg.R, Theme.Bg.G, Theme.Bg.B),
+                    Color.FromArgb(225, Theme.Bg.R, Theme.Bg.G, Theme.Bg.B),
+                    Theme.Bg };
+                cb.Positions = new float[] { 0f, 0.62f, 1f };
+                lg.InterpolationColors = cb;
+                g.FillRectangle(lg, band);
+            }
+            // 一句话装在胶囊里，压在淡出区最下面，不跟卡片标题抢地方
+            string tip = Lang.S("下滑看更多");
+            SizeF ss = g.MeasureString(tip, Theme.UISmall);
+            int pw = (int)ss.Width + Dpi.S(34), ph = Dpi.S(26);
+            int px = (Width - pw) / 2, py = viewH - ph - Dpi.S(22);
+            Rectangle pill = new Rectangle(px, py, pw, ph);
+            using (GraphicsPath p = Theme.Round(pill, ph / 2))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(232, Theme.SurfaceAlt)))
+                g.FillPath(b, p);
+            using (SolidBrush tb = new SolidBrush(Theme.Ink2))
+                g.DrawString(tip, Theme.UISmall, tb, px + Dpi.S(10), py + (ph - ss.Height) / 2f);
+            int ax = px + pw - Dpi.S(12), ay = py + ph / 2;
+            using (SolidBrush ab = new SolidBrush(Theme.Ink2))
+                g.FillPolygon(ab, new Point[] {
+                    new Point(ax - Dpi.S(4), ay - Dpi.S(3)),
+                    new Point(ax + Dpi.S(4), ay - Dpi.S(3)),
+                    new Point(ax, ay + Dpi.S(3)) });
+        }
+
         private void DrawEmpty(Graphics g, int top, int viewH)
         {
             int cy = top + Math.Max(Dpi.S(80), viewH / 2);
