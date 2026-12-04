@@ -2728,11 +2728,23 @@ namespace Installer
                 Application.DoEvents();
                 Application.DoEvents();
                 Core.Log("INFO", "DOWNSHOT 探针 " + g.ShowDownsForTest());
-                Core.Log("INFO", "DOWNSHOT 行 dump " + g.DownsRowsForTest());
-                for (int i = 0; i < 4; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(80); }
+                // 等「列表真的建出来、而且已经自绘过一帧」再拍（最多 8 秒）：
+                // 以前固定等 320ms，机器忙时拍到整页空白（同一条命令两次执行，一张有内容、一张全黑）。
+                DateTime t0 = DateTime.Now;
+                while ((g.DownsCountForTest() <= 0 || g.DownsChipCountForTest() <= 0)
+                       && (DateTime.Now - t0).TotalMilliseconds < 8000)
+                {
+                    g.Refresh();
+                    Application.DoEvents();
+                    System.Threading.Thread.Sleep(60);
+                }
+                for (int i = 0; i < 4; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(60); }
                 g.Refresh();
                 Application.DoEvents();
+                Core.Log("INFO", "DOWNSHOT 行 dump " + g.DownsRowsForTest());
                 Shot(g, "downloads-real");
+                // 抓完这一下才会真的走一遍自绘（PrintWindow 会触发 WM_PRINT），胶囊矩形到这时才填好
+                Core.Log("INFO", "DOWNSHOT 分类胶囊 " + g.DownsChipsForTest());   // 画在哪就得能点哪
                 g.Close();
             }
         }
@@ -2745,10 +2757,18 @@ namespace Installer
         {
             // 三种抓法按可靠性排序：
             // 1. PrintWindow+RENDERFULLCONTENT —— 取本窗口合成后的像素，被别的窗口盖住也照抓（用户在打游戏也行）
+            //    机器忙时会抓到"只有外框、内容全空"的一张（返回成功但子面板没画上去），所以连抓 3 次、中间强推一次重绘
             // 2. CopyFromScreen —— 拷屏幕，最真实但会被上层窗口污染
             // 3. DrawToBitmap（WM_PRINT）—— 兜底；但对「滚动到可视区外的自绘内容」渲染不全，
             //    实测卡片墙滚到底第 5 排在截图里是空白，几何日志却是对的 —— 只能当最后手段
-            if (ShotByPrintWindow(f, name)) return;
+            for (int i = 0; i < 3; i++)
+            {
+                f.Refresh();
+                f.Update();
+                Application.DoEvents();
+                if (ShotByPrintWindow(f, name)) return;
+                System.Threading.Thread.Sleep(200);
+            }
             try
             {
                 using (Bitmap b = new Bitmap(f.Width, f.Height))
@@ -2786,8 +2806,9 @@ namespace Installer
                     bool ok = PrintWindow(f.Handle, hdc, PW_RENDERFULLCONTENT);
                     g.ReleaseHdc(hdc);
                     if (!ok) return false;
-                    // 全背景 = 抓了个寂寞（有的系统上 RenderFullContent 不可用会返回黑/白块）
-                    if (IsBlank(b)) return false;
+                    // 全背景 = 抓了个寂寞（有的系统上 RenderFullContent 不可用会返回黑/白块）；
+                    // 中间整块纯色 = 子面板还没画上去，同样是空壳
+                    if (IsBlank(b) || IsBlankCenter(b)) return false;
                     b.Save(System.IO.Path.Combine(Core.LogDir, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
                     Core.Log("INFO", "GAL 截图(PrintWindow) " + name + ".png（" + f.Width + "x" + f.Height + "）");
                     return true;
@@ -2802,6 +2823,21 @@ namespace Installer
             Color c0 = b.GetPixel(5, 5);
             for (int y = 10; y < b.Height; y += 24)
                 for (int x = 10; x < b.Width; x += 24)
+                {
+                    Color c = b.GetPixel(x, y);
+                    if (Math.Abs(c.R - c0.R) + Math.Abs(c.G - c0.G) + Math.Abs(c.B - c0.B) > 30) return false;
+                }
+            return true;
+        }
+
+        /// <summary>只看画面中间那一块的「有没有内容」：整块纯色就说明子面板还没画上去（PrintWindow 抓到的是空壳）。</summary>
+        private static bool IsBlankCenter(Bitmap b)
+        {
+            int x0 = b.Width / 4, x1 = b.Width * 3 / 4;
+            int y0 = b.Height / 4, y1 = b.Height * 3 / 4;
+            Color c0 = b.GetPixel(x0 + 5, y0 + 5);
+            for (int y = y0; y < y1; y += 12)
+                for (int x = x0; x < x1; x += 12)
                 {
                     Color c = b.GetPixel(x, y);
                     if (Math.Abs(c.R - c0.R) + Math.Abs(c.G - c0.G) + Math.Abs(c.B - c0.B) > 30) return false;

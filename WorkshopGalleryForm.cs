@@ -2979,6 +2979,10 @@ namespace Installer
         internal string DownsRowsForTest() { return downsPage.ItemsDumpForTest();
         }
 
+        internal int DownsCountForTest() { return downsPage.ItemCountForTest(); }
+        internal string DownsChipsForTest() { return downsPage.ChipsForTest(); }
+        internal int DownsChipCountForTest() { return downsPage.ChipCountForTest(); }
+
         private void OnDownloadsChanged()
         {
             if (IsDisposed) return;

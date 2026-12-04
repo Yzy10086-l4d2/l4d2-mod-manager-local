@@ -193,6 +193,27 @@ namespace Installer
         public static Color Ink2 { get { return pal.Ink2; } }    // 标签 / 次级
         public static Color Ink3 { get { return pal.Ink3; } }    // 提示 / 占位
 
+        /// <summary>
+        /// 分类胶囊的颜色：按「大类」给一个固定色相（2026-12-04 用户要求：下载页每张卡右下角要能一眼看出归到哪类）。
+        /// 只用于「18% 同色底 + 同色文字/描边」的胶囊，不当主色、不参与状态语义（绿/黄/红仍是状态专用）。
+        /// 大类名以 Catalog.CAT_* 为准，认不出的走灰蓝。
+        /// </summary>
+        internal static Color CatColor(string cat)
+        {
+            switch ((cat ?? "").Trim())
+            {
+                case "枪械": return Color.FromArgb(90, 160, 255);      // 蓝（= Theme.Info 的色相，和其他地方一致）
+                case "僵尸": return Color.FromArgb(224, 112, 106);     // 红（特感/僵尸）
+                case "人物": return Color.FromArgb(192, 139, 255);     // 紫（幸存者）
+                case "地图": return Color.FromArgb(71, 192, 138);      // 绿
+                case "药品": return Color.FromArgb(79, 195, 217);      // 青
+                case "喷漆": return Color.FromArgb(240, 168, 96);      // 橙
+                case "前置底座": return Color.FromArgb(230, 200, 96);  // 黄（不是警告，只是这类最扎眼）
+                case "杂项": return Color.FromArgb(150, 158, 169);     // 灰
+                default: return Color.FromArgb(139, 149, 162);         // 未归类：辅助灰
+            }
+        }
+
         // 主操作：近黑（深色主题下自动反过来变近白），不再用品牌红
         public static Color Primary { get { return pal.Primary; } }
         public static Color PrimaryHover { get { return pal.PrimaryHover; } }

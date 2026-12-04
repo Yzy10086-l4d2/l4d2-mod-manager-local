@@ -27,8 +27,9 @@ namespace Installer
                 SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
             }
             protected override void OnPaint(PaintEventArgs e) { page.PaintRows(e.Graphics); }
-            protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); page.ClickRows(e.Y); }
-            protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); page.HoverRows(e.Y); }
+            protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); page.ClickRows(e.Location); }
+            protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); page.HoverRows(e.Location); }
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); page.LeaveRows(); }
             protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); page.WheelRows(e.Delta); }
         }
 
@@ -75,6 +76,9 @@ namespace Installer
         private readonly FlatButton btnOpenDir = new FlatButton();
         private readonly FlatButton btnSlot = new FlatButton();       // 右栏「改位置」：归错了自己挑
         private readonly Dictionary<string, string> slotOfFile = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // 卡片右下角的「分类胶囊」：绘制时填矩形，点击/悬停都按它判（2026-12-04 用户要求）
+        private readonly Dictionary<int, Rectangle> chipOf = new Dictionary<int, Rectangle>();
+        private int chipHover = -1;
         private bool emptyAll = true;                  // 一条下载记录都没有：只留「打开下载文件夹」
         private int btnRowY, btnInnerW;                // 右栏按钮那一排的起点和可用宽度（显隐变了要重排）
         private readonly Label lblStatus = new Label();
@@ -175,19 +179,10 @@ namespace Installer
             btnLocate.Text = Lang.S("打开文件位置"); btnLocate.Soft = true; btnLocate.Click += delegate { Locate(); };
             btnDelete.Text = Lang.S("从磁盘删除"); btnDelete.Soft = false; btnDelete.Danger = true; btnDelete.Click += delegate { DeleteFile(); };
             // 归错位置了能自己改：复用「设置 MOD 分类」那个窗口，改完重扫建树（12-02 用户要求）
+            // 12-04 起卡片右下角的分类胶囊也走同一条 ChangeCat，两处只有一份实现
             btnSlot.Text = Lang.S("改位置");
             btnSlot.Soft = true;
-            btnSlot.Click += delegate
-            {
-                WsDownload d = Sel();
-                if (d == null) return;
-                ModGroup g = null;
-                try { if (d.Path.Length > 0) g = owner.GroupOfFile(Path.GetFileName(d.Path)); } catch { }
-                if (g == null) { MessageBox.Show("这条还没进 MOD 库（文件可能不在了），先下载或重扫一次再改。"); return; }
-                owner.SetModCatFor(g);
-                slotOfFile.Clear();
-                RefreshPage();
-            };
+            btnSlot.Click += delegate { ChangeCat(selIndex); };
             lblPrevHead.Text = Lang.S("预览图");
             lblInfoHead.Text = Lang.S("mod 详情");
             foreach (Label head in new Label[] { lblPrevHead, lblInfoHead })
@@ -303,6 +298,82 @@ namespace Installer
             catch { }
             slotOfFile[fn] = v;
             return v;
+        }
+
+        // ---------- 分类胶囊（卡片右下角） ----------
+
+        /// <summary>胶囊上的字：大类 · 位置（省掉中间的细类；同一格不重复说两遍）。没归类给提示语。</summary>
+        private static string ChipLabel(string slotPath)
+        {
+            if (string.IsNullOrEmpty(slotPath)) return Lang.S("未归类") + " · " + Lang.S("点这里改");
+            string[] seg = slotPath.Split(new char[] { '›' });
+            string cat = seg.Length > 0 ? seg[0].Trim() : "";
+            string tail = seg.Length > 1 ? seg[seg.Length - 1].Trim() : "";
+            if (cat.Length == 0) return tail;
+            if (tail.Length == 0 || string.Equals(tail, cat, StringComparison.Ordinal)) return cat;
+            return cat + " · " + tail;
+        }
+
+        /// <summary>胶囊取色只看大类（第一个 › 之前那段）。</summary>
+        private static string CatOfSlotPath(string slotPath)
+        {
+            if (string.IsNullOrEmpty(slotPath)) return "";
+            int k = slotPath.IndexOf('›');
+            return (k > 0 ? slotPath.Substring(0, k) : slotPath).Trim();
+        }
+
+        private Rectangle ChipBounds(Rectangle card, string label)
+        {
+            Size sz = TextRenderer.MeasureText(label, Theme.UISmall);
+            int cw = Math.Min(S(200), sz.Width + S(18));
+            int ch = S(20);
+            return new Rectangle(card.Right - S(8) - cw, card.Bottom - S(8) - ch, cw, ch);
+        }
+
+        private void DrawChip(Graphics g, int row, string slotPath, Rectangle r)
+        {
+            string text = ChipLabel(slotPath);
+            Color c = Theme.CatColor(CatOfSlotPath(slotPath));
+            bool hov = row == chipHover;
+            using (GraphicsPath p = Round(r, r.Height / 2))
+            using (SolidBrush fb = new SolidBrush(Color.FromArgb(hov ? 54 : 32, c)))
+            using (Pen pen = new Pen(Color.FromArgb(hov ? 190 : 110, c)))
+            {
+                g.FillPath(fb, p);
+                g.DrawPath(pen, p);
+            }
+            TextRenderer.DrawText(g, text, Theme.UISmall, r, hov ? Theme.Ink : c,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter
+                | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+
+        /// <summary>胶囊命中：返回对应「主行」下标，没中返回 -1。</summary>
+        private int ChipAt(Point pt)
+        {
+            foreach (KeyValuePair<int, Rectangle> kv in chipOf)
+                if (kv.Value.Contains(pt)) return kv.Key;
+            return -1;
+        }
+
+        /// <summary>改这条下载的归属位置：直接复用主界面那个「设置 MOD 分类」，改完重扫建树。</summary>
+        private void ChangeCat(int row)
+        {
+            if (row < 0 || row >= data.Count) return;
+            WsDownload d = data[row];
+            ModGroup g = null;
+            try { if (d != null && d.Path.Length > 0) g = owner.GroupOfFile(Path.GetFileName(d.Path)); } catch { }
+            if (g == null) { MessageBox.Show("这条还没进 MOD 库（文件可能不在了），先下载或重扫一次再改。"); return; }
+            owner.SetModCatFor(g);
+            slotOfFile.Clear();
+            RefreshPage();
+        }
+
+        private void LeaveRows()
+        {
+            bool need = chipHover >= 0;
+            chipHover = -1;
+            if (rows != null) rows.Cursor = Cursors.Default;
+            if (need) rows.Invalidate();
         }
 
         private int ClampScroll(int v)
@@ -445,6 +516,7 @@ namespace Installer
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int w = rows.Width, h = rows.Height;
             using (SolidBrush bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, 0, 0, w, h);
+            chipOf.Clear();          // 每帧重算：滚动 / 改位置后矩形跟着变，点击判定才准
             // 先铺「一个大卡」：主 mod 和它的附加 mod 在同一个卡里（2026-12-01 用户草图）
             for (int s0 = 0; s0 < data.Count; s0++)
             {
@@ -465,6 +537,8 @@ namespace Installer
                         g.FillPath(fb, p);
                         g.DrawPath(pen, p);
                     }
+                    // 分类胶囊只挂在「主 mod」那张卡上（配套行属于同一个卡、同一个位置，再挂一个只会打架）
+                    chipOf[s0] = ChipBounds(cr, ChipLabel(SlotTextOf(data[s0])));
                 }
                 s0 = e0;
             }
@@ -533,6 +607,14 @@ namespace Installer
                     { g.FillPath(fb, p); g.DrawPath(pen, p); }
                     TextRenderer.DrawText(g, tag, Theme.UISmall, br2, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 }
+            }
+            // 分类胶囊：画在最后，压住卡底色，才像卡上的按钮
+            for (int i = 0; i < data.Count; i++)
+            {
+                Rectangle cr2;
+                if (!chipOf.TryGetValue(i, out cr2)) continue;
+                if (cr2.Bottom < 0 || cr2.Top > h) continue;
+                DrawChip(g, i, SlotTextOf(data[i]), cr2);
             }
             // 滚动条
             if (totalHeight > h)
@@ -678,8 +760,11 @@ namespace Installer
             });
         }
 
-        private void ClickRows(int y)
+        private void ClickRows(Point pt)
         {
+            int chipRow = ChipAt(pt);
+            if (chipRow >= 0) { ChangeCat(chipRow); return; }     // 点胶囊 = 改分类，不切详情
+            int y = pt.Y;
             int hit = RowAt(y);
             if (hit < 0) return;
             selIndex = hit;
@@ -692,9 +777,17 @@ namespace Installer
         }
 
         // 鼠标停在某一行上：右侧详情跟着换。只在换行时动，避免每像素都重绘/解码封面。
-        private void HoverRows(int y)
+        private void HoverRows(Point pt)
         {
-            int hit = RowAt(y);
+            int chipRow = ChipAt(pt);
+            if (rows != null) rows.Cursor = chipRow >= 0 ? Cursors.Hand : Cursors.Default;
+            if (chipRow != chipHover)
+            {
+                chipHover = chipRow;
+                rows.Invalidate();          // 悬停时胶囊提亮：看得出来这是能点的按钮
+            }
+            if (chipRow >= 0) return;       // 手指在胶囊上，别顺带把右侧详情换掉
+            int hit = RowAt(pt.Y);
             if (hit < 0 || hit == selIndex) return;
             selIndex = hit;
             UpdateButtons();
@@ -821,6 +914,21 @@ namespace Installer
         }
 
         internal int ItemCountForTest() { return data.Count; }
+
+        /// <summary>自检：每张卡片的分类胶囊都要能被点中自己（画在哪就得能点哪）。</summary>
+        internal string ChipsForTest()
+        {
+            int hit = 0;
+            foreach (KeyValuePair<int, Rectangle> kv in chipOf)
+            {
+                Point c = new Point(kv.Value.Left + kv.Value.Width / 2, kv.Value.Top + kv.Value.Height / 2);
+                if (ChipAt(c) == kv.Key) hit++;
+            }
+            return "chips=" + chipOf.Count + " hit=" + hit;
+        }
+
+        /// <summary>已经画出来的胶囊个数：>0 说明列表这一帧真的走过自绘（截图前用它判"画面好了没"）。</summary>
+        internal int ChipCountForTest() { return chipOf.Count; }
 
         internal string ItemsDumpForTest()
         {
