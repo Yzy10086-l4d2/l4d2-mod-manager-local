@@ -279,7 +279,7 @@ namespace Installer
             btnGet.Click += delegate { DownloadChecked(); };
             Controls.Add(btnGet);
 
-            // 原来两颗（全选没装的 / 清空勾选）合成一颗切换：没全勾就「全选没装的」，已经全勾就「取消全选」。
+            // 原来两颗（全选没装的 / 清空勾选）合成一颗切换：没全勾就「全选」，已经全勾就「取消全选」。
             btnToggle = new FlatButton();
             btnToggle.SetBounds(S(176), ClientSize.Height - S(64), S(150), S(Theme.H));
             btnToggle.Click += delegate { ToggleAll(); };
@@ -375,7 +375,7 @@ namespace Installer
                 foreach (BaseItem b in Bases.Known)
                     if (Bases.StatusOf(b) != "已安装") missingN++;
                 bool all = missingN > 0 && AllMissingChecked();
-                btnToggle.Text = all ? "取消全选" : "全选没装的";
+                btnToggle.Text = all ? "取消全选" : "全选";   // 2026-12-04 用户定稿：不写「全选没装的」，就两个字的「全选」
                 btnToggle.Enabled = missingN > 0;
             }
         }
