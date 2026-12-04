@@ -7995,6 +7995,14 @@ namespace Installer
             bool needShimmer = false;      // 这一帧画没画骨架：没画就把扫光定时器停掉，别空转（2026-12-01）
             // 2026-12-04：不再有「前沿」限制 —— 卡片一次全列出来，谁还没图谁自己扫光，
             // 图在哪张到就哪张替换，互不挡路（以前后面全空着等第一张，看着像卡死了）。
+
+            // 交叉淡（12-05）：内容淡入的同时把骨架按剩余不透明度垫在下面。
+            // 否则骨架一撤、内容还没上来，中间会空一下，看着就是「整块重建」。
+            if (alpha < 255)
+            {
+                int back = 255 - alpha;
+                for (int i = 0; i < cap; i++) Theme.PaintCardSkeleton(g, CardRect(i), i, CH, -1, back);
+            }
             for (int i = 0; i < cap; i++)
             {
                 Rectangle r = CardRect(i);
