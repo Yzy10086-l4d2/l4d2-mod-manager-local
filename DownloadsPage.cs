@@ -1045,36 +1045,62 @@ namespace Installer
         {
             WsDownload d = Sel();
             if (d == null) return 2;
-            string file = FileOf(d);
-            string why = "";
-            bool ok = false;
-            try { ok = WsState.IsIntact(file, out why); } catch { ok = false; }
-            if (ok)
+            // 2026-12-04 用户报：只校验了主 MOD，配套坏了不提示 —— 把这条名下的配套 / 子项一起查
+            List<WsDownload> targets = new List<WsDownload>();
+            targets.Add(d);
+            List<WsDownload> kids = new List<WsDownload>();
+            try { kids = WorkshopDownloads.KidsOf(d.Id); } catch { }
+            for (int i = 0; i < kids.Count; i++) targets.Add(kids[i]);
+
+            List<WsDownload> badItems = new List<WsDownload>();
+            List<string> badNames = new List<string>();
+            long okBytes = 0;
+            for (int i = 0; i < targets.Count; i++)
             {
-                long sz = 0;
-                try { sz = new FileInfo(file).Length; } catch { }
-                lblStatus.Text = Lang.S("已校验：结构完整") + (sz > 0 ? "（" + Core.Human(sz) + "）" : "")
+                WsDownload one = targets[i];
+                string file = FileOf(one);
+                string why = "";
+                bool ok = false;
+                try { ok = WsState.IsIntact(file, out why); } catch { ok = false; }
+                if (ok)
+                {
+                    try { okBytes += new FileInfo(file).Length; } catch { }
+                    continue;
+                }
+                // 2026-12-04 用户定：不完整的直接删干净再重下，别在原残包旁边再落一份新的
+                string delWhy = "";
+                bool gone = false;
+                try { gone = WsNet.DeleteBroken(file, out delWhy); } catch { gone = false; }
+                if (!gone)
+                {
+                    lblStatus.Text = Lang.S("校验没通过：") + (one.Title.Length > 0 ? one.Title : one.Id)
+                        + Lang.S("（") + (why.Length > 0 ? why : "文件不在") + Lang.S("）删不掉：") + delWhy
+                        + Lang.S("，先把游戏关掉再点一次。");
+                    return 2;
+                }
+                badItems.Add(one);
+                badNames.Add(one.Title.Length > 0 ? one.Title : one.Id);
+            }
+            if (badItems.Count == 0)
+            {
+                lblStatus.Text = Lang.S("已校验：结构完整") + (okBytes > 0 ? "（" + Core.Human(okBytes) + "）" : "")
+                    + (kids.Count > 0 ? Lang.F("，含 {0} 个配套", kids.Count) : "")
                     + Lang.S("，不用重新下载。");
                 return 0;
             }
-            // 2026-12-04 用户定：不完整的直接删干净再重下，别在原残包旁边再落一份新的
-            string bad = why.Length > 0 ? why : "文件不在";
-            string delWhy = "";
-            bool gone = false;
-            try { gone = WsNet.DeleteBroken(file, out delWhy); } catch { gone = false; }
-            if (!gone)
-            {
-                lblStatus.Text = Lang.S("校验没通过：") + bad + Lang.S("。这份坏文件删不掉（") + delWhy
-                    + Lang.S("），先把游戏关掉再点一次。");
-                return 2;
-            }
-            lblStatus.Text = Lang.S("校验没通过：") + bad + Lang.S("，坏文件已删除，正在重新下载…");
+            string badText = "";
+            for (int i = 0; i < badNames.Count; i++) badText += (i > 0 ? "、" : "") + badNames[i];
+            lblStatus.Text = Lang.S("校验没通过：") + badText + Lang.S("，坏文件已删除，正在重新下载…");
+            for (int i = 0; i < badItems.Count; i++) Redownload(badItems[i], false);
             return 1;
         }
-
         private void Redownload(bool askOverwrite)
         {
-            WsDownload d = Sel();
+            Redownload(Sel(), askOverwrite);
+        }
+
+        private void Redownload(WsDownload d, bool askOverwrite)
+        {
             if (d == null || d.Url.Length == 0) return;
             // 已经在下的时候再点「重新下载」：原来会拿掉记录另起线程，两个线程写同一个文件。
             if (WorkshopDownloads.Running(d.Id))

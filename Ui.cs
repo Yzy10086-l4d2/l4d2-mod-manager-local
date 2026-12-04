@@ -2634,18 +2634,27 @@ namespace Installer
         {
             try
             {
-                List<WsItem> one = Workshop.Fetch(new List<string>(new string[] { id }));
-                if (one == null || one.Count == 0) { Core.Log("FAIL", "GALSHOT 接口无返回 " + id); return 1; }
+                // --galdetail=downs:ID = 模拟「我的下载」里点卡片进详情（2026-12-04 加，
+                // 用来对比两个入口的头部信息是不是一致）。不带前缀仍是工坊路径。
+                bool fromDowns = id.StartsWith("downs:", StringComparison.Ordinal);
+                string realId = fromDowns ? id.Substring(6).Trim() : id;
+                List<WsItem> one = null;
+                if (!fromDowns)
+                {
+                    one = Workshop.Fetch(new List<string>(new string[] { realId }));
+                    if (one == null || one.Count == 0) { Core.Log("FAIL", "GALSHOT 接口无返回 " + realId); return 1; }
+                }
                 using (GalleryForm f = new GalleryForm(this))
                 {
                     f.Show();
                     Application.DoEvents();
-                    f.ShowItem(one[0]);
+                    if (fromDowns) f.OpenDetailFromDowns(realId, "");
+                    else f.ShowItem(one[0]);
                     // 12-03：图集要多抓一次页面，3 秒不够，放到 9 秒（无头探针专用，不影响开窗速度）
                     for (int i = 0; i < 180; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
                     // 正文图片是后台逐张下的，截图前多等一会儿，否则拍到一片空格子（看不出成没成）
                     for (int i = 0; i < 60; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
-                    Shot(f, "gallery-real-detail");
+                    Shot(f, fromDowns ? "downs-entry-detail" : "gallery-real-detail");
                     Core.Log("INFO", "GALSHOT 探针 " + f.DetailProbe());
                     // 评论翻页自检：真点一次「看更多评论」，看条数有没有涨（2026-12-03）
                     int cmtBefore = f.CommentCount;
@@ -2667,7 +2676,7 @@ namespace Installer
                         Core.Log("INFO", "GALSHOT 返回自检① 点开配套后 " + f.BackForTest() + "（期望 栈=0 在=" + id + "）");
                         Core.Log("INFO", "GALSHOT 返回自检② 再按返回 " + f.BackForTest() + "（期望 在=卡片墙）");
                     }
-                    else Core.Log("INFO", "GALSHOT 返回自检：没有配套可点，按一次返回 " + f.BackForTest() + "（期望 在=卡片墙 键=×）");Core.Log("INFO", "GALSHOT 已截图 gallery-real-detail.png（" + one[0].Title + "）");
+                    else Core.Log("INFO", "GALSHOT 返回自检：没有配套可点，按一次返回 " + f.BackForTest() + "（期望 在=卡片墙 键=×）");Core.Log("INFO", "GALSHOT 已截图（" + (fromDowns ? "downs-entry-detail" : "gallery-real-detail") + ".png，" + (one != null && one.Count > 0 ? one[0].Title : realId) + "）");
                     f.Close();
                 }
                 return 0;
@@ -2768,14 +2777,18 @@ namespace Installer
             // 2. CopyFromScreen —— 拷屏幕，最真实但会被上层窗口污染
             // 3. DrawToBitmap（WM_PRINT）—— 兜底；但对「滚动到可视区外的自绘内容」渲染不全，
             //    实测卡片墙滚到底第 5 排在截图里是空白，几何日志却是对的 —— 只能当最后手段
+            // 自检窗口从不显形，自绘控件（分段控件、卡片墙、下载页）头一帧常常还没画过，抓出来是黑的：
+            // 连抓好几张、拿最后一张（同名覆盖），实测第二张就正常了（2026-12-04）。
+            bool got = false;
             for (int i = 0; i < 3; i++)
             {
                 f.Refresh();
                 f.Update();
                 Application.DoEvents();
-                if (ShotByPrintWindow(f, name)) return;
+                if (ShotByPrintWindow(f, name)) got = true;
                 System.Threading.Thread.Sleep(200);
             }
+            if (got) return;
             try
             {
                 using (Bitmap b = new Bitmap(f.Width, f.Height))

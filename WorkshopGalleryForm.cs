@@ -684,14 +684,6 @@ namespace Installer
             downsPage.Visible = dm;
             int pageTop = dm ? S(14) + S(34) : S(56) + S(34);
             downsPage.SetBounds(m, pageTop, W - 2 * m, Math.Max(S(200), H - pageTop - S(12)));
-            // 顶栏那一条（分段控件所在）在「卡片墙 / 详情 / 我的下载」之间切换后会留成没画过的黑块：
-            // 子控件自己没被作废、窗体又不画被它盖住的地方。切完顺手把这条带作废一次（2026-12-04）。
-            if (segMode != null && segMode.Visible)
-            {
-                int bandW = Math.Max(0, ClientSize.Width - segMode.Left);
-                Invalidate(new Rectangle(segMode.Left, segMode.Top, bandW, segMode.Height));
-                segMode.Invalidate();
-            }
 
             // 底部状态 + 翻页
             int by = H - bottom + S(6);
@@ -1306,6 +1298,21 @@ namespace Installer
             WsItem it = new WsItem();
             it.Id = id;
             it.Title = title == null ? "" : title;
+            // 本地记录里有的先填上（标题 / 直链 / 大小）：不填的话详情页头部只剩「物品 <id>」，
+            // 和从工坊点开看的不是同一张脸（2026-12-04 用户反馈）
+            try
+            {
+                List<WsDownload> all = WorkshopDownloads.All();
+                for (int i = 0; i < all.Count; i++)
+                {
+                    if (all[i].Id != id) continue;
+                    if (it.Title.Length == 0) it.Title = all[i].Title;
+                    if (all[i].Url.Length > 0) it.Url = all[i].Url;
+                    if (all[i].Size > 0) it.Size = all[i].Size;
+                    break;
+                }
+            }
+            catch { }
             fromDowns = true;
             detailStack.Clear();
             skipDetailRestore = true;        // ShowDowns(false) 里那行「把上一次的详情拉回来」会抢先联网，得跳过
@@ -1377,6 +1384,33 @@ namespace Installer
             else capClose.BringToFront();
         }
 
+        /// <summary>详情页头部三行（标题 / 元信息 / 标签）。从「我的下载」进来时本地字段是空的，
+        /// 联网补齐后要再刷一次，否则和从工坊点开的不是同一张脸（2026-12-04 用户反馈）。</summary>
+        private void FillHead(WsItem it)
+        {
+            if (it == null) return;
+            lblTitle.Text = it.Title.Length > 0 ? it.Title : "(无标题)";
+            string meta = "";
+            if (it.Subs > 0) meta += "订阅 " + WsText.Compact(it.Subs);
+            if (it.Updated > 0) meta += (meta.Length > 0 ? "  ·  " : "") + "更新 " + WsText.Ago(it.Updated);
+            if (it.Size > 0) meta += (meta.Length > 0 ? "  ·  " : "") + Core.Human(it.Size);
+            if (it.IsCollection) meta += (meta.Length > 0 ? "  ·  " : "") + "这是合集";
+            string srcLabel = Workshop.SourceLabel(it);
+            lblMeta.Text = (srcLabel.Length > 0 ? srcLabel + "　·　" : "") + (meta.Length == 0 ? "物品 " + it.Id : meta);
+            lblTags.Text = it.Tags;
+        }
+
+        /// <summary>详情页状态行（会装到 / 保存到 / 配套于谁）。理由同上：联网补全后要再刷一次。</summary>
+        private void FillState(WsItem it)
+        {
+            if (it == null) return;
+            string where = it.Where.Length > 0 ? "会装到：" + it.Where + "  ·  " : "";
+            string saveTo;
+            try { saveTo = "保存到 " + ShortPath(Workshop.DestDir()) + "（点这里改）"; }
+            catch (Exception ex) { saveTo = ex.Message; }
+            lblState.Text = where + saveTo + WorkshopDownloads.ParentText(it.Id);
+        }
+
         private void ShowDetail(WsItem it)
         {
             // 配置来源（kind=html）的条目：没有可读的详情，直接用浏览器打开
@@ -1413,20 +1447,8 @@ namespace Installer
             detail.BringToFront();
             SyncCaption();                  // 右上角从「×」换成「← 返回上一级」
 
-            lblTitle.Text = it.Title.Length > 0 ? it.Title : "(无标题)";
-            string meta = "";
-            if (it.Subs > 0) meta += "订阅 " + WsText.Compact(it.Subs);
-            if (it.Updated > 0) meta += (meta.Length > 0 ? "  ·  " : "") + "更新 " + WsText.Ago(it.Updated);
-            if (it.Size > 0) meta += (meta.Length > 0 ? "  ·  " : "") + Core.Human(it.Size);
-            if (it.IsCollection) meta += (meta.Length > 0 ? "  ·  " : "") + "这是合集";
-            string srcLabel = Workshop.SourceLabel(it);
-            lblMeta.Text = (srcLabel.Length > 0 ? srcLabel + "　·　" : "") + (meta.Length == 0 ? "物品 " + it.Id : meta);
-            lblTags.Text = it.Tags;
-            string where = it.Where.Length > 0 ? "会装到：" + it.Where + "  ·  " : "";
-            string saveTo;
-            try { saveTo = "保存到 " + ShortPath(Workshop.DestDir()) + "（点这里改）"; }
-            catch (Exception ex) { saveTo = ex.Message; }
-            lblState.Text = where + saveTo + WorkshopDownloads.ParentText(it.Id);
+            FillHead(it);
+            FillState(it);
             btnFav.Text = Favorites.Has(it.Id) ? Lang.S("已喜爱") : Lang.S("喜爱");
             // 主按钮跟着状态走：已下载→重新下载、有更新→更新到新版、缺件→重新下载（2026-11-30）
             try
@@ -1590,6 +1612,13 @@ namespace Installer
                             if (f2.Desc.Length > 0) it.Desc = f2.Desc;
                             if (f2.Url.Length > 0) it.Url = f2.Url;
                             if (f2.Updated > 0) it.Updated = f2.Updated;
+                            // 从「我的下载」点进来时本地只有 id/标题：这几项不抄，头部永远停在「物品 <id>」
+                            if (f2.Subs > 0) it.Subs = f2.Subs;
+                            if (f2.Size > 0) it.Size = f2.Size;
+                            if (f2.Tags.Length > 0) it.Tags = f2.Tags;
+                            if (f2.Preview.Length > 0) it.Preview = f2.Preview;
+                            if (f2.Where.Length > 0) it.Where = f2.Where;
+                            if (it.Title.Length == 0 && f2.Title.Length > 0) it.Title = f2.Title;
                             it.DetailsLoaded = true;
                         }
                         else missed = true;                        // 接口回了空：同样算没取到
@@ -1600,6 +1629,8 @@ namespace Installer
                         if (token != detailToken) return;         // 换条目了：计数已被新条目重置，别碰
                         DetailBusy(false);
                         descFail = missed;
+                        FillHead(it);                     // 头部（订阅/更新/大小/标签）联网回来补一次
+                        FillState(it);                    // 「会装到 …」同样来自接口，补全后一起刷
                         detailClean = WsText.Clean(it.Desc);      // 短介绍换成全文
                 descRaw = it.Desc;                      // 图文内联要按原文的图位置切段
                         SetDescPics(it.Desc);

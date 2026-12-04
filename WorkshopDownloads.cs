@@ -180,6 +180,20 @@ namespace Installer
             return v != null && v.Length >= 3 && !string.IsNullOrEmpty(v[0]) ? v : null;
         }
 
+        /// <summary>某个主 mod 名下的配套 / 合集子项（从下载记录反查）。没有就返回空表。</summary>
+        public static List<WsDownload> KidsOf(string parentId)
+        {
+            List<WsDownload> list = new List<WsDownload>();
+            if (string.IsNullOrEmpty(parentId)) return list;
+            List<WsDownload> all = All();
+            for (int i = 0; i < all.Count; i++)
+            {
+                string[] p = ParentOf(all[i].Id);
+                if (p != null && p[0] == parentId) list.Add(all[i]);
+            }
+            return list;
+        }
+
         public static string ParentText(string childId)
         {
             if (string.IsNullOrEmpty(childId)) return "";
