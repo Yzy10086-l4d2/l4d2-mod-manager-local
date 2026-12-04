@@ -482,7 +482,7 @@ namespace Installer
                     {
                         Lang.S("MOD 都放在 left4dead2\\addons\\，游戏启动直接读，不用等 Steam 逐条核对订阅。"),
                         Lang.S("本工具内置优选 IP，下载走更快的线路，不用自己找节点。"),
-                        Lang.S("再把加速器开上（加速「Steam 社区」），或者用 Steam 加加工具箱，更稳。")
+                        Lang.S("开加速器时把「Steam 社区」加进去，或者用 Steam 加加工具箱 —— 加载工坊的封面和详情页，这是目前最有效的办法。")
                     };
                 case 1:
                     return new string[]
@@ -578,13 +578,30 @@ namespace Installer
                 string t2 = cur + c;
                 if (g.MeasureString(t2, f).Width > maxW && cur.Length > 0)
                 {
-                    lines.Add(cur);
-                    cur = c.ToString();
+                    // 别把英文/数字从中间劈开：断成「S」换行「team」看着像错字。
+                    // 回溯到最近一个非单词字符处再断；整行都是单词（超长路径）就照原样硬断。
+                    int cut = cur.Length;
+                    if (IsWordChar(c))
+                    {
+                        int k = cur.Length - 1;
+                        while (k > 0 && IsWordChar(cur[k])) k--;
+                        if (k > 0) cut = k + 1;
+                    }
+                    if (cut <= 0 || cut > cur.Length) cut = cur.Length;
+                    lines.Add(cur.Substring(0, cut).TrimEnd());
+                    cur = cur.Substring(cut) + c;
                 }
                 else cur = t2;
             }
             if (cur.Length > 0) lines.Add(cur);
             return lines;
+        }
+
+        /// <summary>英文/数字算「单词里」，断行时不许从这里劈开。</summary>
+        static bool IsWordChar(char c)
+        {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9') || c == '_' || c == '/';
         }
 
         // ---------------------------------------------------------- 左侧示意图
