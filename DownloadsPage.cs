@@ -327,8 +327,9 @@ namespace Installer
             Size sz = TextRenderer.MeasureText(label, Theme.UISmall);
             int cw = Math.Min(S(200), sz.Width + S(18));
             int ch = S(20);
-            // 和主行正文同一水平线居中（以前贴卡片下沿，看着像要掉出去）
-            int y = row.Top + (row.Height - ch) / 2;
+            // 以「卡片下半部分」为准居中：比贴下沿高一截（那样像要掉出去），又比整行居中低一截（那样压着标题）
+            int halfTop = row.Top + row.Height / 2;
+            int y = halfTop + (row.Height - row.Height / 2 - ch) / 2;
             if (y < card.Top + S(6)) y = card.Top + S(6);
             if (y > card.Bottom - S(6) - ch) y = card.Bottom - S(6) - ch;
             return new Rectangle(card.Right - S(8) - cw, y, cw, ch);
