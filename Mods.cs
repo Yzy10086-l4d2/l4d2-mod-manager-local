@@ -52,6 +52,48 @@ namespace Installer
             catch { return false; }
         }
 
+        // ---------- addonlist 的编码 ----------
+        // 游戏在中文 Windows 上按系统 ANSI 写，也就是 GBK；只有别的工具才会写成无 BOM 的 UTF-8。
+        // 以前一律按 GBK 读写，碰到 UTF-8 的 addonlist 就会把中文名读成乱码、再照着乱码写回去，
+        // 整份文件的名字就废了 —— 而这正好落在「游戏目录只准动 1/0」的红线上。
+        // 判据：有 BOM 就是 UTF-8；没 BOM 时按严格模式试解一次，解得通且里面真有非 ASCII 才认 UTF-8；
+        // 其余一律 GBK —— 宁可按游戏的口径来。纯 ASCII 的文件两种编码字节完全相同，走哪条都无损。
+        // 读和写必须用同一个结果，所以只在 Enc 里判一次，调用处不要再自己挑编码。
+        public static Encoding Enc(string path)
+        {
+            Encoding ansi;
+            try { ansi = Encoding.GetEncoding(936); } catch { ansi = Encoding.UTF8; }
+            byte[] b;
+            try { b = File.ReadAllBytes(path); } catch { return ansi; }
+            if (b == null || b.Length == 0) return ansi;
+            if (b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) return new UTF8Encoding(true);
+            bool asciiOnly = true;
+            for (int i = 0; i < b.Length; i++) { if (b[i] >= 0x80) { asciiOnly = false; break; } }
+            if (asciiOnly) return ansi;
+            try
+            {
+                new UTF8Encoding(false, true).GetString(b);
+                if (!EncLogged)
+                {
+                    EncLogged = true;
+                    Core.Log("INFO", "addonlist 判成 UTF-8（不常见，游戏自己写的是 GBK）");
+                }
+                return new UTF8Encoding(false);
+            }
+            catch { return ansi; }
+        }
+        private static bool EncLogged;
+
+        // 判成 UTF-8 的 addonlist 很罕见。万一那其实是 GBK 字节恰好凑成了合法 UTF-8，第一次改就会
+        // 把整份中文名写坏 —— 所以真按 UTF-8 写之前，先把原样留一份到记录目录，出事能捞回来。
+        private static void BackupBeforeUtf8Write(string path, Encoding enc)
+        {
+            if (!(enc is UTF8Encoding)) return;
+            string dir = Core.LogDir;
+            if (string.IsNullOrEmpty(dir) || !File.Exists(path)) return;
+            try { File.Copy(path, Path.Combine(dir, "addonlist.bak"), true); }
+            catch { }
+        }
         // ---------- 外部改动：记住「我们写完是什么样」，下次一比就知道被动过 ----------
         // Steam 更新订阅会把 MOD 重新置为启用，游戏内菜单也能改开关 —— 这两件事都不经过本程序，
         // 状态一夜之间变样时，至少能给出「谁动了、动了几个」，而不是让用户以为工具坏了。
@@ -71,7 +113,7 @@ namespace Installer
             if (!File.Exists(p)) return d;
             try
             {
-                foreach (string raw in File.ReadAllLines(p, Encoding.Default))
+                foreach (string raw in File.ReadAllLines(p, Enc(p)))
                 {
                     Match m = LineRe.Match(raw);
                     if (m.Success) d[m.Groups[1].Value] = (m.Groups[2].Value == "1");
@@ -104,7 +146,7 @@ namespace Installer
             if (!File.Exists(file)) return d;
             try
             {
-                foreach (string raw in File.ReadAllLines(file, Encoding.Default))
+                foreach (string raw in File.ReadAllLines(file, Enc(file)))
                 {
                     Match m = LineRe.Match(raw);
                     if (m.Success) d[m.Groups[1].Value] = (m.Groups[2].Value == "1");
@@ -198,7 +240,7 @@ namespace Installer
         {
             string p = FileOf(gameRoot);
             List<string> lines = new List<string>();
-            if (File.Exists(p)) lines.AddRange(File.ReadAllLines(p, Encoding.Default));
+            if (File.Exists(p)) lines.AddRange(File.ReadAllLines(p, Enc(p)));
             if (lines.Count == 0) { lines.Add("\"AddonList\""); lines.Add("{"); lines.Add("}"); }
             int open = lines.FindIndex(delegate(string s) { return s.Trim() == "{"; });
             int close = lines.FindLastIndex(delegate(string s) { return s.Trim() == "}"; });
@@ -235,11 +277,12 @@ namespace Installer
             if (LastWroteWhileRunning)
                 Core.Log("INFO", "游戏正在运行，照写；写完回读确认，如果对不上多半是游戏用自己的内存状态盖回去了");
             string nl = "\r\n", tail = "";
+            Encoding enc = Enc(path);
             try
             {
                 if (File.Exists(path))
                 {
-                    string raw = File.ReadAllText(path, Encoding.Default);
+                    string raw = File.ReadAllText(path, enc);
                     nl = raw.IndexOf("\r\n", StringComparison.Ordinal) >= 0 ? "\r\n" : "\n";
                     tail = raw.EndsWith("\r\n", StringComparison.Ordinal) ? "\r\n"
                          : raw.EndsWith("\n", StringComparison.Ordinal) ? "\n" : "";
@@ -247,7 +290,8 @@ namespace Installer
             }
             catch { }
             // 原子写：写一半被打断（拔 U 盘 / 空间满）会把 addonlist 留成空文件，游戏里所有开关就全丢了
-            Core.WriteAllTextAtomic(path, string.Join(nl, lines.ToArray()) + tail, Encoding.Default);
+            BackupBeforeUtf8Write(path, enc);
+            Core.WriteAllTextAtomic(path, string.Join(nl, lines.ToArray()) + tail, enc);
             SaveSnapshot(path);
             // 开关刚变：插件的进出跟着这份新状态收敛。全程序只在这一处收口（Write / WriteOrdered /
             // Remove 都走这儿），按钮里不再各调一遍；游戏在跑时 SyncPlugins 自己会跳过文件操作。
@@ -267,7 +311,7 @@ namespace Installer
             if (!File.Exists(p)) return names;
             try
             {
-                foreach (string raw in File.ReadAllLines(p, Encoding.Default))
+                foreach (string raw in File.ReadAllLines(p, Enc(p)))
                 {
                     Match m = LineRe.Match(raw);
                     if (m.Success) names.Add(m.Groups[1].Value);
@@ -282,7 +326,7 @@ namespace Installer
             Dictionary<string, bool> d = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             string p = FileOf(gameRoot);
             if (!File.Exists(p)) return d;
-            foreach (string raw in File.ReadAllLines(p, Encoding.Default))
+            foreach (string raw in File.ReadAllLines(p, Enc(p)))
             {
                 Match m = LineRe.Match(raw);
                 if (!m.Success) continue;
@@ -299,7 +343,7 @@ namespace Installer
         {
             string p = FileOf(gameRoot);
             List<string> lines = new List<string>();
-            if (File.Exists(p)) lines.AddRange(File.ReadAllLines(p, Encoding.Default));
+            if (File.Exists(p)) lines.AddRange(File.ReadAllLines(p, Enc(p)));
             if (lines.Count == 0)
             {
                 lines.Add("\"AddonList\"");
@@ -339,7 +383,7 @@ namespace Installer
             if (!File.Exists(p)) return 0;
             HashSet<string> drop = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
             if (drop.Count == 0) return 0;
-            List<string> lines = new List<string>(File.ReadAllLines(p, Encoding.Default));
+            List<string> lines = new List<string>(File.ReadAllLines(p, Enc(p)));
             int n = 0;
             for (int i = lines.Count - 1; i >= 0; i--)
             {

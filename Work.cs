@@ -2622,7 +2622,7 @@ namespace Installer
                 if (!AddonList.Write(root, a)) { bad++; Console.WriteLine("[FAIL] 正常写入被拒了"); }
 
                 // 1) 假装游戏在跑 → 照写，写得进去，且打上「写入时游戏在跑」的标记
-                string before = File.Exists(file) ? File.ReadAllText(file, Encoding.Default) : "";
+                string before = File.Exists(file) ? File.ReadAllText(file, AddonList.Enc(file)) : "";
                 Dictionary<string, bool> b = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
                 b["alpha.vpk"] = false;
                 b["beta.vpk"] = true;
@@ -2630,7 +2630,7 @@ namespace Installer
                 bool wrote = AddonList.Write(root, b);
                 bool flagged = AddonList.LastWroteWhileRunning;
                 AddonList.ForceGameRunning = false;
-                string after = File.Exists(file) ? File.ReadAllText(file, Encoding.Default) : "";
+                string after = File.Exists(file) ? File.ReadAllText(file, AddonList.Enc(file)) : "";
                 Dictionary<string, bool> now = AddonList.Read(root);
                 bool alphaOff = now.ContainsKey("alpha.vpk") && !now["alpha.vpk"];
                 bool betaOn = now.ContainsKey("beta.vpk") && now["beta.vpk"];
@@ -2654,7 +2654,7 @@ namespace Installer
                 sb.AppendLine("\t\"beta.vpk\"\t\t\"1\"");        // 被外部打开了
                 sb.AppendLine("\t\"gamma.vpk\"\t\t\"0\"");       // 外部新增
                 sb.AppendLine("}");
-                File.WriteAllText(file, sb.ToString(), Encoding.Default);
+                File.WriteAllText(file, sb.ToString(), AddonList.Enc(file));
 
                 string ext = AddonList.CheckExternal(root);
                 // 只断言「报得出来、举的例子里有 gamma」：
@@ -2666,6 +2666,42 @@ namespace Installer
                 if (again != null) { bad++; Console.WriteLine("[FAIL] 同一处外部改动报了两遍: " + again); }
                 Console.WriteLine("ADDON 外部改动：报出=" + reported + "，二次不重复=" + (again == null)
                     + (ext == null ? "" : "；" + ext));
+                // 3) 编码：别的工具（不是游戏）可能把 addonlist 写成无 BOM 的 UTF-8。
+                //    这种文件读进来不能变成乱码，改完写回去也必须是 UTF-8 —— 否则整份中文名一次写坏。
+                string cn = "中文名_测试.vpk";
+                StringBuilder u8 = new StringBuilder();
+                u8.AppendLine("\"AddonList\"");
+                u8.AppendLine("{");
+                u8.AppendLine("\t\"" + cn + "\"\t\t\"1\"");
+                u8.AppendLine("}");
+                File.WriteAllBytes(file, new UTF8Encoding(false).GetBytes(u8.ToString()));
+
+                bool encOk = AddonList.Enc(file) is UTF8Encoding;
+                bool readCn = AddonList.Read(root).ContainsKey(cn);
+                Dictionary<string, bool> off = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                off[cn] = false;
+                bool wrote2 = AddonList.Write(root, off);
+
+                byte[] back = File.ReadAllBytes(file);
+                string backText = "";
+                bool stillUtf8 = true;
+                try { backText = new UTF8Encoding(false, true).GetString(back); }
+                catch { stillUtf8 = false; }
+                bool noBom = !(back.Length >= 3 && back[0] == 0xEF && back[1] == 0xBB && back[2] == 0xBF);
+                bool nameKept = backText.IndexOf(cn, StringComparison.Ordinal) >= 0;
+                Dictionary<string, bool> after2 = AddonList.Read(root);
+                bool valueOff = after2.ContainsKey(cn) && !after2[cn];
+
+                if (!encOk) { bad++; Console.WriteLine("[FAIL] UTF-8 的 addonlist 没认出来"); }
+                if (!readCn) { bad++; Console.WriteLine("[FAIL] UTF-8 里的中文名读成了乱码，键名对不上"); }
+                if (!wrote2) { bad++; Console.WriteLine("[FAIL] UTF-8 的 addonlist 写不进去"); }
+                if (!stillUtf8) { bad++; Console.WriteLine("[FAIL] 改完不是合法 UTF-8 —— 中文名已被按 GBK 写坏"); }
+                if (!nameKept) { bad++; Console.WriteLine("[FAIL] 改完中文名丢了"); }
+                if (!noBom) { bad++; Console.WriteLine("[FAIL] 改完凭空多出 BOM"); }
+                if (!valueOff) { bad++; Console.WriteLine("[FAIL] UTF-8 文件里的开关没改成 0"); }
+                Console.WriteLine("ADDON 编码：认=UTF8=" + encOk + "、读得到中文名=" + readCn + "、写回仍是UTF8=" + stillUtf8
+                    + "、无BOM=" + noBom + "、值已改=" + valueOff);
+
             }
             catch (Exception ex) { bad++; Console.WriteLine("[FAIL] addonlist 守门自检异常: " + ex.Message); }
             finally
@@ -2747,7 +2783,7 @@ namespace Installer
                 foreach (ModItem m in pool) sb.AppendLine("\t\"" + m.Name + "\"\t\t\"1\"");
                 sb.AppendLine("\t\"" + mine + "\"\t\t\"1\"");
                 sb.AppendLine("}");
-                File.WriteAllText(AddonList.FileOf(tmp), sb.ToString(), Encoding.Default);
+                File.WriteAllText(AddonList.FileOf(tmp), sb.ToString(), AddonList.Enc(AddonList.FileOf(tmp)));
 
                 int on, off, keep;
                 SwitchAddons(tmp, new List<ModItem> { pool[0] }, null, out on, out off, out keep);
@@ -2801,7 +2837,7 @@ namespace Installer
                         File.WriteAllText(Path.Combine(a2, n), "x");
                     File.WriteAllText(AddonList.FileOf(tmp2),
                         "\"AddonList\"\n{\n\t\"b.vpk\"\t\t\"1\"\n\t\"c.vpk\"\t\t\"1\"\n\t\"a.vpk\"\t\t\"1\"\n"
-                        + "\t\"workshop\\999.vpk\"\t\t\"1\"\n}\n", Encoding.Default);
+                        + "\t\"workshop\\999.vpk\"\t\t\"1\"\n}\n", AddonList.Enc(AddonList.FileOf(tmp2)));
 
                     List<string> got = AddonList.OrderOf(tmp2);
                     bool ord = got.Count == 4 && got[0] == "b.vpk" && got[1] == "c.vpk" && got[2] == "a.vpk";

@@ -7749,7 +7749,7 @@ namespace Installer
                 for (int k = 0; k < names.Count; k++)
                     sb.AppendLine("\t\"" + names[k] + "\"\t\t\"" + (k % 3 == 0 ? "1" : "0") + "\"");
                 sb.AppendLine("}");
-                System.IO.File.WriteAllText(AddonList.FileOf(tmp), sb.ToString(), System.Text.Encoding.Default);
+                System.IO.File.WriteAllText(AddonList.FileOf(tmp), sb.ToString(), AddonList.Enc(AddonList.FileOf(tmp)));
 
                 using (AddonSwitchForm f = new AddonSwitchForm(tmp))
                 {
