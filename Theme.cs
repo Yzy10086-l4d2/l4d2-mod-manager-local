@@ -679,22 +679,30 @@ namespace Installer
         /// 自绘之后选中 = TreeSel，行色仍按调用方给 item/subitem 设的 ForeColor/BackColor 走，
         /// 所以「失败=红、已下载=灰」这些语义色不会丢。
         /// </summary>
+        /// <summary>按 α 打折一个颜色（骨架整块淡入用）：255 原样，0 全透明。</summary>
+        internal static Color Aa(Color c, int alpha)
+        {
+            if (alpha >= 255) return c;
+            if (alpha <= 0) return Color.FromArgb(0, c.R, c.G, c.B);
+            return Color.FromArgb(c.A * alpha / 255, c.R, c.G, c.B);
+        }
+
         /// <summary>
         /// 骨架卡（画廊与推荐区共用一份，避免两边长得不一样）：
         /// 圆角底 + 封面灰块 + 两条标题灰条 + 一道按相位移动的扫光。
         /// </summary>
-        internal static void PaintCardSkeleton(Graphics g, Rectangle r, int idx, int imgH, int animMs)
+        internal static void PaintCardSkeleton(Graphics g, Rectangle r, int idx, int imgH, int animMs, int alpha)
         {
             using (System.Drawing.Drawing2D.GraphicsPath p = Round(r, Dpi.S(10)))
             {
-                using (SolidBrush b = new SolidBrush(Surface)) g.FillPath(b, p);
-                using (Pen pen = new Pen(CardEdge)) g.DrawPath(pen, p);
+                using (SolidBrush b = new SolidBrush(Aa(Surface, alpha))) g.FillPath(b, p);
+                using (Pen pen = new Pen(Aa(CardEdge, alpha))) g.DrawPath(pen, p);
             }
             Rectangle ir = new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, Math.Min(imgH, r.Height - 2));
-            using (SolidBrush b = new SolidBrush(SkeletonFill)) g.FillRectangle(b, ir);
+            using (SolidBrush b = new SolidBrush(Aa(SkeletonFill, alpha))) g.FillRectangle(b, ir);
             int tx = r.X + Dpi.S(10), w = r.Width - Dpi.S(20);
             int[] pct = new int[] { 64 + (idx * 13) % 24, 38 + (idx * 17) % 26 };
-            using (SolidBrush b = new SolidBrush(SkeletonBar))
+            using (SolidBrush b = new SolidBrush(Aa(SkeletonBar, alpha)))
             {
                 int y = ir.Bottom + Dpi.S(5);
                 g.FillRectangle(b, tx, y, Math.Max(Dpi.S(20), w * pct[0] / 100), Dpi.S(8));
@@ -718,7 +726,7 @@ namespace Installer
                            band, Color.Transparent, Color.Transparent, System.Drawing.Drawing2D.LinearGradientMode.Horizontal))
                 {
                     System.Drawing.Drawing2D.ColorBlend cb = new System.Drawing.Drawing2D.ColorBlend(3);
-                    cb.Colors = new Color[] { Color.FromArgb(0, 120, 136, 152), Color.FromArgb(44, 120, 136, 152), Color.FromArgb(0, 120, 136, 152) };
+                    cb.Colors = new Color[] { Color.FromArgb(0, 120, 136, 152), Color.FromArgb(44 * alpha / 255, 120, 136, 152), Color.FromArgb(0, 120, 136, 152) };
                     cb.Positions = new float[] { 0f, 0.5f, 1f };
                     lg.InterpolationColors = cb;
                     g.FillRectangle(lg, band);
