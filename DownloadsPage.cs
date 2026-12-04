@@ -78,6 +78,7 @@ namespace Installer
         private readonly Dictionary<string, string> slotOfFile = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         // 卡片右下角的「分类胶囊」：绘制时填矩形，点击/悬停都按它判（2026-12-04 用户要求）
         private readonly Dictionary<int, Rectangle> chipOf = new Dictionary<int, Rectangle>();
+        private readonly Dictionary<int, Rectangle> cardOf = new Dictionary<int, Rectangle>();   // 只为自检：算出胶囊离卡片下沿还有多少
         private int chipHover = -1;
         private bool emptyAll = true;                  // 一条下载记录都没有：只留「打开下载文件夹」
         private int btnRowY, btnInnerW;                // 右栏按钮那一排的起点和可用宽度（显隐变了要重排）
@@ -322,16 +323,14 @@ namespace Installer
             return (k > 0 ? slotPath.Substring(0, k) : slotPath).Trim();
         }
 
-        private Rectangle ChipBounds(Rectangle card, Rectangle row, string label)
+        private Rectangle ChipBounds(Rectangle card, string label)
         {
             Size sz = TextRenderer.MeasureText(label, Theme.UISmall);
             int cw = Math.Min(S(200), sz.Width + S(18));
             int ch = S(20);
-            // 以「卡片下半部分」为准居中：比贴下沿高一截（那样像要掉出去），又比整行居中低一截（那样压着标题）
-            int halfTop = row.Top + row.Height / 2;
-            int y = halfTop + (row.Height - row.Height / 2 - ch) / 2;
+            // 下半部分为准，但**底边必须留空**：距卡片下沿 14（贴 8 时看着像要掉出去，压到底边更像）
+            int y = card.Bottom - S(14) - ch;
             if (y < card.Top + S(6)) y = card.Top + S(6);
-            if (y > card.Bottom - S(6) - ch) y = card.Bottom - S(6) - ch;
             return new Rectangle(card.Right - S(8) - cw, y, cw, ch);
         }
 
@@ -522,6 +521,7 @@ namespace Installer
             int w = rows.Width, h = rows.Height;
             using (SolidBrush bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, 0, 0, w, h);
             chipOf.Clear();          // 每帧重算：滚动 / 改位置后矩形跟着变，点击判定才准
+            cardOf.Clear();
             // 先铺「一个大卡」：主 mod 和它的附加 mod 在同一个卡里（2026-12-01 用户草图）
             for (int s0 = 0; s0 < data.Count; s0++)
             {
@@ -543,8 +543,8 @@ namespace Installer
                         g.DrawPath(pen, p);
                     }
                     // 分类胶囊只挂在「主 mod」那张卡上（配套行属于同一个卡、同一个位置，再挂一个只会打架）
-                    Rectangle mrow = new Rectangle(S(8), yOf[s0] - scroll, Math.Max(S(80), w - S(16)), hOf[s0]);
-                    chipOf[s0] = ChipBounds(cr, mrow, ChipLabel(SlotTextOf(data[s0])));
+                    chipOf[s0] = ChipBounds(cr, ChipLabel(SlotTextOf(data[s0])));
+                    cardOf[s0] = cr;
                 }
                 s0 = e0;
             }
@@ -927,16 +927,23 @@ namespace Installer
 
         internal int ItemCountForTest() { return data.Count; }
 
-        /// <summary>自检：每张卡片的分类胶囊都要能被点中自己（画在哪就得能点哪）。</summary>
+        /// <summary>自检：每张卡片的分类胶囊都要能被点中自己（画在哪就得能点哪），并且底边不许压到卡片下沿。</summary>
         internal string ChipsForTest()
         {
-            int hit = 0;
+            int hit = 0, gapMin = int.MaxValue;
             foreach (KeyValuePair<int, Rectangle> kv in chipOf)
             {
                 Point c = new Point(kv.Value.Left + kv.Value.Width / 2, kv.Value.Top + kv.Value.Height / 2);
                 if (ChipAt(c) == kv.Key) hit++;
+                Rectangle cr;
+                if (cardOf.TryGetValue(kv.Key, out cr))
+                {
+                    int gap = cr.Bottom - kv.Value.Bottom;
+                    if (gap < gapMin) gapMin = gap;
+                }
             }
-            return "chips=" + chipOf.Count + " hit=" + hit;
+            if (gapMin == int.MaxValue) gapMin = -1;
+            return "chips=" + chipOf.Count + " hit=" + hit + " 底边留空=" + gapMin + "px";
         }
 
         /// <summary>已经画出来的胶囊个数：>0 说明列表这一帧真的走过自绘（截图前用它判"画面好了没"）。</summary>
