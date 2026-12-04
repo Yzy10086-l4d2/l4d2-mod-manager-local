@@ -76,6 +76,8 @@ namespace Installer
         private readonly FlatButton btnOpenDir = new FlatButton();
         private readonly FlatButton btnCheckAll = new FlatButton();   // 全部检查：所有记录过一遍完整性和更新
         private volatile bool checkAllBusy;
+        private readonly FlatButton btnUpd = new FlatButton();   // 顶部更新条：查到有新版就横一条，点开挑要更新的（2026-12-05 定 A）
+        private volatile bool updBusy;
         private string statusNote = "";                               // 检查结果：别让 300ms 的合并刷新把它冲掉
         private readonly System.Windows.Forms.Timer statusTimer = new System.Windows.Forms.Timer();   // 到点把结果行收回常态
         private readonly Dictionary<string, string> slotOfFile = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -155,6 +157,12 @@ namespace Installer
             btnCheckAll.Soft = true;
             btnCheckAll.Click += delegate { CheckAll(); };
             Controls.Add(btnCheckAll);
+            // 2026-12-05（用户定 A）：检查更新查到的新版在这儿给真入口 —— 以前 UpdateForm 只有自检在 new，用户既看不到也下不了
+            btnUpd.Soft = true;
+            btnUpd.Visible = false;
+            btnUpd.Click += delegate { ShowUpdatePick(); };
+            Controls.Add(btnUpd);
+            Workshop.UpdatesChecked += OnUpdatesChecked;      // 后台查完只置脏，drip 在 UI 线程把条子刷出来
             statusTimer.Interval = 6000;
             statusTimer.Tick += delegate
             {
@@ -216,7 +224,7 @@ namespace Installer
             Controls.Add(lblStatus);
 
             WorkshopDownloads.Changed += OnChanged;
-            Disposed += delegate { WorkshopDownloads.Changed -= OnChanged; };
+            Disposed += delegate { WorkshopDownloads.Changed -= OnChanged; Workshop.UpdatesChecked -= OnUpdatesChecked; };
             RefreshPage();
         }
 
@@ -274,7 +282,18 @@ namespace Installer
             btnCheckAll.Visible = !emptyAll;
             btnCheckAll.SetBounds(W - m - S(200) - S(8) - S(96), top, S(96), S(28));
 
-            int bodyTop = emptyAll ? top : top + S(28) + S(10);
+            // 更新条：横在列表上方一整条，不去挤右边那颗「全部检查」（那一格 12-04 实测会被外层页签压住）
+            List<Workshop.UpdateInfo> updList = Workshop.LastUpdates;
+            int updN = (updList == null || emptyAll) ? 0 : updList.Count;
+            btnUpd.Visible = updN > 0;
+            int updBarH = 0;
+            if (updN > 0)
+            {
+                updBarH = S(30);
+                btnUpd.Text = Lang.F("有 {0} 个 MOD 可更新 · 点这里挑要更新的", updN);
+                btnUpd.SetBounds(m, top + S(28) + S(10), W - 2 * m, updBarH);
+            }
+            int bodyTop = emptyAll ? top : top + S(28) + S(10) + (updN > 0 ? updBarH + S(10) : 0);
             int bodyH = Math.Max(S(120), H - bodyTop - S(40));
             int rightW = Math.Max(S(280), Math.Min(S(380), W * 30 / 100));
             int listW = Math.Max(S(320), W - 2 * m - S(12) - rightW);
@@ -1128,6 +1147,110 @@ namespace Installer
                         if (badF > 0)
                             tail = Lang.F(" · 缺件 {0}：", badF) + string.Join("、", badArr) + (badF > badArr.Length ? "…" : "");
                         SetStatusNote(Lang.F("全部检查完成：共 {0} 条 · 完整 {1} · 有更新 {2}", totF, okF, updF) + tail);
+                    });
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Priority = ThreadPriority.BelowNormal;
+            t.Start();
+        }
+
+        /// <summary>后台查完更新（可能在别的线程）：只置脏，交给 drip 在 UI 线程把更新条刷出来。</summary>
+        private void OnUpdatesChecked()
+        {
+            dirty = true;
+        }
+
+        /// <summary>
+        /// 点更新条：先挑要更新哪些（UpdateForm 的勾选窗口），再逐条覆盖下载。
+        /// 这个窗口以前只有自检在 new，用户既看不到也下不了（2026-12-05 用户定 A，接回真入口）。
+        /// </summary>
+        private void ShowUpdatePick()
+        {
+            if (updBusy) return;
+            List<Workshop.UpdateInfo> src = Workshop.LastUpdates;
+            if (src == null || src.Count == 0) return;
+            using (UpdateForm f = new UpdateForm(new List<Workshop.UpdateInfo>(src)))
+            {
+                if (f.ShowDialog(FindForm()) != DialogResult.OK) return;
+                if (f.Selected.Count == 0) return;
+                RunUpdates(f.Selected);
+            }
+        }
+
+        /// <summary>
+        /// 批量更新：一条条覆盖原文件（文件名不动，档位不变）。
+        /// 走和画廊同一条下载线（Workshop.Download + WorkshopDownloads 记录），所以「下载中」里看得到进度、能暂停取消，
+        /// 状态也只认 WsState —— 另起一套下载器就会和这套打架。
+        /// </summary>
+        private void RunUpdates(List<Workshop.UpdateInfo> todo)
+        {
+            if (todo == null || todo.Count == 0) return;
+            if (updBusy) return;
+            updBusy = true;
+            btnUpd.Enabled = false;
+            SetStatusNote(Lang.F("正在更新 {0} 个 MOD…", todo.Count));
+            List<Workshop.UpdateInfo> list = new List<Workshop.UpdateInfo>(todo);
+            Thread t = new Thread(delegate()
+            {
+                int ok = 0, bad = 0;
+                string firstBad = "";
+                string dir = "";
+                try { dir = Workshop.DestDir(); } catch (Exception ex) { Core.Log("FAIL", "更新：库目录不可用 " + ex.Message); }
+                foreach (Workshop.UpdateInfo u in list)
+                {
+                    WsItem it = u == null ? null : u.Item;
+                    if (it == null || string.IsNullOrEmpty(it.Id) || dir.Length == 0) { bad++; continue; }
+                    // 文件名沿用本机这一份：只换内容，别改用户在方案里认的那个档
+                    string name = (u.Rec != null && !string.IsNullOrEmpty(u.Rec.File)) ? u.Rec.File : Workshop.SafeFileName(it.Title, it.Id);
+                    string dest = Path.Combine(dir, name);
+                    try
+                    {
+                        WorkshopDownloads.Begin(it.Id, it.Title, it.Url, dir);
+                        string saved = "", note = "";
+                        Workshop.Download(it, dest, delegate(long got, long total)
+                        {
+                            WorkshopDownloads.Progress(it.Id, got, total);
+                        }, out saved, out note, WorkshopDownloads.Ctl(it.Id));
+                        string real = string.IsNullOrEmpty(saved) ? dest : saved;
+                        long size = 0;
+                        try { size = new FileInfo(real).Length; } catch { }
+                        Workshop.RememberDownload(it.Id, Path.GetFileName(real), it.Updated, size);
+                        WorkshopDownloads.Finish(it.Id, true, real, size, note);
+                        ok++;
+                    }
+                    catch (WsNet.DlAbort ab)
+                    {
+                        // 用户在「下载中」点了暂停/取消：不是失败，别算进 bad（取消的另算也没意义，这里只报成几个）
+                        try { WorkshopDownloads.Finish(it.Id, false, dest, 0, Lang.S(ab.Canceled ? "已取消" : "已暂停")); } catch { }
+                        if (!ab.Canceled) bad++;
+                    }
+                    catch (Exception ex)
+                    {
+                        bad++;
+                        if (firstBad.Length == 0) firstBad = ex.Message;
+                        try { WorkshopDownloads.Finish(it.Id, false, dest, 0, ex.Message); } catch { }
+                        try { Workshop.CleanPartial(dest); } catch { }
+                    }
+                }
+                int okF = ok, badF = bad;
+                string badWhy = firstBad;
+                try
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    BeginInvoke((MethodInvoker)delegate()
+                    {
+                        updBusy = false;
+                        btnUpd.Enabled = true;
+                        // 全成了就把缓存清掉，条子收起来；有失败就留着，让用户再点一次重试
+                        if (badF == 0) Workshop.LastUpdates = null;
+                        string msg = Lang.F("更新完成：成 {0} 个", okF);
+                        if (badF > 0) msg += Lang.F("，失败 {0} 个", badF) + (badWhy.Length > 0 ? "（" + badWhy + "）" : "");
+                        SetStatusNote(msg);
+                        RefreshPage();
+                        // 文件换了，主界面库要重扫（大小/时间都变了），方案树跟着刷
+                        try { if (owner != null) owner.RefreshAfterImport(); } catch { }
                     });
                 }
                 catch { }

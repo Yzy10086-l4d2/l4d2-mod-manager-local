@@ -4066,6 +4066,12 @@ namespace Installer
             return new List<DownloadRec>(map.Values);
         }
 
+        /// <summary>最近一次 CheckUpdates 的结果（null = 本次会话还没查过）：下载页的更新条直接读它，不为同一件事再跑一遍网络。</summary>
+        internal static List<UpdateInfo> LastUpdates;
+
+        /// <summary>查完更新后通知一次（可能在后台线程抛出）：订户只置脏，别在这里碰控件。</summary>
+        internal static event Action UpdatesChecked;
+
         /// <summary>
         /// 检查已下载的工坊 MOD 有没有新版本：拉接口比对 time_updated / file_size。
         /// 老记录没存时间/大小（=0）时只按大小差异判，查不出来就算未知，不冒充"有更新"。
@@ -4116,6 +4122,9 @@ namespace Installer
                 done += part.Count;
                 if (progress != null) progress(done, ids.Count);
             }
+            LastUpdates = list;
+            Action ev = UpdatesChecked;
+            if (ev != null) { try { ev(); } catch { } }
             return list;
         }
 
