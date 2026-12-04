@@ -2159,6 +2159,10 @@ namespace Installer
                     for (int i = 0; i < 6; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(60); }
                     CollectCjk(sf, found, "设置");
                     Shot(sf, "lang-settings");
+                    sf.ShowPageForTest(3);
+                    Application.DoEvents();
+                    Shot(sf, "lang-settings-about");
+                    sf.ShowPageForTest(0);
                     sf.Close();
                 }
             }
@@ -3005,7 +3009,7 @@ namespace Installer
             return closed;
         }
 
-        private void OpenWorkshop() { OpenWorkshop(false); }
+        internal void OpenWorkshop() { OpenWorkshop(false); }
 
         /// <summary>downloads=true：开窗后直接停在「我的下载」页（顶栏那颗图标进来走这条）。</summary>
         private void OpenWorkshop(bool downloads)

@@ -1176,7 +1176,7 @@ namespace Installer
             catch { return null; }
         }
 
-        static string WorkshopContentDir()
+        internal static string WorkshopContentDir()
         {
             string root = Core.Cfg == null ? null : Core.Cfg.GameRoot;
             if (string.IsNullOrEmpty(root)) return null;

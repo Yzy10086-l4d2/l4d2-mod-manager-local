@@ -1,0 +1,1123 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace Installer
+{
+    /// <summary>
+    /// 新手引导（2026-12-04）。
+    ///
+    /// 定位不是「教软件按钮在哪」，而是「教怎么玩 MOD」：值不值得用这个工具管、
+    /// 订阅怎么搬成自己的、搜索怎么变快、装完怎么验。
+    ///
+    /// 为什么单独一个文件：引导只碰自己的标记文件、idmap（经 Migrate/Workshop）和
+    /// addons（经 Migrate），不往主界面/画廊里插代码；别人同时改那些文件不会撞。
+    /// 「看过没看过」也不进 Core 的配置类，单独一个 guide-seen.txt —— 少一个人人都在改的地方。
+    /// </summary>
+    internal static class Guide
+    {
+        /// <summary>引导内容版本。以后大改，把这里 +1，老用户会再看一遍新版。</summary>
+        const int Version = 1;
+
+        internal static string FlagPath { get { return Path.Combine(Core.LogDir, "guide-seen.txt"); } }
+
+        /// <summary>看过没有（按版本号判）。</summary>
+        internal static bool Seen()
+        {
+            try
+            {
+                if (!File.Exists(FlagPath)) return false;
+                string t = File.ReadAllText(FlagPath, Encoding.UTF8).Trim();
+                int v = 0;
+                if (!int.TryParse(t, out v)) return false;
+                return v >= Version;
+            }
+            catch { return false; }
+        }
+
+        internal static void MarkSeen()
+        {
+            try
+            {
+                Directory.CreateDirectory(Core.LogDir);
+                File.WriteAllText(FlagPath, Version.ToString(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        /// <summary>首次启动自动弹：自检不弹、看过不弹。</summary>
+        internal static void ShowIfFirstRun(MainForm owner)
+        {
+            if (Core.SelfTesting) return;
+            if (owner == null || owner.IsDisposed) return;
+            if (Seen()) return;
+            Show(owner);
+        }
+
+        /// <summary>设置里「再看一遍」走这里：不看标记，直接开。</summary>
+        internal static void Show(MainForm owner)
+        {
+            using (GuideForm f = new GuideForm(owner))
+            {
+                f.ShowDialog(owner);
+            }
+        }
+
+        /// <summary>
+        /// 主窗一显示就挂上：延迟 700ms 再弹，让主界面先画出来，别一开就是一块弹窗。
+        /// Program.cs 只调这一行；自检、看过都不弹。
+        /// </summary>
+        internal static void AttachFirstRun(MainForm owner)
+        {
+            if (owner == null || Core.SelfTesting) return;
+            if (Seen()) return;
+            System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+            t.Interval = 700;
+            t.Tick += delegate
+            {
+                t.Stop();
+                t.Dispose();
+                ShowIfFirstRun(owner);
+            };
+            owner.Shown += delegate { t.Start(); };
+        }
+
+        // ---------------------------------------------------------- 自检（--guideself）
+
+        internal static int SelfTest()
+        {
+            int bad = 0;
+            try
+            {
+                using (GuideForm f = new GuideForm(null))
+                {
+                    f.StartPosition = FormStartPosition.Manual;
+                    f.Location = new Point(-4000, -4000);
+                    f.ShowInTaskbar = false;
+                    f.Show();
+                    Application.DoEvents();
+                    for (int i = 0; i < 4; i++)
+                    {
+                        f.GotoStepForTest(i);
+                        Application.DoEvents();
+                        Application.DoEvents();
+                        if (f.ShotOutside()) bad++;
+                        if (i == 2 && f.KeyHelpClash())
+                        {
+                            bad++;
+                            Console.WriteLine("[FAIL] guide: 第 3 屏「怎么拿 key」被压住或露在窗外");
+                        }
+                        if (i == 3 && f.TestCardsBad())
+                        {
+                            bad++;
+                            Console.WriteLine("[FAIL] guide: 第 4 屏两张卡的可点区重叠或越界");
+                        }
+                        using (Bitmap bmp = new Bitmap(f.Width, f.Height))
+                        {
+                            f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                            bmp.Save(Path.Combine(Core.LogDir, "guide-" + i + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    f.Close();
+                }
+                if (bad == 0) Console.WriteLine("[OK] guide: 4 屏都能建、能翻、能截图");
+            }
+            catch (Exception ex)
+            {
+                bad++;
+                Console.WriteLine("[FAIL] guide: " + ex.GetType().Name + " " + ex.Message);
+                try { Core.Log("FAIL", "guide 自检崩了: " + ex.Message); } catch { }
+            }
+            return bad;
+        }
+    }
+
+    /// <summary>
+    /// 引导窗：一屏一件事，左边示意图、右边人话，底部「跳过 / 上一步 / 下一步」。
+    /// 四件事（第 1~4 件），每件都能跳过、以后在设置里补；不再有开篇的「要不要看」那一屏。
+    /// </summary>
+    internal sealed class GuideForm : Form
+    {
+        const int W = 760, H = 560, Pad = 28, Steps = 4;
+
+        MainForm owner;
+        int step;
+        bool busy;
+
+        Label lblTitle, lblStep, lblState;
+        Panel[] bar = new Panel[Steps];      // 进度：4 段，对应第 1~4 件事
+        Panel shot, txt;
+        FlatButton btnBack, btnNext, btnSkip, btnAct, btnKeyHelp;
+        TextBox txtKey;
+        Label lblKeyState;
+
+        // 搬家：运行时扫描的结果（面向新电脑，什么都可能没有）
+        List<Migrate.Item> plan;
+        int planMovable, planSkipped;
+        long planBytes;
+        bool planTried;
+
+        // 两张测试图
+        static readonly string[] TestIds = new string[] { "2748125283", "469986973" };
+        string coverNameA = "", coverNameB = "";
+        long coverSizeA, coverSizeB;
+        Image coverA, coverB;
+        WsItem itemA, itemB;            // 点击卡片开详情页用：还没取到就是 null，点了不响应
+        bool coversTried;
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return Core.SelfTesting; }
+        }
+
+        public GuideForm(MainForm owner)
+        {
+            this.owner = owner;
+            Theme.UseDpi(this);
+            Text = Lang.S("怎么玩 MOD");
+            ClientSize = Dpi.Sz(W, H);
+            Font = Theme.UI;
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Ink;
+            Theme.BorderlessChrome(this);
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            DoubleBuffered = true;
+            KeyPreview = true;
+
+            lblTitle = new Label();
+            lblTitle.SetBounds(Pad, 22, W - Pad * 2 - 44, 30);
+            lblTitle.Font = Theme.H1;
+            Theme.Dress(lblTitle);
+            lblTitle.ForeColor = Theme.Ink;
+            Controls.Add(lblTitle);
+
+            lblStep = new Label();
+            lblStep.SetBounds(Pad, 54, 420, 16);
+            lblStep.Font = Theme.UISmall;
+            Theme.Dress(lblStep);
+            lblStep.ForeColor = Theme.Ink3;
+            Controls.Add(lblStep);
+
+            int segW = (W - Pad * 2 - (Steps - 1) * 6) / Steps;
+            for (int i = 0; i < Steps; i++)
+            {
+                bar[i] = new Panel();
+                bar[i].SetBounds(Pad + i * (segW + 6), 76, segW, 4);
+                bar[i].BackColor = Theme.Line;
+                Controls.Add(bar[i]);
+            }
+
+            shot = new Panel();
+            shot.SetBounds(Pad, 96, 356, 352);
+            shot.BackColor = Theme.Surface;
+            shot.Paint += delegate(object s, PaintEventArgs e) { DrawShot(e.Graphics); };
+            shot.MouseMove += ShotMove;
+            shot.MouseClick += ShotClick;
+            Controls.Add(shot);
+
+            txt = new Panel();
+            txt.SetBounds(408, 96, W - 408 - Pad, 236);
+            txt.BackColor = Theme.Bg;
+            txt.Paint += delegate(object s, PaintEventArgs e) { DrawParas(e.Graphics); };
+            Controls.Add(txt);
+
+            lblState = new Label();
+            lblState.SetBounds(408, 378, W - 408 - Pad, 70);
+            lblState.Font = Theme.UISmall;
+            Theme.Dress(lblState);
+            lblState.ForeColor = Theme.Ink3;
+            Controls.Add(lblState);
+
+            btnAct = new FlatButton();
+            btnAct.Primary = true;
+            btnAct.SetBounds(408, 340, 150, 32);
+            btnAct.Visible = false;
+            btnAct.Click += delegate { ActClicked(); };
+            Controls.Add(btnAct);
+
+            // 第 3 屏：API key 输入
+            txtKey = new TextBox();
+            txtKey.SetBounds(408, 336, 196, 26);
+            txtKey.BorderStyle = BorderStyle.FixedSingle;
+            txtKey.Font = Theme.UI;
+            Theme.Dress(txtKey);
+            txtKey.Visible = false;
+            Controls.Add(txtKey);
+
+            lblKeyState = new Label();
+            lblKeyState.SetBounds(408, 408, W - 408 - Pad, 76);
+            lblKeyState.Font = Theme.UISmall;
+            Theme.Dress(lblKeyState);
+            lblKeyState.AutoSize = false;
+            lblKeyState.ForeColor = Theme.Ink3;
+            lblKeyState.Visible = false;
+            Controls.Add(lblKeyState);
+
+
+            // 第 3 屏：「怎么拿 key」直接开设置里那个现成向导（KeyGuideForm），
+            // 不在引导窗里再抄一份图文 —— 两处各写一套，改一处就漏一处。
+            btnKeyHelp = new FlatButton();
+            btnKeyHelp.Plain = true;
+            btnKeyHelp.Text = Lang.S("怎么拿 key");
+            btnKeyHelp.SetBounds(612, 333, 112, 26);
+            btnKeyHelp.Visible = false;
+            btnKeyHelp.Click += delegate
+            {
+                try
+                {
+                    using (KeyGuideForm w = new KeyGuideForm(txtKey.Text.Trim()))
+                    {
+                        if (w.ShowDialog(this) != DialogResult.OK) return;
+                        txtKey.Text = w.Key;
+                        txtKey.SelectionStart = txtKey.Text.Length;
+                        txtKey.SelectionLength = 0;
+                        lblKeyState.ForeColor = Theme.Ok;
+                        lblKeyState.Text = Lang.S("拿到了：点「保存 key」写进这台电脑。");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lblKeyState.ForeColor = Theme.Warn;
+                    lblKeyState.Text = Lang.S("向导没打开：") + ex.Message;
+                }
+            };
+            Controls.Add(btnKeyHelp);
+
+            btnSkip = new FlatButton();
+            btnSkip.Plain = true;
+            btnSkip.SetBounds(Pad, 498, 260, 32);
+            btnSkip.Click += delegate { SkipAll(); };
+            Controls.Add(btnSkip);
+
+            btnBack = new FlatButton();
+            btnBack.Text = Lang.S("上一步");
+            btnBack.SetBounds(W - Pad - 84 - 10 - 112, 498, 84, 32);
+            btnBack.Click += delegate { if (step > 0) Goto(step - 1); };
+            Controls.Add(btnBack);
+
+            btnNext = new FlatButton();
+            btnNext.Primary = true;
+            btnNext.SetBounds(W - Pad - 112, 498, 112, 32);
+            btnNext.Click += delegate { Next(); };
+            Controls.Add(btnNext);
+
+            // 一进来就在后台取两张封面：翻到第 4 屏时图多半已就位，不用盯着「加载中」
+            Shown += delegate { LoadCovers(); };
+
+            AcceptButton = btnNext;
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape) SkipAll();
+            };
+            Load += delegate { Theme.ApplyChrome(this); };
+            Shown += delegate { Theme.ApplyChrome(this); Theme.DeepNative(this); };
+
+            Goto(0);
+        }
+
+        // ---------------------------------------------------------- 翻页
+
+        /// <summary>自检用：第 3 屏的「怎么拿 key」得露出来，不能压住输入框和状态字。</summary>
+        internal bool KeyHelpClash()
+        {
+            if (!btnKeyHelp.Visible) return true;
+            if (btnKeyHelp.Bounds.IntersectsWith(txtKey.Bounds)) return true;
+            if (btnKeyHelp.Bounds.IntersectsWith(lblKeyState.Bounds)) return true;
+            if (btnKeyHelp.Right > ClientSize.Width - 8) return true;
+            return false;
+        }
+
+        /// <summary>自检用：第 4 屏两张卡的可点区不重叠、都在示意图里。</summary>
+        internal bool TestCardsBad()
+        {
+            Rectangle a = TestCard(0);
+            Rectangle b = TestCard(1);
+            if (a.IntersectsWith(b)) return true;
+            if (!shot.ClientRectangle.Contains(a)) return true;
+            if (!shot.ClientRectangle.Contains(b)) return true;
+            return false;
+        }
+
+        /// <summary>自检用：直接跳某一屏，不碰真实流程。</summary>
+        internal void GotoStepForTest(int i)
+        {
+            Goto(i);
+        }
+
+        /// <summary>自检用：有控件跑出客户区就返回 true。</summary>
+        internal bool ShotOutside()
+        {
+            Rectangle r = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
+            foreach (Control c in Controls)
+            {
+                if (c == null || !c.Visible) continue;
+                if (!r.Contains(c.Bounds)) return true;
+            }
+            return false;
+        }
+
+        void Goto(int i)
+        {
+            // 2026-12-04 晚：删掉开篇「要不要花一分钟看看」那一屏 —— 它只是声明，白占一步。
+            // 现在开窗就是第 1 件事，想走人点左下「跳过」。
+            step = Math.Max(0, Math.Min(i, Steps - 1));
+            bool last = step == Steps - 1;
+
+            lblStep.Visible = true;
+            for (int k = 0; k < Steps; k++)
+            {
+                bar[k].Visible = true;
+                bar[k].BackColor = k <= step ? Theme.Accent : Theme.Line;
+            }
+
+            btnBack.Visible = step >= 1;
+            btnNext.Text = Lang.S(last ? "开始使用" : "下一步");
+            btnSkip.Text = Lang.S("跳过，以后在设置里补");
+
+            SetButtons(false);
+            txtKey.Visible = false;
+            lblKeyState.Visible = false;
+            btnAct.Visible = false;
+            btnAct.Top = 340;
+            btnKeyHelp.Visible = false;
+            shot.Cursor = Cursors.Default;
+            lblState.Text = "";
+            lblState.Visible = false;   // 只在第 2 屏出现：它是不透明 Label，留着会盖住第 3/4 屏的按钮
+
+            switch (step)
+            {
+                case 0:
+                    lblTitle.Text = Lang.S("MOD 放在 addons，游戏直接读，不用等");
+                    lblStep.Text = Lang.F("第 {0} 件事 · 共 {1} 件", 1, Steps);
+                    break;
+                case 1:
+                    lblTitle.Text = Lang.S("把 Steam 订阅搬进 addons，以后自己管");
+                    lblStep.Text = Lang.F("第 {0} 件事 · 共 {1} 件", 2, Steps);
+                    btnAct.Text = Lang.S("开始搬家");
+                    btnAct.Visible = true;
+                    btnAct.Enabled = false;      // 先锁住：清点结果回来才放开
+                    lblState.Visible = true;
+                    break;
+                case 2:
+                    lblTitle.Text = Lang.S("填一个 Steam API key，搜索快十倍");
+                    lblStep.Text = Lang.F("第 {0} 件事 · 共 {1} 件", 3, Steps);
+                    txtKey.Visible = true;
+                    lblKeyState.Visible = true;
+                    btnKeyHelp.Visible = true;
+                    btnAct.Text = Lang.S("保存 key");
+                    btnAct.Visible = true;
+                    btnAct.Top = 372;
+                    // 已有 key 就只显示状态，不再让人重填
+                    if (Workshop.HasApiKey)
+                    {
+                        txtKey.Text = "";
+                        txtKey.Visible = false;
+                        btnAct.Text = Lang.S("换一个 key");
+                        lblKeyState.ForeColor = Theme.Ok;
+                        lblKeyState.Text = Lang.S("这台电脑已经填好 key，搜索已经在走官方接口。");
+                    }
+                    else
+                    {
+                        lblKeyState.ForeColor = Theme.Ink3;
+                        lblKeyState.Text =
+                            Lang.S("把 32 位 key 粘进上面的框，点「保存 key」；没有就点右边的「怎么拿 key」。") + "\r\n" +
+                            Lang.S("只写进这台电脑的配置文件，不上传。");
+                    }
+                    break;
+                default:
+                    lblTitle.Text = Lang.S("先下两张测试图，验证 MOD 真的生效");
+                    lblStep.Text = Lang.F("第 {0} 件事 · 共 {1} 件", 4, Steps);
+                    lblState.ForeColor = Theme.Ink3;
+                    lblState.Text = Lang.S("点下面任意一张卡，直接看它的工坊详情页；订阅后回本工具「我的下载」拿文件。");
+                    lblState.Visible = true;
+                    LoadCovers();
+                    break;
+            }
+
+            if (step == 1) ScanPlan();
+
+            shot.Invalidate();
+            txt.Invalidate();
+        }
+
+        void Next()
+        {
+            if (step >= Steps - 1) { Finish(); return; }
+            Goto(step + 1);
+        }
+
+        void Finish()
+        {
+            Guide.MarkSeen();
+            Close();
+        }
+
+        void SkipAll()
+        {
+            if (busy) return;
+            Guide.MarkSeen();
+            Close();
+        }
+
+        void SetButtons(bool running)
+        {
+            busy = running;
+            btnNext.Enabled = !running;
+            btnBack.Enabled = !running;
+            btnSkip.Enabled = !running;
+            btnAct.Enabled = !running;
+        }
+
+        // ---------------------------------------------------------- 右侧要点
+
+        static string[] LinesOf(int step)
+        {
+            switch (step)
+            {
+                case 0:
+                    return new string[]
+                    {
+                        Lang.S("MOD 都放在 left4dead2\\addons\\，游戏启动直接读，不用等 Steam 逐条核对订阅。"),
+                        Lang.S("本工具内置优选 IP，下载走更快的线路，不用自己找节点。"),
+                        Lang.S("再把加速器开上（加速「Steam 社区」），或者用 Steam 加加工具箱，更稳。")
+                    };
+                case 1:
+                    return new string[]
+                    {
+                        Lang.S("把订阅从 Steam 的 workshop 目录剪到 addons，按 MOD 名改名，之后由本工具统一管。"),
+                        Lang.S("会记下工坊 ID：封面、详情、查更新照样有。"),
+                        Lang.S("搬完请去 Steam 取消所有订阅，否则 Steam 会再下一份，游戏里出现两个同样的 MOD。"),
+                        Lang.S("已搬过的、addons 里已有同名的，自动跳过，不覆盖。")
+                    };
+                case 2:
+                    return new string[]
+                    {
+                        Lang.S("工坊搜索走 Steam 官方接口：填了 key 一页 1 秒内；不填走网页，一页十几秒。"),
+                        Lang.S("key 只写进这台电脑的配置文件，不会上传到任何地方。"),
+                        Lang.S("不知道去哪拿：点下面的「怎么拿 key」，跟着走三步，走进 Steam 官方页面。")
+                    };
+                default:
+                    return new string[]
+                    {
+                        Lang.S("装好 MOD 进这两张图对照：枪店能换枪、测试区能刷怪，就说明生效了。"),
+                        Lang.S("换 MOD 后不用跑完整关卡，进这两张图最快。"),
+                        Lang.S("两张都是测试地图，不影响正常游戏。")
+                    };
+            }
+        }
+
+        void DrawParas(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            string[] items = LinesOf(step);
+            int x = 0, y = 0, w = txt.ClientSize.Width - 6;
+            Font f = Theme.UI;
+            // 目录都没找着就别急着讲后面三件事：先把这句摆在最上面，否则「搬家」那页只能是死路
+            if (step == 0 && !Core.TestGame(Core.Cfg.GameRoot))
+            {
+                using (Brush wb = new SolidBrush(Theme.Warn))
+                {
+                    foreach (string ln in Wrap(g, Lang.S("这台电脑还没找到游戏目录 —— 先去右上角 设置 → 目录与来源 选一次，后面三件事才做得成。"), Theme.UIBold, w - 16))
+                    {
+                        g.DrawString(ln, Theme.UIBold, wb, x, y);
+                        y += 24;
+                    }
+                }
+                y += 12;
+            }
+            using (Brush dot = new SolidBrush(Theme.Accent))
+            using (Brush tx = new SolidBrush(Theme.Ink2))
+            {
+                foreach (string it in items)
+                {
+                    if (y > txt.ClientSize.Height - 30) break;
+                    List<string> ls = Wrap(g, it, f, w - 16);
+                    g.FillEllipse(dot, x, y + 8, 5, 5);
+                    int ty = y;
+                    foreach (string ln in ls)
+                    {
+                        g.DrawString(ln, f, tx, x + 14, ty);
+                        ty += 24;
+                    }
+                    y = ty + 8;
+                    if (y > txt.ClientSize.Height - 10) break;
+                }
+            }
+        }
+
+        /// <summary>长名字按像素宽截断加省略号 —— DrawString 不换行，名字一长两卡就叠在一起。</summary>
+        static string Fit(Graphics g, string s, Font f, int maxW)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            if (g.MeasureString(s, f).Width <= maxW) return s;
+            for (int n = s.Length - 1; n > 2; n--)
+            {
+                string t = s.Substring(0, n) + "…";
+                if (g.MeasureString(t, f).Width <= maxW) return t;
+            }
+            return "…";
+        }
+
+        static List<string> Wrap(Graphics g, string text, Font f, int maxW)
+        {
+            List<string> lines = new List<string>();
+            if (text == null) text = "";
+            if (text.Length == 0) { lines.Add(""); return lines; }
+            string cur = "";
+            foreach (char c in text)
+            {
+                string t2 = cur + c;
+                if (g.MeasureString(t2, f).Width > maxW && cur.Length > 0)
+                {
+                    lines.Add(cur);
+                    cur = c.ToString();
+                }
+                else cur = t2;
+            }
+            if (cur.Length > 0) lines.Add(cur);
+            return lines;
+        }
+
+        // ---------------------------------------------------------- 左侧示意图
+
+        static void RR(Graphics g, Rectangle r, int rad, Color fill, Color edge)
+        {
+            using (GraphicsPath p = new GraphicsPath())
+            {
+                int d = rad * 2;
+                p.AddArc(r.X, r.Y, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                p.CloseFigure();
+                if (fill.A > 0)
+                    using (Brush b = new SolidBrush(fill)) g.FillPath(b, p);
+                if (edge.A > 0)
+                    using (Pen pen = new Pen(edge, 1)) g.DrawPath(pen, p);
+            }
+        }
+
+        static void Txt(Graphics g, string s, Font f, Color c, int x, int y)
+        {
+            using (Brush b = new SolidBrush(c)) g.DrawString(s, f, b, x, y);
+        }
+
+        /// <summary>画一条粗线当箭头（示意图里用，省得画三角）。</summary>
+        static void Arrow(Graphics g, int x1, int y1, int x2, int y2, Color c)
+        {
+            using (Pen p = new Pen(c, 2))
+            {
+                p.EndCap = LineCap.ArrowAnchor;
+                g.DrawLine(p, x1, y1, x2, y2);
+            }
+        }
+
+        void DrawShot(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            Rectangle all = shot.ClientRectangle;
+            using (Brush bg = new SolidBrush(Theme.Surface)) g.FillRectangle(bg, all);
+            using (Pen edge = new Pen(Theme.CardEdge, 1))
+                g.DrawRectangle(edge, 0, 0, all.Width - 1, all.Height - 1);
+
+            switch (step)
+            {
+                case 0:
+                    DrawAddonsShot(g, all);
+                    break;
+                case 1:
+                    DrawMoveShot(g, all);
+                    break;
+                case 2:
+                    DrawKeyShot(g, all);
+                    break;
+                default:
+                    DrawTestShot(g, all);
+                    break;
+            }
+        }
+
+
+        /// <summary>第 1 屏：Steam 订阅 → 本工具 → addons，下面一条「等检查 vs 直接读」。</summary>
+        void DrawAddonsShot(Graphics g, Rectangle all)
+        {
+            int bw = 88, bh = 54, y = 52;
+            int x1 = 24, x2 = (all.Width - bw) / 2, x3 = all.Width - 24 - bw;
+            string[] caps = new string[] { Lang.S("Steam 订阅"), Lang.S("本工具"), Lang.S("addons") };
+
+            RR(g, new Rectangle(x1, y, bw, bh), 7, Theme.SurfaceAlt, Theme.CardEdge);
+            Txt(g, caps[0], Theme.UISmall, Theme.Ink2, x1 + 8, y + 20);
+
+            RR(g, new Rectangle(x2, y, bw, bh), 7, Color.FromArgb(56, 31, 25), Theme.Accent);
+            Txt(g, caps[1], Theme.UISmall, Theme.Ink, x2 + 14, y + 20);
+
+            RR(g, new Rectangle(x3, y, bw, bh), 7, Theme.SurfaceAlt, Theme.CardEdge);
+            Txt(g, caps[2], Theme.UISmall, Theme.Ink2, x3 + 14, y + 20);
+
+            Arrow(g, x1 + bw + 4, y + bh / 2, x2 - 6, y + bh / 2, Theme.Ink3);
+            Arrow(g, x2 + bw + 4, y + bh / 2, x3 - 6, y + bh / 2, Theme.Ink3);
+
+            Txt(g, Lang.S("订阅：每次启动都要等 Steam 核对"), Theme.UISmall, Theme.Ink3, 24, 122);
+            Txt(g, Lang.S("addons：游戏直接读，进图快一截"), Theme.UISmall, Theme.Ok, 24, 146);
+
+            // 两条对比条
+            int bw2 = all.Width - 48;
+            Txt(g, Lang.S("等核对"), Theme.UISmall, Theme.Ink3, 24, 190);
+            RR(g, new Rectangle(76, 190, 190, 10), 5, Color.FromArgb(230, 60, 60, 70), Color.Empty);
+            Txt(g, Lang.S("30 秒＋"), Theme.UISmall, Theme.Warn, 276, 186);
+
+            Txt(g, Lang.S("直接读"), Theme.UISmall, Theme.Ink3, 24, 220);
+            RR(g, new Rectangle(76, 220, 62, 10), 5, Theme.Ok, Color.Empty);
+            Txt(g, Lang.S("2 秒"), Theme.UISmall, Theme.Ok, 146, 216);
+
+            Txt(g, Lang.S("内置优选 IP，下载不用自己找节点"), Theme.UISmall, Theme.Ink3, 24, 276);
+        }
+
+        /// <summary>第 2 屏：两个文件夹 + 箭头 + 文件名变化，附「取消订阅」提醒。</summary>
+        void DrawMoveShot(Graphics g, Rectangle all)
+        {
+            int fw = 132, fh = 92;
+            int y = 46;
+            RR(g, new Rectangle(20, y, fw, fh), 7, Theme.SurfaceAlt, Theme.CardEdge);
+            Txt(g, "workshop", Theme.UISmall, Theme.Ink2, 30, y + 10);
+            Txt(g, Lang.S("550\\数字ID"), Theme.UISmall, Theme.Ink3, 30, y + 30);
+            Txt(g, Lang.S("数字ID.vpk"), Theme.UISmall, Theme.Ink3, 30, y + 52);
+
+            RR(g, new Rectangle(all.Width - 20 - fw, y, fw, fh), 7, Color.FromArgb(30, 44, 36), Theme.OkEdge);
+            Txt(g, "addons", Theme.UISmall, Theme.Ink2, all.Width - 20 - fw + 10, y + 10);
+            Txt(g, Lang.S("枪店测试图.vpk"), Theme.UISmall, Theme.Ok, all.Width - 20 - fw + 10, y + 32);
+            Txt(g, Lang.S("（按 MOD 名）"), Theme.UISmall, Theme.Ink3, all.Width - 20 - fw + 10, y + 52);
+
+            Arrow(g, 20 + fw + 6, y + fh / 2, all.Width - 20 - fw - 8, y + fh / 2, Theme.Accent);
+
+            Txt(g, Lang.S("工坊 ID 记下来 → 封面 / 详情 / 查更新都还在"), Theme.UISmall, Theme.Ink3, 20, 164);
+            Txt(g, Lang.S("搬完必须做："), Theme.UIBold, Theme.Warn, 20, 202);
+            Txt(g, Lang.S("Steam → 库 → 订阅，全部取消"), Theme.UISmall, Theme.Ink2, 20, 226);
+            Txt(g, Lang.S("不取消：Steam 再下一份，游戏里两个同样的 MOD"), Theme.UISmall, Theme.Ink3, 20, 250);
+            Txt(g, Lang.S("重名 / 搬过的自动跳过"), Theme.UISmall, Theme.Ink3, 20, 296);
+        }
+
+        /// <summary>第 3 屏：一根钥匙 + 两条速度对比。</summary>
+        void DrawKeyShot(Graphics g, Rectangle all)
+        {
+            int cx = all.Width / 2, cy = 74;
+            using (Pen p = new Pen(Theme.Accent, 3))
+            {
+                g.DrawEllipse(p, cx - 26, cy - 26, 52, 52);
+                g.DrawLine(p, cx + 18, cy + 18, cx + 52, cy + 52);
+                g.DrawLine(p, cx + 40, cy + 40, cx + 52, cy + 28);
+            }
+            Txt(g, "Steam API key", Theme.UIBold, Theme.Ink, cx - 46, cy + 66);
+
+            int bw = all.Width - 48;
+            Txt(g, Lang.S("有 key"), Theme.UISmall, Theme.Ink3, 24, 190);
+            RR(g, new Rectangle(82, 190, 182, 10), 5, Theme.Ok, Color.Empty);
+            Txt(g, Lang.S("1 秒内"), Theme.UISmall, Theme.Ok, 272, 186);
+
+            Txt(g, Lang.S("没 key"), Theme.UISmall, Theme.Ink3, 24, 220);
+            RR(g, new Rectangle(82, 220, 96, 10), 5, Theme.Warn, Color.Empty);
+            Txt(g, Lang.S("十几秒"), Theme.UISmall, Theme.Warn, 186, 216);
+
+            Txt(g, Lang.S("只写进本机配置文件"), Theme.UISmall, Theme.Ink3, 24, 276);
+        }
+
+        /// <summary>第 4 屏：两张真实封面（联网取，取不到画占位）。</summary>
+        void DrawTestShot(Graphics g, Rectangle all)
+        {
+            int cw = (all.Width - 24 - 24 - 16) / 2;
+            int ch = 150, y = 26;
+            Rectangle r1 = new Rectangle(24, y, cw, ch);
+            Rectangle r2 = new Rectangle(24 + cw + 16, y, cw, ch);
+
+            DrawCover(g, r1, coverA, "A");
+            DrawCover(g, r2, coverB, "B");
+            if (coverA != null) DrawTap(g, r1);
+            if (coverB != null) DrawTap(g, r2);
+
+            Txt(g, Fit(g, string.IsNullOrEmpty(coverNameA) ? "Whitaker's Gun Range" : coverNameA, Theme.UISmall, cw - 4),
+                Theme.UISmall, Theme.Ink, 24, y + ch + 10);
+            Txt(g, coverSizeA > 0 ? Core.Human(coverSizeA) : Lang.S("枪店 · 测枪械 / 测刷怪"),
+                Theme.UISmall, Theme.Ink3, 24, y + ch + 30);
+
+            Txt(g, Fit(g, string.IsNullOrEmpty(coverNameB) ? "TUMTaRA" : coverNameB, Theme.UISmall, cw - 4),
+                Theme.UISmall, Theme.Ink, 24 + cw + 16, y + ch + 10);
+            Txt(g, coverSizeB > 0 ? Core.Human(coverSizeB) : Lang.S("综合测试区 · 全武器 / 刷怪"),
+                Theme.UISmall, Theme.Ink3, 24 + cw + 16, y + ch + 30);
+
+            Txt(g, Lang.S("装上后进这两张图，看 MOD 有没有生效"),
+                Theme.UISmall, Theme.Ink3, 24, 258);
+            Txt(g, Lang.S("点任意一张卡，直接看它的工坊详情页"),
+                Theme.UISmall, Theme.Accent, 24, 282);
+            if (coverA == null && coverB == null)
+                Txt(g, Lang.S("封面正在下载…（没网就只显示名字）"), Theme.UISmall, Theme.Ink3, 24, 306);
+        }
+
+        /// <summary>卡右下角的「看详情」小标签 —— 只靠手型光标，用户不知道图能点。</summary>
+        static void DrawTap(Graphics g, Rectangle r)
+        {
+            string s = Lang.S("看详情");
+            SizeF sz = g.MeasureString(s, Theme.UISmall);
+            Rectangle b = new Rectangle(r.Right - (int)sz.Width - 18, r.Bottom - 28, (int)sz.Width + 12, 20);
+            using (Brush bg = new SolidBrush(Color.FromArgb(170, 20, 22, 26))) g.FillRectangle(bg, b);
+            Txt(g, s, Theme.UISmall, Color.White, b.X + 6, b.Y + 2);
+        }
+
+        void DrawCover(Graphics g, Rectangle r, Image img, string tag)
+        {
+            RR(g, r, 8, Color.FromArgb(38, 42, 49), Theme.CardEdge);
+            if (img != null)
+            {
+                try
+                {
+                    g.SetClip(r);
+                    float k = Math.Max((float)r.Width / img.Width, (float)r.Height / img.Height);
+                    int w = (int)(img.Width * k), h = (int)(img.Height * k);
+                    g.DrawImage(img, r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2, w, h);
+                    g.ResetClip();
+                }
+                catch { }
+                return;
+            }
+            Txt(g, tag, Theme.H1, Theme.Ink3, r.X + 12, r.Y + 10);
+            Txt(g, Lang.S("封面加载中"), Theme.UISmall, Theme.Ink3, r.X + 12, r.Bottom - 26);
+        }
+
+        // ---------------------------------------------------------- 第 2 屏：搬家
+
+        void ScanPlan()
+        {
+            if (planTried)
+            {
+                // 从第 3 屏退回来：Goto 已经把状态清空了，这里把上次清点的结果重放一遍，
+                // 否则会出现「没有数字、却能直接点」的开始搬家按钮。
+                if (plan != null) ShowPlanState("");
+                else
+                {
+                    lblState.ForeColor = Theme.Ink3;
+                    lblState.Text = Lang.S("正在清点这台电脑的订阅…");
+                }
+                return;
+            }
+            planTried = true;
+            lblState.ForeColor = Theme.Ink3;
+            lblState.Text = Lang.S("正在清点这台电脑的订阅…");
+
+            Thread th = new Thread(delegate()
+            {
+                List<Migrate.Item> got = null;
+                int mv = 0, sk = 0;
+                long by = 0;
+                string why = "";
+                try
+                {
+                    got = Migrate.Scan();
+                    Migrate.Tally(got, out mv, out sk, out by);
+                }
+                catch (Exception ex) { why = ex.Message; }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate()
+                    {
+                        plan = got;
+                        planMovable = mv;
+                        planSkipped = sk;
+                        planBytes = by;
+                        ShowPlanState(why);
+                        shot.Invalidate();
+                    });
+                }
+                catch { }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        void ShowPlanState(string why)
+        {
+            if (why.Length > 0)
+            {
+                lblState.ForeColor = Theme.Warn;
+                lblState.Text = Lang.S("清点订阅失败：") + why;
+                btnAct.Enabled = false;
+                return;
+            }
+            if (!Core.TestGame(Core.Cfg.GameRoot))
+            {
+                lblState.ForeColor = Theme.Warn;
+                lblState.Text = Lang.S("游戏目录还没设好，这步做不了。先去 设置 → 目录与来源 选一次，选好之后在设置里点「再看一遍」回来接着做。");
+                btnAct.Enabled = false;
+                return;
+            }
+            if (plan == null || plan.Count == 0)
+            {
+                lblState.ForeColor = Theme.Ink3;
+                lblState.Text = Lang.S("这台电脑没有 Steam 订阅（或游戏不是 Steam 版），这一步不用做，直接下一步。");
+                btnAct.Enabled = false;
+                return;
+            }
+            if (planMovable == 0)
+            {
+                lblState.ForeColor = Theme.Ok;
+                lblState.Text = Lang.S("订阅里的文件都已经在 addons 了，没有要搬的。");
+                btnAct.Enabled = false;
+                return;
+            }
+            btnAct.Enabled = true;
+            lblState.ForeColor = Theme.Ink2;
+            lblState.Text = Lang.F("清点好了：能搬 {0} 个 vpk，共 {1}；{2} 个跳过（重名或已搬过）。",
+                planMovable, Core.Human(planBytes), planSkipped);
+        }
+
+        void ActClicked()
+        {
+            if (busy) return;
+            if (step == 1) StartMove();
+            else if (step == 2) SaveKey();
+            // 第 4 屏没有按钮：两张卡本身就是入口，点了直接开详情页
+        }
+
+        void StartMove()
+        {
+            if (plan == null || planMovable == 0)
+            {
+                lblState.ForeColor = Theme.Warn;
+                lblState.Text = Lang.S("没有可搬的文件。");
+                return;
+            }
+            string addons = Migrate.AddonsDir();
+            string msg =
+                Lang.F("即将把 {0} 个 vpk（共 {1}）搬进：", planMovable, Core.Human(planBytes)) + "\r\n\r\n"
+                + addons + "\r\n\r\n"
+                + Lang.S("· 副本落盘、核对大小之后，订阅里的原件会被删掉（剪切）") + "\r\n"
+                + Lang.S("· 搬完请去 Steam 取消《求生之路 2》的所有订阅，否则 Steam 会再下一份") + "\r\n"
+                + Lang.S("· addons 里已有同名、或之前搬过的，自动跳过") + "\r\n\r\n"
+                + Lang.S("现在开始？");
+            if (MessageBox.Show(this, msg, Lang.S("把订阅搬进 addons"), MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            SetButtons(true);
+            lblState.ForeColor = Theme.Ink2;
+            lblState.Text = Lang.S("正在搬…");
+
+            Thread th = new Thread(delegate()
+            {
+                Migrate.Result res = null;
+                string why = "";
+                try
+                {
+                    res = Migrate.Run(plan, delegate(int done, int total, string name)
+                    {
+                        try
+                        {
+                            BeginInvoke((MethodInvoker)delegate()
+                            {
+                                lblState.Text = Lang.F("正在搬 {0}/{1}：{2}", done, total, name);
+                            });
+                        }
+                        catch { }
+                    });
+                }
+                catch (Exception ex) { why = ex.Message; }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate()
+                    {
+                        SetButtons(false);
+                        if (res == null)
+                        {
+                            lblState.ForeColor = Theme.Warn;
+                            lblState.Text = Lang.S("搬家失败：") + why;
+                            return;
+                        }
+                        lblState.ForeColor = res.Failed > 0 ? Theme.Warn : Theme.Ok;
+                        lblState.Text = Lang.F("搬好 {0} 个 · 跳过 {1} 个 · 失败 {2} 个，共 {3}。",
+                            res.Moved, res.Skipped, res.Failed, Core.Human(res.Bytes))
+                            + "\r\n" + Lang.S("下一步：Steam → 库 → 订阅，全部取消，不然会下回来两份。");
+                        btnAct.Enabled = false;
+                        try { Core.Log("INFO", "引导搬家: " + string.Join(" / ", res.Lines.ToArray())); }
+                        catch { }
+                        // 搬完让主界面重扫一次，树里立刻能看到这批 MOD
+                        if (owner != null && !owner.IsDisposed)
+                        {
+                            try { owner.RescanMods(null); }
+                            catch { }
+                        }
+                    });
+                }
+                catch { }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        // ---------------------------------------------------------- 第 3 屏：key
+
+        void SaveKey()
+        {
+            if (Workshop.HasApiKey && txtKey.Visible == false)
+            {
+                // 已经有 key，点「换一个」→ 显示输入框
+                txtKey.Visible = true;
+                btnKeyHelp.Visible = true;
+                lblKeyState.ForeColor = Theme.Ink3;
+                lblKeyState.Text =
+                    Lang.S("把 32 位 key 粘进上面的框，点「保存 key」；没有就点右边的「怎么拿 key」。") + "\r\n" +
+                    Lang.S("只写进这台电脑的配置文件，不上传。");
+                btnAct.Text = Lang.S("保存 key");
+                txtKey.Focus();
+                return;
+            }
+            string key = txtKey.Text == null ? "" : txtKey.Text.Trim();
+            if (key.Length < 20)
+            {
+                lblKeyState.ForeColor = Theme.Warn;
+                lblKeyState.Text = Lang.S("这串太短了，key 是 32 位，多半没复制全。");
+                return;
+            }
+            SetButtons(true);
+            lblKeyState.ForeColor = Theme.Ink3;
+            lblKeyState.Text = Lang.S("正在测这个 key…");
+
+            Thread th = new Thread(delegate()
+            {
+                string why = "";
+                try { why = Workshop.TestApiKey(key); }
+                catch (Exception ex) { why = ex.Message; }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate()
+                    {
+                        SetButtons(false);
+                        if (why.Length == 0)
+                        {
+                            try
+                            {
+                                Core.Cfg.WsApiKey = key;
+                                Core.SaveConfig();
+                            }
+                            catch { }
+                            lblKeyState.ForeColor = Theme.Ok;
+                            lblKeyState.Text = Lang.S("能用，已经存进这台电脑的配置。搜索现在走官方接口。");
+                            btnAct.Enabled = false;
+                            txtKey.Visible = false;
+                        }
+                        else
+                        {
+                            lblKeyState.ForeColor = Theme.Warn;
+                            lblKeyState.Text = why;
+                        }
+                    });
+                }
+                catch { }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        // ---------------------------------------------------------- 第 4 屏：测试图
+
+        void LoadCovers()
+        {
+            if (coversTried) return;
+            coversTried = true;
+            Thread th = new Thread(delegate()
+            {
+                try
+                {
+                    List<string> ids = new List<string>();
+                    foreach (string s in TestIds) ids.Add(s);
+                    List<WsItem> items = Workshop.Fetch(ids);
+                    foreach (WsItem it in items)
+                    {
+                        if (it == null) continue;
+                        if (it.Id == TestIds[0])
+                        {
+                            coverNameA = it.Title;
+                            coverSizeA = it.Size;
+                            coverA = LoadOne(it);
+                            itemA = it;
+                        }
+                        else if (it.Id == TestIds[1])
+                        {
+                            coverNameB = it.Title;
+                            coverSizeB = it.Size;
+                            coverB = LoadOne(it);
+                            itemB = it;
+                        }
+                    }
+                }
+                catch { }
+                try { BeginInvoke((MethodInvoker)delegate() { shot.Invalidate(); }); }
+                catch { }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        static Image LoadOne(WsItem it)
+        {
+            try
+            {
+                if (it.Preview == null || it.Preview.Length == 0) return null;
+                bool anim = false;
+                return WsThumb.LoadShot(it.Preview, it.Id, 320, 320, false, out anim);
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// 第 4 屏两张卡的可点范围。卡片上沿比绘制时高一点，名字和体积也算进去，
+        /// 免得用户点在字上没反应。
+        /// </summary>
+        Rectangle TestCard(int which)
+        {
+            int cw = (shot.ClientSize.Width - 24 - 24 - 16) / 2;
+            int x = which == 0 ? 24 : 24 + cw + 16;
+            return new Rectangle(x, 22, cw, 196);
+        }
+
+        void ShotMove(object s, MouseEventArgs e)
+        {
+            bool hot = step == Steps - 1
+                && (TestCard(0).Contains(e.Location) || TestCard(1).Contains(e.Location));
+            shot.Cursor = hot ? Cursors.Hand : Cursors.Default;
+        }
+
+        void ShotClick(object s, MouseEventArgs e)
+        {
+            if (step != Steps - 1) return;
+            WsItem pick = null;
+            if (TestCard(0).Contains(e.Location)) pick = itemA;
+            else if (TestCard(1).Contains(e.Location)) pick = itemB;
+            if (pick == null || owner == null || owner.IsDisposed) return;
+            try { owner.OpenDetailWindow(pick); }
+            catch (Exception ex)
+            {
+                lblState.ForeColor = Theme.Warn;
+                lblState.Text = Lang.S("详情页没打开：") + ex.Message;
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try { if (coverA != null) coverA.Dispose(); } catch { }
+                try { if (coverB != null) coverB.Dispose(); } catch { }
+                coverA = null;
+                coverB = null;
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

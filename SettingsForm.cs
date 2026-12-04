@@ -259,6 +259,9 @@ namespace Installer
         }
 
         /// <summary>翻页：只切可见性，各页的控件都还活着（开关状态、输入框里的字不丢）。</summary>
+        /// <summary>自检用：语言自检要逐页截图，别让测试代码去摸私有页签。</summary>
+        internal void ShowPageForTest(int i) { ShowPage(i); }
+
         private void ShowPage(int i)
         {
             if (pages == null || pages.Length == 0) return;
@@ -719,6 +722,14 @@ namespace Installer
             RowNote(s, Lang.F("版本 {0} · 源码、更新日志、问题反馈都在这个仓库", AppUpdate.Current), 16, 152, 520);
 
             LoadAuthorCard();
+
+            // 新手引导入口（2026-12-04）：引导是独立窗口，这里只负责叫它一声，
+            // 讲什么、怎么翻页都在 Guide.cs 里，改引导不用动设置窗口。
+            Card gd = AddGroup(Lang.S("新手引导"), 206, 76);   // 作者卡 18..194，留 12 间距，别压上去
+            RowTitle(gd, Lang.S("怎么玩 MOD"), 16, 8, 300);
+            RowNote(gd, Lang.S("4 件事：为什么用本工具 / 搬订阅 / 填 key / 两张测试图"), 16, 28, 430);
+            FlatButton bgd = SoftButton(gd, "再看一遍", 460, 16, 104, 30);
+            bgd.Click += delegate { using (GuideForm g1 = new GuideForm(owner)) g1.ShowDialog(this); };
         }
 
         /// <summary>先吃本地缓存（秒出），再后台刷一遍接口；一路失败就停在兜底名和底色块上。</summary>

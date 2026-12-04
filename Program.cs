@@ -122,6 +122,8 @@ namespace Installer
             bool noDpi = false;
             string vpkFile = null;
             bool stateShot = false;      // --statesshot：造「缺件 / 有更新 / 配套」样本并验收（全程沙箱，不写配置）
+            bool guideSelf = false;      // --guideself：新手引导 5 屏构造 + 逐屏截图
+            bool migrateSelf = false;    // --migrateself：订阅搬家沙箱自检（不碰真游戏目录）
             string stateSrc = null;      // --statesshot=目录：样本 vpk 从哪儿取；不给就从库里挑最小的几个
 
 
@@ -200,6 +202,8 @@ namespace Installer
                 else if (string.Equals(a, "--importself", StringComparison.OrdinalIgnoreCase)) importSelf = true;
                 else if (string.Equals(a, "--excluself", StringComparison.OrdinalIgnoreCase)) exclSelf = true;
                 else if (string.Equals(a, "--imgself", StringComparison.OrdinalIgnoreCase)) imgSelf = true;
+                else if (string.Equals(a, "--guideself", StringComparison.OrdinalIgnoreCase)) { guideSelf = true; uiTest = true; }
+                else if (string.Equals(a, "--migrateself", StringComparison.OrdinalIgnoreCase)) { migrateSelf = true; uiTest = true; }
                 else if (a.StartsWith("--vpk=", StringComparison.OrdinalIgnoreCase)) vpkFile = a.Substring(6).Trim('"');
 
                 else if (a.StartsWith("--game=", StringComparison.OrdinalIgnoreCase)) gameRoot = a.Substring(7).Trim('"');
@@ -301,7 +305,8 @@ namespace Installer
                             || addonSelf || safeSelf || dumpId || dumpTree || ovDump || recogSelf || plugSelf || plugTry != null || vpkCheck != null || updCheck || reqCheck != null || wsProbe != null
                             || dumpIdTo != null || idCheckTo != null
                             || mapShot || mapSelf || scanRace || layoutSelf || imgSelf || wsSelf || wsNet != null || wsSearch != null
-                            || stateShot;
+                            || stateShot || guideSelf || migrateSelf
+                            || langSelf || gallerySelf || uiGallery || galDetailId != null || uiFilter != null || uiDeep != null;
 
             // 单实例只约束界面模式：已经开着就把那个窗口叫到前面来。
             // 用 Core.SelfTesting 判，不再手写参数清单 —— 以前漏了 --workshopself / --layoutself /
@@ -946,6 +951,19 @@ namespace Installer
                     if (langSelf) { f.LangSelf(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (galDetailId != null) { int badg2 = f.GalleryDetailShot(galDetailId); System.Windows.Forms.Application.DoEvents(); return badg2 == 0 ? 0 : 1; }
             if (gallerySelf) { int badg = f.GallerySelf(); System.Windows.Forms.Application.DoEvents(); return badg == 0 ? 0 : 1; }
+                    // 2026-12-04 新手引导：窗口与搬家各自独立成文件（Guide.cs / Migrate.cs）
+                    if (guideSelf)
+                    {
+                        int badgd = Guide.SelfTest();
+                        System.Windows.Forms.Application.DoEvents();
+                        return badgd == 0 ? 0 : 1;
+                    }
+                    if (migrateSelf)
+                    {
+                        int badmg = Migrate.SelfTest();
+                        System.Windows.Forms.Application.DoEvents();
+                        return badmg == 0 ? 0 : 1;
+                    }
                     if (uiGallery) { f.GalleryShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (uiFilter != null) { f.UiTestFilter(uiFilter); System.Windows.Forms.Application.DoEvents(); }
                     if (uiDeep != null) { f.UiTestFilter(uiDeep); System.Windows.Forms.Application.DoEvents(); f.UiTestDeep(); System.Windows.Forms.Application.DoEvents(); }
@@ -973,6 +991,7 @@ namespace Installer
                 again = false;
                 using (MainForm f = new MainForm(gameRoot))
                 {
+                    Guide.AttachFirstRun(f);
                     Application.Run(f);
                     again = f.LangRestartRequested;
                 }
