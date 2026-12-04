@@ -450,7 +450,7 @@ namespace Installer
                     lblTitle.Text = Lang.S("先下两张测试图，验证 MOD 真的生效");
                     lblStep.Text = Lang.F("第 {0} 件事 · 共 {1} 件", 4, Steps);
                     lblState.ForeColor = Theme.Ink3;
-                    lblState.Text = Lang.S("点下面任意一张卡，直接看它的工坊详情页；订阅后回本工具「我的下载」拿文件。");
+                    lblState.Text = Lang.S("点卡片下面的「去工坊下载」，进去订阅、下载；回来在「我的下载」里就能看到文件。");
                     lblState.Visible = true;
                     LoadCovers();
                     break;
@@ -793,6 +793,18 @@ namespace Installer
             Txt(g, coverSizeB > 0 ? Core.Human(coverSizeB) : Lang.S("综合测试区 · 全武器 / 刷怪"),
                 Theme.UISmall, Theme.Ink3, 24 + cw + 16, y + ch + 30);
 
+            // 只有一圈边框不够：卡下面挂一颗实心按钮，一眼看出「点了会去下载」。
+            DrawTestBtn(g, new Rectangle(24, y + ch + 52, cw, 28), hotA);
+            DrawTestBtn(g, new Rectangle(24 + cw + 16, y + ch + 52, cw, 28), hotB);
+        }
+
+        void DrawTestBtn(Graphics g, Rectangle r, bool hot)
+        {
+            RR(g, r, 6, hot ? Theme.AccentHover : Theme.Accent, Color.Empty);
+            string s = Lang.S("去工坊下载");
+            SizeF sz = g.MeasureString(s, Theme.UI);
+            Txt(g, s, Theme.UI, Color.White,
+                r.X + (int)((r.Width - sz.Width) / 2), r.Y + (int)((r.Height - sz.Height) / 2));
         }
 
 
@@ -1118,7 +1130,7 @@ namespace Installer
         {
             int cw = (shot.ClientSize.Width - 24 - 24 - 16) / 2;
             int x = which == 0 ? 24 : 24 + cw + 16;
-            return new Rectangle(x, 58, cw, 196);
+            return new Rectangle(x, 58, cw, 240);
         }
 
         void ShotMove(object s, MouseEventArgs e)
