@@ -253,7 +253,7 @@ namespace Installer
             Controls.Add(txtKey);
 
             lblKeyState = new Label();
-            lblKeyState.SetBounds(408, 408, W - 408 - Pad, 76);
+            lblKeyState.SetBounds(408, 412, W - 408 - Pad, 52);
             lblKeyState.Font = Theme.UISmall;
             Theme.Dress(lblKeyState);
             lblKeyState.AutoSize = false;
@@ -427,9 +427,7 @@ namespace Installer
                     else
                     {
                         lblKeyState.ForeColor = Theme.Ink3;
-                        lblKeyState.Text =
-                            Lang.S("把 32 位 key 粘进上面的框，点「保存 key」；没有就点右边的「怎么拿 key」。") + "\r\n" +
-                            Lang.S("只写进这台电脑的配置文件，不上传。");
+                        lblKeyState.Text = Lang.S("把 32 位 key 粘进上面的框，点「保存 key」。");
                     }
                     break;
                 default:
@@ -501,8 +499,7 @@ namespace Installer
                     return new string[]
                     {
                         Lang.S("工坊搜索走 Steam 官方接口：填了 key 一页 1 秒内；不填走网页，一页十几秒。"),
-                        Lang.S("key 只写进这台电脑的配置文件，不会上传到任何地方。"),
-                        Lang.S("不知道去哪拿：点下面的「怎么拿 key」，跟着走三步，走进 Steam 官方页面。")
+                        Lang.S("key 只写进这台电脑的配置文件，不会上传到任何地方。")
                     };
                 default:
                     return new string[]
@@ -679,8 +676,6 @@ namespace Installer
             Txt(g, Lang.S("直接读"), Theme.UISmall, Theme.Ink3, 24, 220);
             RR(g, new Rectangle(76, 220, 62, 10), 5, Theme.Ok, Color.Empty);
             Txt(g, Lang.S("2 秒"), Theme.UISmall, Theme.Ok, 146, 216);
-
-            Txt(g, Lang.S("内置优选 IP，下载不用自己找节点"), Theme.UISmall, Theme.Ink3, 24, 276);
         }
 
         /// <summary>第 2 屏：两个文件夹 + 箭头 + 文件名变化，附「取消订阅」提醒。</summary>
@@ -700,11 +695,9 @@ namespace Installer
 
             Arrow(g, 20 + fw + 6, y + fh / 2, all.Width - 20 - fw - 8, y + fh / 2, Theme.Accent);
 
-            Txt(g, Lang.S("工坊 ID 记下来 → 封面 / 详情 / 查更新都还在"), Theme.UISmall, Theme.Ink3, 20, 164);
             Txt(g, Lang.S("搬完必须做："), Theme.UIBold, Theme.Warn, 20, 202);
             Txt(g, Lang.S("Steam → 库 → 订阅，全部取消"), Theme.UISmall, Theme.Ink2, 20, 226);
             Txt(g, Lang.S("不取消：Steam 再下一份，游戏里两个同样的 MOD"), Theme.UISmall, Theme.Ink3, 20, 250);
-            Txt(g, Lang.S("重名 / 搬过的自动跳过"), Theme.UISmall, Theme.Ink3, 20, 296);
         }
 
         /// <summary>第 3 屏：一根钥匙 + 两条速度对比。</summary>
@@ -727,22 +720,18 @@ namespace Installer
             Txt(g, Lang.S("没 key"), Theme.UISmall, Theme.Ink3, 24, 220);
             RR(g, new Rectangle(82, 220, 96, 10), 5, Theme.Warn, Color.Empty);
             Txt(g, Lang.S("十几秒"), Theme.UISmall, Theme.Warn, 186, 216);
-
-            Txt(g, Lang.S("只写进本机配置文件"), Theme.UISmall, Theme.Ink3, 24, 276);
         }
 
         /// <summary>第 4 屏：两张真实封面（联网取，取不到画占位）。</summary>
         void DrawTestShot(Graphics g, Rectangle all)
         {
             int cw = (all.Width - 24 - 24 - 16) / 2;
-            int ch = 150, y = 26;
+            int ch = 150, y = 62;
             Rectangle r1 = new Rectangle(24, y, cw, ch);
             Rectangle r2 = new Rectangle(24 + cw + 16, y, cw, ch);
 
             DrawCover(g, r1, coverA, "A");
             DrawCover(g, r2, coverB, "B");
-            if (coverA != null) DrawTap(g, r1);
-            if (coverB != null) DrawTap(g, r2);
 
             Txt(g, Fit(g, string.IsNullOrEmpty(coverNameA) ? "Whitaker's Gun Range" : coverNameA, Theme.UISmall, cw - 4),
                 Theme.UISmall, Theme.Ink, 24, y + ch + 10);
@@ -754,23 +743,8 @@ namespace Installer
             Txt(g, coverSizeB > 0 ? Core.Human(coverSizeB) : Lang.S("综合测试区 · 全武器 / 刷怪"),
                 Theme.UISmall, Theme.Ink3, 24 + cw + 16, y + ch + 30);
 
-            Txt(g, Lang.S("装上后进这两张图，看 MOD 有没有生效"),
-                Theme.UISmall, Theme.Ink3, 24, 258);
-            Txt(g, Lang.S("点任意一张卡，直接看它的工坊详情页"),
-                Theme.UISmall, Theme.Accent, 24, 282);
-            if (coverA == null && coverB == null)
-                Txt(g, Lang.S("封面正在下载…（没网就只显示名字）"), Theme.UISmall, Theme.Ink3, 24, 306);
         }
 
-        /// <summary>卡右下角的「看详情」小标签 —— 只靠手型光标，用户不知道图能点。</summary>
-        static void DrawTap(Graphics g, Rectangle r)
-        {
-            string s = Lang.S("看详情");
-            SizeF sz = g.MeasureString(s, Theme.UISmall);
-            Rectangle b = new Rectangle(r.Right - (int)sz.Width - 18, r.Bottom - 28, (int)sz.Width + 12, 20);
-            using (Brush bg = new SolidBrush(Color.FromArgb(170, 20, 22, 26))) g.FillRectangle(bg, b);
-            Txt(g, s, Theme.UISmall, Color.White, b.X + 6, b.Y + 2);
-        }
 
         void DrawCover(Graphics g, Rectangle r, Image img, string tag)
         {
@@ -970,9 +944,7 @@ namespace Installer
                 txtKey.Visible = true;
                 btnKeyHelp.Visible = true;
                 lblKeyState.ForeColor = Theme.Ink3;
-                lblKeyState.Text =
-                    Lang.S("把 32 位 key 粘进上面的框，点「保存 key」；没有就点右边的「怎么拿 key」。") + "\r\n" +
-                    Lang.S("只写进这台电脑的配置文件，不上传。");
+                lblKeyState.Text = Lang.S("把 32 位 key 粘进上面的框，点「保存 key」。");
                 btnAct.Text = Lang.S("保存 key");
                 txtKey.Focus();
                 return;
@@ -1083,7 +1055,7 @@ namespace Installer
         {
             int cw = (shot.ClientSize.Width - 24 - 24 - 16) / 2;
             int x = which == 0 ? 24 : 24 + cw + 16;
-            return new Rectangle(x, 22, cw, 196);
+            return new Rectangle(x, 58, cw, 196);
         }
 
         void ShotMove(object s, MouseEventArgs e)
