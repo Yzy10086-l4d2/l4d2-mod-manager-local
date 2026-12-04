@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -118,6 +121,8 @@ namespace Installer
             bool imgSelf = false;
             bool noDpi = false;
             string vpkFile = null;
+            bool stateShot = false;      // --statesshot：造「缺件 / 有更新 / 配套」样本并验收（全程沙箱，不写配置）
+            string stateSrc = null;      // --statesshot=目录：样本 vpk 从哪儿取；不给就从库里挑最小的几个
 
 
             for (int i = 0; i < args.Length; i++)
@@ -198,6 +203,8 @@ namespace Installer
                 else if (a.StartsWith("--vpk=", StringComparison.OrdinalIgnoreCase)) vpkFile = a.Substring(6).Trim('"');
 
                 else if (a.StartsWith("--game=", StringComparison.OrdinalIgnoreCase)) gameRoot = a.Substring(7).Trim('"');
+                else if (a.StartsWith("--statesshot=", StringComparison.OrdinalIgnoreCase)) { stateShot = true; uiTest = true; stateSrc = a.Substring(13).Trim('"'); }
+                else if (string.Equals(a, "--statesshot", StringComparison.OrdinalIgnoreCase)) { stateShot = true; uiTest = true; }
             }
 
             // 自检全程不许写配置：以前 --addonself 把 Mode 改成本地模式后没写回去，
@@ -293,7 +300,8 @@ namespace Installer
             Core.SelfTesting = selfTest || uiTest || copyTest || launchSelf || dupSelf || uiBases
                             || addonSelf || safeSelf || dumpId || dumpTree || ovDump || recogSelf || plugSelf || plugTry != null || vpkCheck != null || updCheck || reqCheck != null || wsProbe != null
                             || dumpIdTo != null || idCheckTo != null
-                            || mapShot || mapSelf || scanRace || layoutSelf || imgSelf || wsSelf || wsNet != null || wsSearch != null;
+                            || mapShot || mapSelf || scanRace || layoutSelf || imgSelf || wsSelf || wsNet != null || wsSearch != null
+                            || stateShot;
 
             // 单实例只约束界面模式：已经开着就把那个窗口叫到前面来。
             // 用 Core.SelfTesting 判，不再手写参数清单 —— 以前漏了 --workshopself / --layoutself /
@@ -320,6 +328,13 @@ namespace Installer
             // --nodpi 或配置里 DpiAware=0 时完全跳过，界面行为和以前一模一样。
             Dpi.Init(!noDpi && Core.Cfg.DpiAware);
             if (Dpi.Scaled) Core.Log("INFO", "界面缩放：" + (int)Math.Round(Dpi.Factor * 100) + "%（按设计值等比放大，不再是模糊拉伸）");
+            // --statesshot：先把沙箱造好，再让界面去扫它。配置一个字都不写（Core.SelfTesting 已经关掉 SaveConfig），
+            // 只临时改内存里的 GameRoot / Mode，进程退出时把 idmap 与 deps 原样放回。
+            if (stateShot)
+            {
+                int prep = PrepareStatesSample(stateSrc);
+                if (prep != 0) return prep;
+            }
             // 诊断用：临时覆盖外观，不写回配置
             if (!string.IsNullOrEmpty(themeOverride)) Theme.SetMode(Theme.Parse(themeOverride));
             // 诊断用：临时覆盖工作模式，不写回配置
@@ -874,6 +889,12 @@ namespace Installer
                     if (loadShot) { f.LoadingShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (downsShot) { f.DownsShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (mainShot) { f.MainShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
+                    if (stateShot)
+                    {
+                        int bads = f.StateShot();
+                        System.Windows.Forms.Application.DoEvents();
+                        return bads == 0 ? 0 : 1;
+                    }
                     if (scanRace) { f.ScanRaceTest(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (mapSelf)
                     {
@@ -962,6 +983,134 @@ namespace Installer
                 }
             } while (again);
             return 0;
+        }
+
+        // ---------------- --statesshot：缺件 / 有更新 / 配套 三类状态的一次性样本 ----------------
+        // 这套样本以前是手工脚本造的：先摆一个假游戏目录，再往两处记录文件里追加行。
+        // 放到程序里是为了以后每次动到 WsState / 归组 / 状态行，都能一条命令复验，不用再靠人眼碰运气。
+        // 三条红线照旧：只写 C:\temp 下的沙箱；不改配置（Core.SelfTesting 已关掉 SaveConfig）；
+        // 两处记录文件先备份，进程退出时原样还回去。
+        static byte[] statesIdmapBak;
+        static byte[] statesDepsBak;
+        static bool statesBakTaken;
+        static string statesSampleRoot = @"C:\temp\statesshot";
+
+        /// <summary>造沙箱。返回 0 = 成功（此时界面可以直接扫），非 0 = 退出码。</summary>
+        static int PrepareStatesSample(string srcDir)
+        {
+            try
+            {
+                string root = statesSampleRoot;
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+                string game = Path.Combine(root, "steam\\steamapps\\common\\Left 4 Dead 2");
+                string addons = Path.Combine(game, "left4dead2\\addons");
+                string ws = Path.Combine(root, "steam\\steamapps\\workshop\\content\\550");
+                Directory.CreateDirectory(addons);
+                Directory.CreateDirectory(ws);
+                File.WriteAllBytes(Path.Combine(game, "left4dead2.exe"), new byte[0]);
+                File.WriteAllText(Path.Combine(addons, "addonlist.txt"), "\"AddonList\"\r\n{\r\n}\r\n", new UTF8Encoding(false));
+
+                // 样本 vpk：不给目录就从库里挑体积最小的几个（越小的复制越快，内容无所谓）
+                List<string> pool = new List<string>();
+                string from = srcDir;
+                if (string.IsNullOrEmpty(from)) from = Core.ModRoot;
+                if (!string.IsNullOrEmpty(from) && Directory.Exists(from))
+                {
+                    try
+                    {
+                        foreach (string f in Directory.GetFiles(from, "*.vpk", SearchOption.AllDirectories))
+                        {
+                            string nm = Path.GetFileName(f).ToLowerInvariant();
+                            if (nm.StartsWith("pak", StringComparison.Ordinal) || nm.StartsWith("dlc", StringComparison.Ordinal)) continue;
+                            pool.Add(f);
+                            if (pool.Count >= 400) break;
+                        }
+                    }
+                    catch (Exception exw) { Core.Log("WARN", "statesshot 找样本 vpk 时出错: " + exw.Message); }
+                }
+                if (pool.Count < 4)
+                {
+                    Core.Log("FAIL", "statesshot 样本 vpk 不够 4 个（找到 " + pool.Count + " 个，来源 " + from + "）");
+                    return 2;
+                }
+                pool.Sort(delegate(string a, string b)
+                {
+                    long la = 0, lb = 0;
+                    try { la = new FileInfo(a).Length; } catch { }
+                    try { lb = new FileInfo(b).Length; } catch { }
+                    int c = la.CompareTo(lb);
+                    return c != 0 ? c : string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+                });
+
+                string[] ids = new string[] { "990001001", "990001002", "990001003", "990001004" };
+                int[] used = new int[4];
+                for (int i = 0; i < 4; i++)
+                {
+                    string id = ids[i];
+                    string dir = Path.Combine(ws, id);
+                    Directory.CreateDirectory(dir);
+                    string dest = Path.Combine(dir, id + ".vpk");
+                    File.Copy(pool[i], dest, true);
+                    if (i == 0)
+                    {
+                        // 第一个切到 45%：结构表指向的文件尾没了，Vpk.VerifyComplete 必然判缺件
+                        byte[] all = File.ReadAllBytes(dest);
+                        int keep = (int)(all.Length * 0.45);
+                        byte[] cut = new byte[keep];
+                        Array.Copy(all, cut, keep);
+                        File.WriteAllBytes(dest, cut);
+                    }
+                    used[i] = (int)new FileInfo(dest).Length;
+                }
+
+                // 记录文件：先备份，再追加四行 idmap + 一行配套（001 缺件、002 有更新、004 配套于 002）
+                string idmap = Path.Combine(Core.LogDir, "workshop-idmap.txt");
+                string deps = Path.Combine(Core.LogDir, "workshop-deps.tsv");
+                if (!statesBakTaken)
+                {
+                    statesIdmapBak = File.Exists(idmap) ? File.ReadAllBytes(idmap) : null;
+                    statesDepsBak = File.Exists(deps) ? File.ReadAllBytes(deps) : null;
+                    statesBakTaken = true;
+                    AppDomain.CurrentDomain.ProcessExit += delegate { RestoreStatesSample(); };
+                }
+                StringBuilder sb = new StringBuilder();
+                sb.Append(ids[0] + "|" + ids[0] + ".vpk|1700000000|" + used[0] + "|1700000000|0\r\n");
+                sb.Append(ids[1] + "|" + ids[1] + ".vpk|1700000000|" + used[1] + "|1800000000|0\r\n");
+                sb.Append(ids[2] + "|" + ids[2] + ".vpk|1700000000|" + used[2] + "|1700000000|0\r\n");
+                sb.Append(ids[3] + "|" + ids[3] + ".vpk|1700000000|" + used[3] + "|1700000000|0\r\n");
+                File.AppendAllText(idmap, sb.ToString(), Encoding.UTF8);
+                File.AppendAllText(deps, ids[3] + "\t" + ids[1] + "\t配套测试包\tD\n", new UTF8Encoding(false));
+
+                Core.ModeLock = Core.Cfg.Mode;          // 诊断参数不落盘（这里本来就不存，留着防以后有人打开保存）
+                Core.Cfg.Mode = "local";
+                Core.Cfg.GameRoot = game;
+                Core.Log("INFO", "STATESSHOT 沙箱: " + game + "（样本来自 " + from + "，体积 " + used[0] + "/" + used[1] + "/" + used[2] + "/" + used[3] + "）");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Core.Log("FAIL", "STATESSHOT 造沙箱失败: " + ex.Message);
+                return 3;
+            }
+        }
+
+        /// <summary>把两处记录文件还回原样（没有的就删掉）。重复调用无副作用。</summary>
+        static void RestoreStatesSample()
+        {
+            if (!statesBakTaken) return;
+            statesBakTaken = false;
+            try
+            {
+                string idmap = Path.Combine(Core.LogDir, "workshop-idmap.txt");
+                string deps = Path.Combine(Core.LogDir, "workshop-deps.tsv");
+                if (statesIdmapBak == null) { if (File.Exists(idmap)) File.Delete(idmap); }
+                else File.WriteAllBytes(idmap, statesIdmapBak);
+                if (statesDepsBak == null) { if (File.Exists(deps)) File.Delete(deps); }
+                else File.WriteAllBytes(deps, statesDepsBak);
+                Core.Log("INFO", "STATESSHOT 记录文件已还原");
+            }
+            catch (Exception ex) { Core.Log("WARN", "STATESSHOT 还原记录失败: " + ex.Message); }
+            try { if (Directory.Exists(statesSampleRoot)) Directory.Delete(statesSampleRoot, true); } catch { }
         }
     }
 }

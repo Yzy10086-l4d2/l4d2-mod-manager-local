@@ -2271,6 +2271,101 @@ namespace Installer
             Core.Log("INFO", "MAIN 截图完成");
         }
 
+        /// <summary>
+        /// 自检（--statesshot）：缺件 / 有更新 / 配套 三类状态的真机复核。
+        /// 样本由 Program.PrepareStatesSample 造在 C:\temp\statesshot，界面扫的就是那个假游戏目录。
+        /// 断言只看数量与文案有没有出来，不认具体 MOD 名字 —— 样本是从库里随手挑的，换台机器内容就不同。
+        /// 返回不通过的条数（当退出码用）。
+        /// </summary>
+        internal int StateShot()
+        {
+            for (int i = 0; i < 200 && !Ready; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+            for (int i = 0; i < 8; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(80); }
+            int bad = 0;
+            int mods = 0, broken = 0, upd = 0, sets = 0, groups = 0, marked = 0;
+            string firstBad = "", firstUpd = "";
+            ModGroup badGroup = null, updGroup = null;
+            try
+            {
+                foreach (ModGroup g in Catalog.Groups)
+                {
+                    groups++;
+                    if (g.IsSet) sets++;
+                    if (g.Flag == "bad" && badGroup == null) { badGroup = g; firstBad = g.Name; }
+                    if (g.Flag == "upd" && updGroup == null) { updGroup = g; firstUpd = g.Name; }
+                    if (Catalog.MarkOf(g).Length > 0) marked++;
+                }
+                foreach (ModItem m in Core.ModList)
+                {
+                    if (m == null || string.IsNullOrEmpty(m.WorkshopId)) continue;
+                    mods++;
+                    WsState.Info st = WsState.Of(m.WorkshopId);
+                    if (st.State == WsState.Broken) broken++;
+                    else if (st.State == WsState.HasUpdate) upd++;
+                }
+            }
+            catch (Exception ex) { Core.Log("FAIL", "STATESSHOT 统计塌了: " + ex.Message); bad++; }
+
+            // 状态行：坏包 > 0 时必须是 Accent 色，并且确实有字（文案随语言变，这里只认颜色与非空）
+            bool statusHasText = lblStatus != null && lblStatus.Text.Length > 0;
+            bool statusAccent = lblStatus != null && lblStatus.ForeColor == Theme.Accent;
+
+            if (mods == 4) Core.Log("OK", "STATESSHOT 扫到 4 个订阅 vpk"); else { Core.Log("FAIL", "STATESSHOT 扫到 " + mods + " 个订阅 vpk（应为 4）"); bad++; }
+            if (groups == 3) Core.Log("OK", "STATESSHOT 归成 3 个 MOD（配套并进主 MOD）"); else { Core.Log("FAIL", "STATESSHOT 归成 " + groups + " 个 MOD（应为 3）"); bad++; }
+            if (sets == 1) Core.Log("OK", "STATESSHOT 组合装 1 个（部件挂主）"); else { Core.Log("FAIL", "STATESSHOT 组合装 " + sets + " 个（应为 1）"); bad++; }
+            if (broken == 1) Core.Log("OK", "STATESSHOT 缺件 1 个：" + firstBad); else { Core.Log("FAIL", "STATESSHOT 缺件 " + broken + " 个（应为 1）"); bad++; }
+            if (upd == 1) Core.Log("OK", "STATESSHOT 有更新 1 个：" + firstUpd); else { Core.Log("FAIL", "STATESSHOT 有更新 " + upd + " 个（应为 1）"); bad++; }
+            if (marked >= 2) Core.Log("OK", "STATESSHOT 列表标记行 " + marked + " 行"); else { Core.Log("FAIL", "STATESSHOT 列表标记行 " + marked + " 行（应 ≥2）"); bad++; }
+            if (statusHasText) Core.Log("OK", "STATESSHOT 状态行「" + lblStatus.Text + "」"); else { Core.Log("FAIL", "STATESSHOT 状态行是空的"); bad++; }
+            if (statusAccent) Core.Log("OK", "STATESSHOT 状态行用时 Accent 色（告警态）"); else { Core.Log("FAIL", "STATESSHOT 状态行没用 Accent 色"); bad++; }
+
+            // 两张真机图：先停在缺件那个位置，再挪到有更新那个位置
+            ShowTree();
+            Application.DoEvents();
+            string badSlot = SlotKeyOf(badGroup);
+            string updSlot = SlotKeyOf(updGroup);
+            if (badSlot != null)
+            {
+                treeView.SelectSlot(badSlot, true);
+                for (int i = 0; i < 4; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(60); }
+                Shot(this, "states-broken");
+            }
+            else Core.Log("WARN", "STATESSHOT 找不到缺件那一行在树上哪个位置");
+            if (updSlot != null && updSlot != badSlot)
+            {
+                treeView.SelectSlot(updSlot, true);
+                for (int i = 0; i < 4; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(60); }
+                Shot(this, "states-update");
+            }
+            else if (updSlot != null) Core.Log("INFO", "STATESSHOT 缺件与有更新在同一个位置，只留一张图");
+            else Core.Log("WARN", "STATESSHOT 找不到有更新那一行在树上哪个位置");
+
+            string rep = "mods=" + mods + " groups=" + groups + " sets=" + sets + " broken=" + broken + " upd=" + upd
+                + " marked=" + marked + " status=" + (statusHasText ? lblStatus.Text : "(空)")
+                + " bad=" + bad + " → " + (bad == 0 ? "PASS" : "FAIL");
+            try { File.WriteAllText(Path.Combine(Core.LogDir, "statesshot.txt"), rep + "\r\n", new UTF8Encoding(false)); }
+            catch { }
+            Core.Log(bad == 0 ? "OK" : "FAIL", "STATESSHOT " + rep);
+            return bad;
+        }
+
+        /// <summary>自检用：这个分组落在树上哪个槽位（找不到返回 null）。按主体部件的 Key 对，不按名字猜。</summary>
+        private string SlotKeyOf(ModGroup g)
+        {
+            if (g == null || g.Main == null || treeView == null) return null;
+            try
+            {
+                foreach (Slot s in treeView.Slots)
+                {
+                    if (s == null || s.Items == null) continue;
+                    foreach (ModGroup sg in s.Items)
+                        if (sg != null && sg.Main != null && string.Equals(sg.Main.Key, g.Main.Key, StringComparison.Ordinal)) return s.Key;
+                }
+            }
+            catch { }
+            return null;
+        }
+
         internal void LoadingShot()
         {
             for (int i = 0; i < 200 && !Ready; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }

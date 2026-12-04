@@ -1,5 +1,12 @@
 ﻿ 更新日志
 
+## 未发版（0.6.81 之后）
+
+- 新增 `--statesshot`：一条命令把「缺件 / 有更新 / 配套」三类样本造好并验收，全程在 `C:\temp\statesshot` 沙箱里。以前这三态要手工摆假游戏目录 + 手改两处记录文件，换台机器就复现不了。
+  - 造法：沙箱按 `steamapps\common\Left 4 Dead 2` + `steamapps\workshop\content\550\<id>` 摆 4 个订阅（样本 vpk 从库里挑体积最小的 4 个，第一个切到 45% 当缺件），再往 `workshop-idmap.txt` / `workshop-deps.tsv` 追加 4 行 + 1 行配套。
+  - 红线：不写配置（`Core.SelfTesting` 已关掉 `SaveConfig`，GameRoot/Mode 只改内存），两处记录文件先备份、进程退出时原样还回，沙箱目录用完即删。
+  - 断言 8 条：订阅 4 个 / 归成 3 个 MOD / 组合装 1 个 / 缺件 1 / 有更新 1 / 列表标记行 ≥2 / 状态行非空 / 状态行用 Accent 色；截图 `states-broken.png`（两类在同一位置时只留这一张），报告 `statesshot.txt`。
+  - `--statesshot=目录` 可指定样本来源，不指定就从 MOD 库里挑。
 ## v0.6.81
 
 设置页从「一列长卡片 + 滚动条」改成顶栏四页大选项卡，窗口按最高那页收口。
