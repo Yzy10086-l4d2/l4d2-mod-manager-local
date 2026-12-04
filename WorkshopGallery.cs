@@ -289,8 +289,14 @@ namespace Installer
         {
             int w = Math.Max(Dpi.S(200), Width);
             gap = Dpi.S(Theme.G);
-            int minW = Dpi.S(190);      // 210→190：同样宽度多挤一列（12-05 用户：一屏卡太少）
-            cols = Math.Max(1, (w + gap) / (minW + gap));
+            // 12-05：不再由「最小卡宽」反推列数（190 时 1475 的窗口挤出 5 列、每张只有 220 宽）。
+            // 桌面 3~4 列最优、5 列是上限，所以按宽度直接定：
+            //   ≥1560 → 5 列（卡宽 300 上下）；≥1120 → 4 列（1475 默认窗口 = 4 列、卡宽 350、一屏 4x3=12 张）；
+            //   ≥760 → 3 列（900 小窗口 = 3 列、卡宽 281）；再窄按 280 卡宽兜底，最少 1 列。
+            if (w >= Dpi.S(1560)) cols = 5;
+            else if (w >= Dpi.S(1120)) cols = 4;
+            else if (w >= Dpi.S(760)) cols = 3;
+            else cols = Math.Max(1, (w + gap) / (Dpi.S(280) + gap));
             cardW = (w - gap * (cols - 1)) / cols;
             imgH = cardW * 9 / 16;
             cardH = imgH + Dpi.S(8) + Dpi.S(40) + Dpi.S(18);
