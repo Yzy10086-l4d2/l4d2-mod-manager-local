@@ -198,6 +198,7 @@ namespace Installer
         // 现在 UI 侧自己盯：线程报完成号就收尾；超过 ScanTimeoutMs 还没报就判定卡住、强制复位。
         private int scanSeq;                 // 每开扫 +1
         private volatile int scanDoneSeq;    // 后台线程扫完写进来的完成号
+        private volatile int scanStartedSeq; // 后台线程真正开始扫时写的「已开始」号
         private int scanStartTick;
         private Action scanFinish;           // 扫完要在 UI 线程补做的刷新（null = 只复位）
         private System.Windows.Forms.Timer scanGuard;
@@ -244,6 +245,7 @@ namespace Installer
         {
             scanSeq++;
             scanDoneSeq = 0;
+            scanStartedSeq = 0;
             scanStartTick = Environment.TickCount;
             scanFinish = finish;
             if (scanGuard == null)
@@ -266,6 +268,18 @@ namespace Installer
             }
             int ms = Environment.TickCount - scanStartTick;
             if (ms < 0) ms = 0;
+            // 12-04 的真实现场：ScanMods 早就返回了（阶段=空），只是「报完成」那一步丢了。
+            // 扫库在跑的时候 Core.ScanInProgress=true，跑完自己会落回 false —— 看到它落回来就直接收尾，
+            // 不用等 45 秒，也不用让用户重开程序。
+            if (scanStartedSeq == scanSeq && ms >= 1000 && !Core.ScanInProgress)
+            {
+                // 扫库线程已经把 ScanMods 跑完（Core.ScanInProgress 落回 false）却没写完成号 —— 12-04 的真实现场。
+                // 这种不用等 45 秒：1 秒后确认一次就收尾，用户看到的是「闪一下就刷新」。
+                scanGuard.Stop();
+                Core.Log("WARN", "扫库看门狗：后台已扫完（Core.ScanInProgress=false）却没收到完成号，按完成收尾");
+                EndScanUi();
+                return;
+            }
             if (ms < ScanTimeoutMs) return;
             scanGuard.Stop();
             // 卡住时只收进度条，闸门（scanning）保持关闭：
@@ -339,6 +353,10 @@ namespace Installer
                         // 启动就该对齐一次：刚扫完库，把勾选按游戏里实际开着的来。
                         // 以前只在「一条勾选都没有」时才回填，改完没保存的情况会显示旧状态。
                         if (Core.Cfg.AutoSync) SeedChecksFromGame(true);
+                        // 12-04：下载完成后那条「自动启用 + 关同位置其它」如果没跑完，磁盘上就会留下同位置两套都开着。
+                        // 启动是最稳的一次收敛点：按磁盘事实把多出来的写 0，用户不用自己去树里找。
+                        int dup0 = CloseSlotDupes();
+                        if (dup0 > 0) Core.Log("OK", "启动收敛同位置多开 " + dup0 + " 处");
                         Core.Log("INFO", "启动计时: 填充列表 " + __sw2.ElapsedMilliseconds + " ms");
                         __sw2.Restart();
                         RefreshConflicts(false);          // 启动只做内存里的同名/同大小判断
@@ -2867,6 +2885,56 @@ namespace Installer
             });
         }
 
+        /// <summary>
+        /// 同位置多开自愈：扫库收尾（树已重建）后跑一次，同一个位置开着两套就只留一个。
+        /// 12-04 用户现场：下载完成后那条「自动启用 + 关掉同位置其它」没跑完，新 vpk 没写进 addonlist，
+        /// 游戏把它当默认开着，于是「一代连喷」两套一起生效。这里按磁盘事实收敛一次，幂等。
+        /// </summary>
+        private int CloseSlotDupes()
+        {
+            if (Core.SelfTesting) return 0;      // 自检一律不许动游戏目录（addonlist 是真文件）
+            if (Catalog.Groups == null || Catalog.Groups.Count == 0) return 0;
+            Dictionary<string, ModGroup> keep = new Dictionary<string, ModGroup>(StringComparer.OrdinalIgnoreCase);
+            int closed = 0;
+            foreach (ModGroup g in new List<ModGroup>(Catalog.Groups))
+            {
+                if (g == null) continue;
+                string cat = g.Cat ?? "";
+                if (cat == "地图" || cat == "喷漆" || cat == Catalog.CAT_PLATFORM) continue;   // 这类本来就是一堆
+                if (CountChecked(g) == 0) continue;
+                string slotName = SlotIndex.SlotNameOf(g);
+                if (string.IsNullOrEmpty(slotName)) continue;
+                ModGroup prev;
+                if (!keep.TryGetValue(slotName, out prev)) { keep[slotName] = g; continue; }
+                // 同一个位置两套都开着：留「文件更新」的那套（多半是刚下的），另一套写 0
+                ModGroup later = NewestMtime(g) >= NewestMtime(prev) ? g : prev;
+                ModGroup drop = later == g ? prev : g;
+                keep[slotName] = later;
+                try
+                {
+                    UncheckGroup(drop);
+                    closed++;
+                    Core.Log("INFO", "同位置多开：位置「" + slotName + "」关掉「" + (drop.Name ?? "") + "」，留「" + (later.Name ?? "") + "」");
+                }
+                catch (Exception ex) { Core.Log("WARN", "同位置多开收不住: " + ex.Message); }
+            }
+            if (closed > 0) { try { SaveChecks(); } catch { } }
+            return closed;
+        }
+
+        private static long NewestMtime(ModGroup g)
+        {
+            long t = 0;
+            if (g == null || g.Parts == null) return t;
+            foreach (ModItem p in g.Parts)
+            {
+                if (p == null || string.IsNullOrEmpty(p.FullPath)) continue;
+                try { long v = File.GetLastWriteTimeUtc(p.FullPath).Ticks; if (v > t) t = v; }
+                catch { }
+            }
+            return t;
+        }
+
         /// <summary>刚下载落库的 MOD 直接启用：勾上默认部件 + addonlist 写 1，进游戏马上生效。</summary>
         private void EnableDownloaded(string[] fileNames)
         {
@@ -3013,6 +3081,8 @@ namespace Installer
             StartScanGuard(delegate
             {
                 RefreshMods();
+                int dupClosed = CloseSlotDupes();     // 同位置两套都开着就收敛（下载后自动启用没跑完时留下的）
+                if (dupClosed > 0) RefreshMods();
                 Core.Log("OK", "已重扫：共 " + Core.ModList.Count + " 个 vpk");
                 if (then != null) then();
                 FlushAfterScan();
@@ -3020,6 +3090,7 @@ namespace Installer
             int mySeq = scanSeq;
             System.Threading.Thread th = new System.Threading.Thread(delegate()
             {
+                scanStartedSeq = mySeq;
                 try { Core.ScanMods(); }
                 catch (Exception ex) { Core.Log("FAIL", "重扫失败: " + ex.Message); }
                 scanDoneSeq = mySeq;

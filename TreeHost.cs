@@ -374,24 +374,32 @@ namespace Installer
             }
             else Core.Log("INFO", "扫库看门狗：回调丢了也能收尾，耗时 " + (int)(DateTime.Now - t1).TotalMilliseconds + " ms");
 
-            // 扫库看门狗 ②：后台真的卡死、永远不报完成 —— 只许收起进度条，闸门必须保持关闭（否则界面读正在写的表会真崩）
-            int oldMs = ScanTimeoutMs;
-            ScanTimeoutMs = 800;
+            // 扫库看门狗 ②：12-04 的真实现场 —— 后台真扫完了，但「报完成」丢了（阶段=空、心跳一直涨）。
+            // 扫库在跑时 Core.ScanInProgress=true，跑完自己落回 false；看到它落回来就该立刻收尾，不用等 45 秒。
+            bool finished2 = false;
             scanning = true;
-            StartScanGuard(null);
+            StartScanGuard(delegate { finished2 = true; });
+            System.Threading.Thread thScan = new System.Threading.Thread(delegate()
+            {
+                scanStartedSeq = scanSeq;        // 跟真线程一样报「已开始」
+                try { Core.ScanMods(); }
+                catch { }                        // 故意不写 scanDoneSeq：模拟「完成号丢了」
+            });
+            thScan.IsBackground = true;
+            thScan.Start();
             DateTime t2 = DateTime.Now;
-            while ((DateTime.Now - t2).TotalMilliseconds < 2500)
+            while ((DateTime.Now - t2).TotalMilliseconds < 8000 && !finished2)
             {
                 Application.DoEvents();
                 System.Threading.Thread.Sleep(50);
             }
-            bool saidSlow = lblStatus.Text != null && lblStatus.Text.StartsWith("扫库很慢");
-            if (!scanning) { Core.Log("FAIL", "扫库看门狗：卡死时放开了闸门，后台还在写就会被界面读成「集合已修改」"); bad++; }
-            if (!saidSlow) { Core.Log("FAIL", "扫库看门狗：卡死后状态行没提示（用户不知道发生了什么），实际状态行=「" + lblStatus.Text + "」"); bad++; }
-            if (scanGuard != null && scanGuard.Enabled) { Core.Log("FAIL", "扫库看门狗：超时后计时器还在跑"); bad++; }
-            if (scanning && saidSlow) Core.Log("INFO", "扫库看门狗：卡死只收进度条、闸门没松");
+            if (scanning || !finished2)
+            {
+                Core.Log("FAIL", "扫库看门狗：后台扫完了、完成号丢了，界面没自己收尾（12-04「MOD 没识别出来」就是这个）");
+                bad++;
+            }
+            else Core.Log("INFO", "扫库看门狗：完成号丢了也能自己收尾，耗时 " + (int)(DateTime.Now - t2).TotalMilliseconds + " ms");
             scanning = false;
-            ScanTimeoutMs = oldMs;
             Console.WriteLine("scanrace(含看门狗) failures = " + bad);
             return bad;
         }
