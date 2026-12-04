@@ -7791,7 +7791,6 @@ namespace Installer
         // 缩略图到了不要"啪"地出现：按卡片顺序错开 35ms 依次淡入（2026-12-01 用户要求）
         private readonly Dictionary<string, DateTime> fadeAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly Timer fadeTimer = new Timer();
-        private DateTime fadeTimerStart = DateTime.Now;
 
         public event Action<WsItem> Pick;
         public event Action<WsItem> HoverItem;
@@ -7819,7 +7818,12 @@ namespace Installer
             fadeTimer.Tick += delegate
             {
                 Invalidate();
-                if ((DateTime.Now - fadeTimerStart).TotalSeconds > 3) fadeTimer.Stop();   // 淡入最长 3 秒，别让定时器一直转
+                // 谁还在淡就继续刷；都淡完就停表（不再 3 秒一刀切，慢图后到会被冻在半透明）
+                DateTime now = DateTime.Now;
+                bool busy = false;
+                foreach (KeyValuePair<string, DateTime> kv in fadeAt)
+                    if ((now - kv.Value).TotalMilliseconds < Theme.CardEnterMs) { busy = true; break; }
+                if (!busy) { fadeTimer.Stop(); }
             };
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
@@ -7941,6 +7945,17 @@ namespace Installer
             return new Rectangle(Pad + c * (CW + G), Pad + r * (CH + TH + G), CW, CH);
         }
 
+        /// <summary>单张卡片的淡入：不透明度 0→255、上浮 8→0，460ms ease-out cubic。</summary>
+        private static void FadeOf(DateTime at, out int alpha, out int dy)
+        {
+            double ft = (DateTime.Now - at).TotalMilliseconds / Theme.CardEnterMs;
+            if (ft <= 0) { alpha = 0; dy = 8; return; }
+            if (ft >= 1) { alpha = 255; dy = 0; return; }
+            double ee = 1 - Math.Pow(1 - ft, 3);
+            alpha = (int)(255 * ee);
+            dy = (int)(8 * (1 - ee));
+        }
+
         private int HitTest(Point p)
         {
             int cap = Math.Min(items.Count, Capacity);
@@ -7997,31 +8012,30 @@ namespace Installer
                 if (hot)
                     using (SolidBrush b = new SolidBrush(Theme.SurfaceAlt))
                         g.FillRectangle(b, new Rectangle(r.X - 1, r.Y - 1, r.Width + 2, r.Height + TH + 2));
-                if (i < pics.Count && pics[i] != null)
+                bool havePic = i < pics.Count && pics[i] != null;
+                int alpha = 255;
+                int dy = 0;
+                if (havePic)
                 {
-                    // 进场动效 A：220ms ease-out cubic、上浮 8px、0.96→1、级联 30ms
-                    string fkey = (items[i] == null ? "" : items[i].Id);   // 只按 Id 记：摘掉一张后位置会挪，带序号会让整墙重播淡入
+                    // 单张到位就淡：不排队、不缩放；整张卡从下方 8px 浮上来（12-05 用户选 B）
+                    string fkey = (items[i] == null ? "" : items[i].Id);   // 只按 Id 记：摘掉一张后位置会挪，带序号会让整墙重播
                     DateTime at = DateTime.MinValue;
                     bool animOn = Theme.MotionEnabled;
                     if (animOn && !fadeAt.TryGetValue(fkey, out at))
                     {
-                        at = DateTime.Now.AddMilliseconds(Math.Min(i, 20) * 45);   // 逐张淡入：45ms 一张、一屏内不封顶（2026-12-04 用户要求别再整片一起淡）
+                        at = DateTime.Now;
                         fadeAt[fkey] = at;
-                        if (!fadeTimer.Enabled) { fadeTimerStart = DateTime.Now; fadeTimer.Start(); }
+                        if (!fadeTimer.Enabled) fadeTimer.Start();
                     }
-                    double ft = animOn ? (DateTime.Now - at).TotalMilliseconds / Theme.CardEnterMs : 1;   // 关了动效直接出终态
-                    if (ft > 1) ft = 1;
-                    if (ft >= 0)
+                    if (animOn) FadeOf(at, out alpha, out dy);
+                }
+                System.Drawing.Drawing2D.GraphicsState gs = null;
+                if (dy != 0) { gs = g.Save(); g.TranslateTransform(0, dy); }
+                if (havePic)
+                {
+                    if (alpha >= 255) g.DrawImage(pics[i], r);
+                    else
                     {
-                        double ee = 1 - Math.Pow(1 - ft, 3);
-                        int alpha = (int)(255 * ee);
-                        float sc = (float)(0.96 + 0.04 * ee);
-                        int dy = (int)(8 * (1 - ee));
-                        Rectangle dr = new Rectangle(
-                            (int)(r.X + r.Width * (1 - sc) / 2),
-                            (int)(r.Y + r.Height * (1 - sc) / 2) + dy,
-                            Math.Max(1, (int)(r.Width * sc)),
-                            Math.Max(1, (int)(r.Height * sc)));
                         using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
                         {
                             System.Drawing.Imaging.ColorMatrix cm = new System.Drawing.Imaging.ColorMatrix();
@@ -8029,27 +8043,27 @@ namespace Installer
                             ia.SetColorMatrix(cm);
                             try
                             {
-                                g.DrawImage(pics[i], dr, 0, 0, pics[i].Width, pics[i].Height,
+                                g.DrawImage(pics[i], r, 0, 0, pics[i].Width, pics[i].Height,
                                     System.Drawing.GraphicsUnit.Pixel, ia);
                             }
                             catch { }
                         }
                     }
                 }
-                using (Pen pen = new Pen(hot ? Theme.Ink3 : Theme.LineSoft))
+                using (Pen pen = new Pen(Color.FromArgb(alpha, hot ? Theme.Ink3 : Theme.LineSoft)))
                     g.DrawRectangle(pen, r);
                 string t = items[i].Title ?? "";
                 // 卡片宽度现在跟着推荐区走，标题按实际宽度截（以前固定 14 字，卡一宽就空一截）
                 int fit = Math.Max(4, (r.Width - Dpi.S(2)) / Dpi.S(7));
                 if (t.Length > fit) t = t.Substring(0, Math.Max(1, fit - 1)) + "…";
-                using (SolidBrush tb = new SolidBrush(Theme.Ink2))
+                using (SolidBrush tb = new SolidBrush(Color.FromArgb(alpha, Theme.Ink2)))
                     g.DrawString(t, Theme.UISmall, tb, new RectangleF(r.X, r.Bottom + 1, r.Width, TH));
                 // 标过「喜爱」的卡片：左上角一颗星（2026-11-30，原「收藏」改名）
                 try
                 {
                     if (Favorites.Has(items[i].Id))
                     {
-                        using (SolidBrush sb = new SolidBrush(Color.FromArgb(235, Theme.Warn)))
+                        using (SolidBrush sb = new SolidBrush(Color.FromArgb(235 * alpha / 255, Theme.Warn)))
                             g.DrawString("★", Theme.UISmall, sb, r.X + Dpi.S(3), r.Y + Dpi.S(1));
                     }
                 }
@@ -8073,12 +8087,13 @@ namespace Installer
                         int bw = (int)ss.Width + Dpi.S(6);
                         int bh = Math.Max(Dpi.S(14), (int)ss.Height - Dpi.S(2));
                         Rectangle br = new Rectangle(r.Right - bw - Dpi.S(2), r.Top + Dpi.S(2), bw, bh);
-                        using (SolidBrush bb = new SolidBrush(Color.FromArgb(210, bg))) g.FillRectangle(bb, br);
-                        using (SolidBrush fb = new SolidBrush(Color.White))
+                        using (SolidBrush bb = new SolidBrush(Color.FromArgb(210 * alpha / 255, bg))) g.FillRectangle(bb, br);
+                        using (SolidBrush fb = new SolidBrush(Color.FromArgb(alpha, Color.White)))
                             g.DrawString(tag, Theme.UISmall, fb, br.X + Dpi.S(3), br.Y + (bh - ss.Height) / 2f);
                     }
                 }
                 catch { }
+                if (gs != null) { try { g.Restore(gs); } catch { } }
             }
             if (!needShimmer && shimmer.Enabled) shimmer.Stop();   // 没有骨架要画了，扫光别一直空转
         }

@@ -126,7 +126,12 @@ namespace Installer
             enterTimer.Tick += delegate
             {
                 Invalidate();
-                if ((DateTime.Now - enterTimerStart).TotalSeconds > 3) enterTimer.Stop();
+                // 谁还在淡就继续刷；都淡完就停表（不再 3 秒一刀切，慢图后到会冻在半透明）
+                DateTime now = DateTime.Now;
+                bool busy = false;
+                foreach (KeyValuePair<string, DateTime> kv in enterAt)
+                    if ((now - kv.Value).TotalMilliseconds < Theme.CardEnterMs) { busy = true; break; }
+                if (!busy) enterTimer.Stop();
             };
         }
 
@@ -509,30 +514,25 @@ namespace Installer
                         continue;
                     }
                     {
-                        string ekey = it0 == null ? ("i" + i) : it0.Id;
-                        DateTime at0;
-                        if (!enterAt.TryGetValue(ekey, out at0))
+                        // 单张到位就淡：不排队、不缩放；整张卡从下方 8px 浮上来（12-05 用户选 B）
+                        int al = 255;
+                        int dy = 0;
+                        if (Theme.MotionEnabled)
                         {
-                            at0 = DateTime.Now.AddMilliseconds(Math.Min(i, 20) * 45);   // 逐张淡入：45ms 一张、一屏内不封顶（2026-12-04 用户要求）
-                            enterAt[ekey] = at0;
-                            if (!enterTimer.Enabled) { enterTimerStart = DateTime.Now; enterTimer.Start(); }
+                            string ekey = it0 == null ? ("i" + i) : it0.Id;
+                            DateTime at0;
+                            if (!enterAt.TryGetValue(ekey, out at0))
+                            {
+                                at0 = DateTime.Now;
+                                enterAt[ekey] = at0;
+                                if (!enterTimer.Enabled) enterTimer.Start();
+                            }
+                            FadeOf(at0, out al, out dy);
                         }
-                        double ep = (DateTime.Now - at0).TotalMilliseconds / Theme.CardEnterMs;
-                        if (ep >= 0)
-                        {
-                            if (ep > 1) ep = 1;
-                            double ee = 1 - Math.Pow(1 - ep, 3);                       // ease-out cubic
-                            int al = (int)(255 * ee);
-                            float sc = (float)(0.96 + 0.04 * ee);
-                            int dy = (int)(8 * (1 - ee));
-                            System.Drawing.Drawing2D.GraphicsState st = g.Save();
-                            float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f;
-                            g.TranslateTransform(cx, cy + dy);
-                            g.ScaleTransform(sc, sc);
-                            g.TranslateTransform(-cx, -cy);
-                            DrawCard(g, i, r, al);
-                            g.Restore(st);
-                        }
+                        System.Drawing.Drawing2D.GraphicsState st = null;
+                        if (dy != 0) { st = g.Save(); g.TranslateTransform(0, dy); }
+                        DrawCard(g, i, r, al);
+                        if (st != null) { try { g.Restore(st); } catch { } }
                     }
                 }
             }
@@ -637,10 +637,20 @@ namespace Installer
             g.Clip = old;
         }
 
-        // 卡片进场动效（A 方案：220ms ease-out、上浮 8px、0.96→1、级联 30ms）
+        // 单张卡片到位就淡：只淡这一张、460ms ease-out、上浮 8px，不缩放、不排队（12-05 用户选 B）
         private readonly Dictionary<string, DateTime> enterAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly System.Windows.Forms.Timer enterTimer = new System.Windows.Forms.Timer();
-        private DateTime enterTimerStart = DateTime.Now;
+
+        /// <summary>单张卡片的淡入：不透明度 0→255、上浮 8→0，460ms ease-out cubic。</summary>
+        private static void FadeOf(DateTime at, out int alpha, out int dy)
+        {
+            double ft = (DateTime.Now - at).TotalMilliseconds / Theme.CardEnterMs;
+            if (ft <= 0) { alpha = 0; dy = 8; return; }
+            if (ft >= 1) { alpha = 255; dy = 0; return; }
+            double ee = 1 - Math.Pow(1 - ft, 3);
+            alpha = (int)(255 * ee);
+            dy = (int)(8 * (1 - ee));
+        }
 
         private void DrawCard(Graphics g, int i, Rectangle r) { DrawCard(g, i, r, 255); }
 
