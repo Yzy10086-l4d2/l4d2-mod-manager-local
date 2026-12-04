@@ -50,15 +50,19 @@ namespace Installer
             if (targets.Count == 0) timer.Stop();
         }
 
-        /// <summary>0..1 循环，一次扫光约 1.4 秒。</summary>
-        public static float Phase { get { return (tick % 42) / 42f; } }
+        /// <summary>0..1 循环，一次扫光 1.6 秒（48 帧 × 33ms，配方里的基础值）。</summary>
+        public static float Phase { get { return (tick % 48) / 48f; } }
 
         /// <summary>在给定矩形上刷一道斜向高光（调用方负责裁剪，卡片才不会画出圆角）。</summary>
         public static void PaintSheen(Graphics g, Rectangle r)
         {
             if (!Animating || r.Width <= 0 || r.Height <= 0) return;
-            int band = Math.Max(48, r.Width / 2);
-            int x = r.X - band + (int)((r.Width + band * 2) * Phase);
+            // 最基础的骨架扫光：40% 卡宽的柔光从卡片左外侧平移到右外侧，1.6 秒一轮，无限循环。
+            // 所有骨架共用同一个相位（整面墙一起扫）；错开相位会变成"一排卡依次亮"，那是多余的动效。
+            int band = Math.Max(Dpi.S(48), r.Width * 2 / 5);
+            float ph = Phase;
+            float e = ph < 0.5f ? 2f * ph * ph : 1f - 2f * (1f - ph) * (1f - ph);   // ease-in-out：起止慢、中间快
+            int x = r.X - band + (int)((r.Width + band) * e);
             Color c = Color.FromArgb(26, 255, 255, 255);
             try
             {
