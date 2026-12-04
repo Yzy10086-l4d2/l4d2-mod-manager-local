@@ -720,7 +720,11 @@ namespace Installer
 
         }
 
-        /// <summary>第 3 屏：一根钥匙 + 两条速度对比。</summary>
+        /// <summary>
+        /// 第 3 屏：一根钥匙 + 两条用时对比。
+        /// 条的长短＝等多久（越长等得越久）：有 key 短条对「1 秒内」，没 key 长条对「十几秒」。
+        /// 12-04 改：原来把快的画成长条，和右边的秒数正好反过来，看着像「有 key 反而更久」。
+        /// </summary>
         void DrawKeyShot(Graphics g, Rectangle all)
         {
             int cx = all.Width / 2, cy = 74;
@@ -732,14 +736,13 @@ namespace Installer
             }
             Txt(g, "Steam API key", Theme.UIBold, Theme.Ink, cx - 46, cy + 66);
 
-            int bw = all.Width - 48;
             Txt(g, Lang.S("有 key"), Theme.UISmall, Theme.Ink3, 24, 190);
-            RR(g, new Rectangle(82, 190, 182, 10), 5, Theme.Ok, Color.Empty);
-            Txt(g, Lang.S("1 秒内"), Theme.UISmall, Theme.Ok, 272, 186);
+            RR(g, new Rectangle(82, 190, 56, 10), 5, Theme.Ok, Color.Empty);
+            Txt(g, Lang.S("1 秒内"), Theme.UISmall, Theme.Ok, 150, 186);
 
             Txt(g, Lang.S("没 key"), Theme.UISmall, Theme.Ink3, 24, 220);
-            RR(g, new Rectangle(82, 220, 96, 10), 5, Theme.Warn, Color.Empty);
-            Txt(g, Lang.S("十几秒"), Theme.UISmall, Theme.Warn, 186, 216);
+            RR(g, new Rectangle(82, 220, 182, 10), 5, Theme.Warn, Color.Empty);
+            Txt(g, Lang.S("十几秒"), Theme.UISmall, Theme.Warn, 276, 216);
         }
 
         /// <summary>第 4 屏：两张真实封面（联网取，取不到画占位）。</summary>
