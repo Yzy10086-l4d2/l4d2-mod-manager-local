@@ -101,8 +101,12 @@ namespace Installer
                     f.ShowInTaskbar = false;
                     f.Show();
                     Application.DoEvents();
+                    string keepKey = Core.Cfg.WsApiKey;
                     for (int i = 0; i < 4; i++)
                     {
+                        // 第 3 屏按「这台已经填好 key」的样子拍：用户就是这状态，
+                        // 这时引导不该再教一遍怎么拿 key（12-04 用户指出重复）。只改内存，不落盘。
+                        if (i == 2) Core.Cfg.WsApiKey = "0123456789abcdef0123456789abcdef";
                         f.GotoStepForTest(i);
                         Application.DoEvents();
                         Application.DoEvents();
@@ -110,19 +114,24 @@ namespace Installer
                         if (i == 2 && f.KeyHelpClash())
                         {
                             bad++;
-                            Console.WriteLine("[FAIL] guide: 第 3 屏「怎么拿 key」被压住或露在窗外");
+                            Console.WriteLine("[FAIL] guide: 第 3 屏的「怎么拿 key」该露的没露、该藏的没藏");
                         }
                         if (i == 3 && f.TestCardsBad())
                         {
                             bad++;
                             Console.WriteLine("[FAIL] guide: 第 4 屏两张卡的可点区重叠或越界");
                         }
-                        using (Bitmap bmp = new Bitmap(f.Width, f.Height))
+                        ShotPage(f, "guide-" + i + ".png");
+                        if (i == 3)
                         {
-                            f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
-                            bmp.Save(Path.Combine(Core.LogDir, "guide-" + i + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+                            // 再来一张悬停：静态图看不出卡片能不能点
+                            f.HoverForTest(true);
+                            Application.DoEvents();
+                            ShotPage(f, "guide-3-hover.png");
+                            f.HoverForTest(false);
                         }
                     }
+                    Core.Cfg.WsApiKey = keepKey;
                     f.Close();
                 }
                 if (bad == 0) Console.WriteLine("[OK] guide: 4 屏都能建、能翻、能截图");
@@ -134,6 +143,15 @@ namespace Installer
                 try { Core.Log("FAIL", "guide 自检崩了: " + ex.Message); } catch { }
             }
             return bad;
+        }
+
+        static void ShotPage(GuideForm f, string name)
+        {
+            using (Bitmap bmp = new Bitmap(f.Width, f.Height))
+            {
+                f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                bmp.Save(Path.Combine(Core.LogDir, name), System.Drawing.Imaging.ImageFormat.Png);
+            }
         }
     }
 
@@ -167,6 +185,7 @@ namespace Installer
         string coverNameA = "", coverNameB = "";
         long coverSizeA, coverSizeB;
         Image coverA, coverB;
+        bool hotA, hotB;                // 第 4 屏哪张卡正被指着（画红边）
         WsItem itemA, itemB;            // 点击卡片开详情页用：还没取到就是 null，点了不响应
         bool coversTried;
 
@@ -328,11 +347,21 @@ namespace Installer
         /// <summary>自检用：第 3 屏的「怎么拿 key」得露出来，不能压住输入框和状态字。</summary>
         internal bool KeyHelpClash()
         {
+            if (Workshop.HasApiKey) return btnKeyHelp.Visible;   // 已经填好了还教一遍，就是重复引导
             if (!btnKeyHelp.Visible) return true;
             if (btnKeyHelp.Bounds.IntersectsWith(txtKey.Bounds)) return true;
             if (btnKeyHelp.Bounds.IntersectsWith(lblKeyState.Bounds)) return true;
             if (btnKeyHelp.Right > ClientSize.Width - 8) return true;
             return false;
+        }
+
+        /// <summary>自检用：把某张卡设成「被指着」，拍悬停态。</summary>
+        internal void HoverForTest(bool on)
+        {
+            hotA = on;
+            hotB = false;
+            shot.Invalidate();
+            shot.Update();
         }
 
         /// <summary>自检用：第 4 屏两张卡的可点区不重叠、都在示意图里。</summary>
@@ -389,6 +418,8 @@ namespace Installer
             btnAct.Top = 340;
             btnKeyHelp.Visible = false;
             shot.Cursor = Cursors.Default;
+            hotA = false;
+            hotB = false;
             lblState.Text = "";
             lblState.Visible = false;   // 只在第 2 屏出现：它是不透明 Label，留着会盖住第 3/4 屏的按钮
 
@@ -411,21 +442,24 @@ namespace Installer
                     lblStep.Text = Lang.F("第 {0} 件事 · 共 {1} 件", 3, Steps);
                     txtKey.Visible = true;
                     lblKeyState.Visible = true;
-                    btnKeyHelp.Visible = true;
                     btnAct.Text = Lang.S("保存 key");
                     btnAct.Visible = true;
                     btnAct.Top = 372;
                     // 已有 key 就只显示状态，不再让人重填
                     if (Workshop.HasApiKey)
                     {
+                        // 已经填过了：这屏就别再教一遍「怎么拿 key」，只留一句状态和「换一个 key」
+                        lblTitle.Text = Lang.S("API key 已经填好，这步不用做");
                         txtKey.Text = "";
                         txtKey.Visible = false;
+                        btnKeyHelp.Visible = false;
                         btnAct.Text = Lang.S("换一个 key");
                         lblKeyState.ForeColor = Theme.Ok;
                         lblKeyState.Text = Lang.S("这台电脑已经填好 key，搜索已经在走官方接口。");
                     }
                     else
                     {
+                        btnKeyHelp.Visible = true;
                         lblKeyState.ForeColor = Theme.Ink3;
                         lblKeyState.Text = Lang.S("把 32 位 key 粘进上面的框，点「保存 key」。");
                     }
@@ -516,6 +550,12 @@ namespace Installer
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             string[] items = LinesOf(step);
+            if (step == 2 && Workshop.HasApiKey)
+                items = new string[]
+                {
+                    Lang.S("已经填好了，这步直接下一步就行。"),
+                    Lang.S("想换 key 或换账号：点「换一个 key」，原来那个会被顶掉。")
+                };
             int x = 0, y = 0, w = txt.ClientSize.Width - 6;
             Font f = Theme.UI;
             // 目录都没找着就别急着讲后面三件事：先把这句摆在最上面，否则「搬家」那页只能是死路
@@ -588,6 +628,11 @@ namespace Installer
 
         static void RR(Graphics g, Rectangle r, int rad, Color fill, Color edge)
         {
+            RR(g, r, rad, fill, edge, 1);
+        }
+
+        static void RR(Graphics g, Rectangle r, int rad, Color fill, Color edge, int penW)
+        {
             using (GraphicsPath p = new GraphicsPath())
             {
                 int d = rad * 2;
@@ -599,7 +644,7 @@ namespace Installer
                 if (fill.A > 0)
                     using (Brush b = new SolidBrush(fill)) g.FillPath(b, p);
                 if (edge.A > 0)
-                    using (Pen pen = new Pen(edge, 1)) g.DrawPath(pen, p);
+                    using (Pen pen = new Pen(edge, penW)) g.DrawPath(pen, p);
             }
         }
 
@@ -730,8 +775,8 @@ namespace Installer
             Rectangle r1 = new Rectangle(24, y, cw, ch);
             Rectangle r2 = new Rectangle(24 + cw + 16, y, cw, ch);
 
-            DrawCover(g, r1, coverA, "A");
-            DrawCover(g, r2, coverB, "B");
+            DrawCover(g, r1, coverA, "A", hotA);
+            DrawCover(g, r2, coverB, "B", hotB);
 
             Txt(g, Fit(g, string.IsNullOrEmpty(coverNameA) ? "Whitaker's Gun Range" : coverNameA, Theme.UISmall, cw - 4),
                 Theme.UISmall, Theme.Ink, 24, y + ch + 10);
@@ -746,9 +791,13 @@ namespace Installer
         }
 
 
-        void DrawCover(Graphics g, Rectangle r, Image img, string tag)
+        void DrawCover(Graphics g, Rectangle r, Image img, string tag, bool hot)
         {
-            RR(g, r, 8, Color.FromArgb(38, 42, 49), Theme.CardEdge);
+            // 没封面时整块和底板同色，光靠淡边看不出是张能点的卡：常态就描一条看得见的灰边，
+            // 鼠标移上去换成红色 2px —— 点不点得动，看边框就知道。
+            Color fill = hot ? Color.FromArgb(50, 42, 48) : Color.FromArgb(38, 42, 49);
+            Color edge = hot ? Theme.Accent : Color.FromArgb(64, 160, 168, 180);
+            RR(g, r, 8, fill, edge, hot ? 2 : 1);
             if (img != null)
             {
                 try
@@ -942,7 +991,7 @@ namespace Installer
             {
                 // 已经有 key，点「换一个」→ 显示输入框
                 txtKey.Visible = true;
-                btnKeyHelp.Visible = true;
+                btnKeyHelp.Visible = false;
                 lblKeyState.ForeColor = Theme.Ink3;
                 lblKeyState.Text = Lang.S("把 32 位 key 粘进上面的框，点「保存 key」。");
                 btnAct.Text = Lang.S("保存 key");
@@ -982,6 +1031,7 @@ namespace Installer
                             lblKeyState.Text = Lang.S("能用，已经存进这台电脑的配置。搜索现在走官方接口。");
                             btnAct.Enabled = false;
                             txtKey.Visible = false;
+                            btnKeyHelp.Visible = false;
                         }
                         else
                         {
@@ -1060,9 +1110,16 @@ namespace Installer
 
         void ShotMove(object s, MouseEventArgs e)
         {
-            bool hot = step == Steps - 1
-                && (TestCard(0).Contains(e.Location) || TestCard(1).Contains(e.Location));
-            shot.Cursor = hot ? Cursors.Hand : Cursors.Default;
+            bool last = step == Steps - 1;
+            bool a = last && TestCard(0).Contains(e.Location);
+            bool b = last && TestCard(1).Contains(e.Location);
+            shot.Cursor = (a || b) ? Cursors.Hand : Cursors.Default;
+            if (a != hotA || b != hotB)
+            {
+                hotA = a;
+                hotB = b;
+                shot.Invalidate();
+            }
         }
 
         void ShotClick(object s, MouseEventArgs e)
