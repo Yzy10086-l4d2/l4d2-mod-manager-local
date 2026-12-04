@@ -156,6 +156,8 @@ namespace Installer
         private bool atEnd;             // 已到底
         private readonly HashSet<string> seenIds = new HashSet<string>(StringComparer.Ordinal);
         private List<WsItem> prefetched;    // 预扫好的下一页（含缩略图预热），滑到底直接上墙
+        private readonly List<WsItem> back = new List<WsItem>();   // 攒着等凑满整行的余数（见 FlushBack）
+        const int RowsPerPage = 10;     // 一批 = 10 行：4 列正好 40 张（12-05 用户定）
         private int prefetchedPage;
         private volatile bool prefetching;
         private int searchGen;              // 搜索条件代数：换条件后，在途的预取作废
@@ -995,6 +997,7 @@ namespace Installer
             searchGen++;                       // 换条件：在途的预取全部作废
             retryPage = 0;
             prefetched = null;
+            back.Clear();                      // 换搜索：攒的余数一起丢
             seenIds.Clear();
             atEnd = false;
             pagesLoaded = 0;
@@ -1016,13 +1019,40 @@ namespace Installer
                 prefetched = null;
                 page++;
                 pagesLoaded++;
-                grid.AppendItems(batch);       // AppendItems 会撤掉骨架
                 if (batch.Count < PageSize) atEnd = true;
+                foreach (WsItem one in batch) back.Add(one);
+                FlushBack();                   // 按整行发：不够一整行的留到下一批，底部不再缺格
                 UpdateFooter();
                 KickPrefetch();                // 接着预扫下一页
                 return;
             }
             LoadPage(page + 1, true);
+        }
+
+        /// <summary>当前列数（跟着窗口宽度走）。</summary>
+        private int ColsNow { get { int c = grid.ColsForTest; return c < 1 ? 1 : c; } }
+        /// <summary>一批最多发几张 = 10 行。</summary>
+        private int WantNow { get { return ColsNow * RowsPerPage; } }
+
+        /// <summary>
+        /// 把攒下的条目按**整行**发给卡片墙，返回这次真发出去几张。
+        ///
+        /// 为什么不一页直接上墙：Steam 一页 30（网页）/50（API）、别名合并还会再多几条，
+        /// 除不尽列数（4 列 30 张 = 7 行半），末尾就永远空 1~3 格 —— 就是「每页底部缺几个卡」。
+        /// 现在只发整行，余数留到下一批；到底了才允许半行（那一行本来就是收尾）。
+        /// </summary>
+        private int FlushBack()
+        {
+            if (back.Count == 0) return 0;
+            int cols = ColsNow;
+            int take = Math.Min(back.Count, WantNow);
+            if (!atEnd) take = (take / cols) * cols;
+            if (take <= 0) return 0;
+            List<WsItem> batch = back.GetRange(0, take);
+            back.RemoveRange(0, take);
+            if (grid.Items.Count == 0) grid.SetItems(batch);
+            else grid.AppendItems(batch);
+            return take;
         }
 
         /// <summary>
@@ -1130,9 +1160,13 @@ namespace Installer
                     pagesLoaded = append ? pagesLoaded + 1 : 1;
 
                     retryPage = 0;
-                    if (append) grid.AppendItems(fresh);
+                    foreach (WsItem one in fresh) back.Add(one);
+                    int sent = FlushBack();                 // 按整行发，余数留到下一批
+                    if (!append && grid.Items.Count == 0) grid.SetItems(new List<WsItem>());   // 没东西可发：撤骨架走空态
                     // 用户可能已经从推荐区直接进了某个详情页：搜索晚回来时别把详情页顶回墙
-                    else { grid.SetItems(fresh); if (detail == null || !detail.Visible) ShowGallery(); host.ScrollTo(0); }
+                    if (!append && (detail == null || !detail.Visible)) { ShowGallery(); host.ScrollTo(0); }
+                    // 这一批连一整行都凑不满、又还没到底：接着要下一页，别让墙停在这儿
+                    if (sent == 0 && !atEnd && fresh.Count > 0) { LoadPage(p + 1, true); return; }
 
                     UpdateFooter();
                     KickPrefetch();
