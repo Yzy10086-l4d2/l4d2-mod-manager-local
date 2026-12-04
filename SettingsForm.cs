@@ -34,7 +34,7 @@ namespace Installer
         private TextBox txtApiKey;
         private FlatButton btnGameBrowse, btnGameFind, btnSave;
         private FlatButton btnImport;
-        private Label lblGameState, lblCfg, lblLog;
+        private Label lblGameState, lblCfg, lblLog, lblLogUse;
         private bool syncing = true;
 
         /// <summary>自测用：模拟在设置窗口里点「外观」分段（走真实的点击 + SelectedIndexChanged 路径）。</summary>
@@ -524,7 +524,7 @@ namespace Installer
 
         private void BuildDiagnostics()
         {
-            Card s = AddGroup(0, 132);
+            Card s = AddGroup(0, 190);
 
             lblCfg = new Label();
             lblCfg.SetBounds(16, 8, 548, 16);
@@ -539,32 +539,115 @@ namespace Installer
             lblLog.Font = Theme.UISmall;
             lblLog.ForeColor = Theme.Ink2;
             lblLog.AutoEllipsis = true;
-            lblLog.Text = Lang.F("日志：{0}", Core.LogDir);
+            lblLog.Text = Lang.F("记录与缓存：{0}", Core.LogDir);
             s.Controls.Add(lblLog);
+
+            // 这一行是「让它可见」：程序写的东西平时藏在 %APPDATA% 里，谁也不翻。
+            // 把文件数和占用摆出来，再写清几天前的会自动清掉。
+            lblLogUse = new Label();
+            lblLogUse.SetBounds(16, 48, 548, 16);
+            lblLogUse.Font = Theme.UISmall;
+            lblLogUse.ForeColor = Theme.Ink3;
+            lblLogUse.AutoEllipsis = true;
+            s.Controls.Add(lblLogUse);
 
             // 组件包目录（L4N / Skeeto / MQCam / dxvk）属于便携版：本地版不往游戏里复制任何东西，
             // 这一栏在本地版里没有意义，整块去掉。
             s.Separate(48);
 
-            FlatButton openCfg = SoftButton(s, Lang.S("打开配置文件夹"), 16, 58, 124, 28);
+            FlatButton openCfg = SoftButton(s, Lang.S("打开配置文件夹"), 16, 78, 124, 28);
             openCfg.Click += delegate { OpenConfigFolder(); };
 
-            FlatButton openLog = SoftButton(s, Lang.S("打开日志"), 148, 58, 84, 28);
+            FlatButton openLog = SoftButton(s, Lang.S("打开记录目录"), 148, 78, 100, 28);
             openLog.Click += delegate { OpenFolder(Core.LogDir); };
 
-            FlatButton env = SoftButton(s, Lang.S("环境自检"), 240, 58, 88, 28);
+            FlatButton env = SoftButton(s, Lang.S("环境自检"), 256, 78, 88, 28);
             env.Click += delegate { if (owner != null) owner.ShowEnv(); };
 
-            btnImport = SoftButton(s, Lang.S("导入压缩包…"), 16, 94, 128, 28);
+            btnImport = SoftButton(s, Lang.S("导入压缩包…"), 16, 114, 128, 28);
             btnImport.Click += delegate { ImportFromDialog(); };
 
-            FlatButton lines = SoftButton(s, Lang.S("测工坊线路"), 152, 94, 108, 28);
+            FlatButton lines = SoftButton(s, Lang.S("测工坊线路"), 152, 114, 108, 28);
             lines.Click += delegate { TestLines(); };
 
-            FlatButton covers = SoftButton(s, Lang.S("补封面"), 268, 94, 88, 28);
+            FlatButton covers = SoftButton(s, Lang.S("补封面"), 268, 114, 88, 28);
             covers.Click += delegate { BackfillCovers(); };
+
+            FlatButton pick = SoftButton(s, Lang.S("换记录目录…"), 16, 150, 112, 28);
+            pick.Click += delegate { ChangeDataDir(); };
+
+            FlatButton restore = SoftButton(s, Lang.S("恢复默认位置"), 136, 150, 112, 28);
+            restore.Click += delegate { ApplyDataDir(Core.DefaultDataDir); };
+
+            RefreshDataLine();
         }
 
+        /// <summary>记录目录那一行：路径 + 现在占多少。程序自己写的东西也要能一眼看见有多少。</summary>
+        private void RefreshDataLine()
+        {
+            if (lblLog == null) return;
+            lblLog.Text = Lang.F("记录与缓存：{0}", Core.LogDir);
+            long bytes = 0;
+            int n = 0;
+            try
+            {
+                foreach (string f in Directory.GetFiles(Core.LogDir, "*", SearchOption.AllDirectories))
+                {
+                    try { bytes += new FileInfo(f).Length; n++; }
+                    catch { }
+                }
+            }
+            catch { }
+            if (lblLogUse != null)
+                lblLogUse.Text = Lang.F("{0} 个文件 / {1}　·　7 天前的日志和自检截图会自动清掉", n, Core.Human(bytes));
+        }
+
+        private void ChangeDataDir()
+        {
+            using (FolderBrowserDialog d = new FolderBrowserDialog())
+            {
+                d.Description = Lang.S("选一个放日志与缓存的地方（U 盘或固定盘都行，别选会被系统清空的临时目录）");
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                ApplyDataDir(d.SelectedPath);
+            }
+        }
+
+        /// <summary>
+        /// 换记录目录：先复制，再把「旧的删不删」交给用户点头 —— 程序不自己删用户看得见的东西。
+        /// </summary>
+        private void ApplyDataDir(string path)
+        {
+            string old = Core.LogDir;
+            string msg;
+            string copied;
+            bool ok;
+            Cursor = Cursors.WaitCursor;
+            try { ok = Core.SetDataDir(path, out msg, out copied); }
+            finally { Cursor = Cursors.Default; }
+            RefreshDataLine();
+            if (!ok)
+            {
+                MessageBox.Show(this, msg, Lang.S("换记录目录"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (string.Equals(old.TrimEnd('\\'), Core.LogDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(this, msg, Lang.S("换记录目录"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string q = Lang.F("记录与缓存现在在：\r\n{0}\r\n\r\n复制了 {1}。旧位置这份还留着：\r\n{2}\r\n\r\n现在把旧的删掉？", Core.LogDir, copied, old);
+            if (MessageBox.Show(this, q, Lang.S("换记录目录"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try
+            {
+                Directory.Delete(old, true);
+                Core.Log("INFO", "旧记录目录已删除: " + old);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, Lang.F("旧目录没删干净（可能还有文件在用）：{0}", ex.Message), Lang.S("换记录目录"));
+            }
+            RefreshDataLine();
+        }
         /// <summary>补封面：库里带工坊 ID 的 vpk，能安全写进去的把封面写进包，写不进的退回旁边放图。</summary>
         private void BackfillCovers()
         {
@@ -1014,7 +1097,7 @@ namespace Installer
         /// </summary>
         private void BuildUpdate()
         {
-            Card s = AddGroup(164, 104);
+            Card s = AddGroup(200, 104);
 
             lblUpd = new Label();
             lblUpd.SetBounds(16, 8, 548, 16);

@@ -282,7 +282,15 @@ namespace Installer
             Add(d, " 等", " etc.");
             Add(d, "附加目录：{0} 个 · {1}{2}", "Extra folders: {0} · {1}{2}");
             Add(d, "配置：{0}", "Config: {0}");
-            Add(d, "日志：{0}", "Logs: {0}");
+            Add(d, "日志：{0}", "Logs: {0}");            Add(d, "记录与缓存：{0}", "Data & cache: {0}");
+            Add(d, "{0} 个文件 / {1}　·　7 天前的日志和自检截图会自动清掉", "{0} files / {1}　·　logs and screenshots older than 7 days are cleaned automatically");
+            Add(d, "打开记录目录", "Open data folder");
+            Add(d, "换记录目录…", "Change data folder…");
+            Add(d, "恢复默认位置", "Restore default");
+            Add(d, "换记录目录", "Change data folder");
+            Add(d, "选一个放日志与缓存的地方（U 盘或固定盘都行，别选会被系统清空的临时目录）", "Pick a folder for logs and cache (USB or fixed drive; avoid temp folders the system clears)");
+            Add(d, "记录与缓存现在在：\r\n{0}\r\n\r\n复制了 {1}。旧位置这份还留着：\r\n{2}\r\n\r\n现在把旧的删掉？", "Data & cache now live in:\r\n{0}\r\n\r\nCopied {1}. The old copy is still there:\r\n{2}\r\n\r\nDelete the old one now?");
+            Add(d, "旧目录没删干净（可能还有文件在用）：{0}", "Old folder not fully removed (a file may still be in use): {0}");
             Add(d, "● {0}{1}", "● {0}{1}");
             Add(d, "U 盘库 · {0} 个 MOD · {1}", "USB library · {0} mods · {1}");
             Add(d, "当前：{0}", "Current: {0}");

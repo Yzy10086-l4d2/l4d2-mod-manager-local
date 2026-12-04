@@ -91,7 +91,11 @@ namespace Installer
         // 里「真的在用」的那批回填，而不是让人对着 63 个空行自己猜上次装了哪些。
         public bool AutoSync = true;
         public bool UpdateCheck = true;     // 启动时检查程序新版本（只查，不装）
-        public string WorkshopDir = "";     // 工坊下载位置；空 = 跟随主库（U 盘库/_创意工坊 或 游戏 addons/_创意工坊）
+        public string WorkshopDir = "";     // 工坊下载位置；空 = 跟随主库（U 盘库/_创意工坊 或 游戏 addons/_创意工坊）        /// <summary>
+        /// 记录与缓存目录（日志、识别缓存、装机快照、还原备份…）。空 = %APPDATA%\L4D2Local\_本地版记录。
+        /// 单列一项是因为这些东西会越攒越大，用户该能把它们放到自己想放的盘上。
+        /// </summary>
+        public string DataDir = "";
         public string Lang = "zh";          // 界面语言：zh / en（只影响显示，日志与自检保持中文）
         public List<string> ModDirs = new List<string>();   // 额外的 MOD 库文件夹（任意电脑上的任意目录）
         public List<string> Recent = new List<string>();
@@ -180,8 +184,12 @@ namespace Installer
             CfgDir = Path.Combine(appData, "L4D2Local");
             try { Directory.CreateDirectory(CfgDir); } catch { CfgDir = PkgDir; }
             CfgPath = Path.Combine(CfgDir, "L4D2MOD管理工具.本地版.ini");
-            LogDir = EnsureLogDir(Path.Combine(CfgDir, "_本地版记录"));
+            // 记录/缓存放哪，配置里可以改。这一句必须抢在读配置之前：日志第一行、识别缓存、
+            // 装机快照全按 LogDir 落，晚一步就会在新旧两处各留一份。
+            LogDir = ResolveDataDir(PeekDataDir());
             LogFile = Path.Combine(LogDir, "log-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
+            if (_dataDirBroken != null)
+                Log("WARN", "指定的记录目录这次用不了，先用默认位置: " + _dataDirBroken);
             // 日志改成攒批落了，正常退出时也要把最后几行写下去（以前只有致命异常那条路会关日志）
             try { AppDomain.CurrentDomain.ProcessExit += delegate { CloseLog(); }; } catch { }
             PruneLogs();
@@ -449,17 +457,41 @@ namespace Installer
             try { lock (_logGate) { if (_logWriter != null) { _logWriter.Dispose(); _logWriter = null; } } } catch { }
         }
 
-        // 日志只留最近 40 个，不然 _装机记录 会一直涨
+        // 日志和自检截图只留 7 天，另加 200 个上限兜底。
+        // 它们落在 %APPDATA% 这种用户平时不翻的地方，攒着一点用没有 —— 该自己收拾干净。
         private static void PruneLogs()
         {
+            int n = DeleteOld(LogDir, "log-*.txt", DateTime.Now.AddDays(-7), 200);
+            n += DeleteOld(LogDir, "*.png", DateTime.Now.AddDays(-7), 200);
+            if (n > 0) Log("INFO", "清掉 7 天前的日志/截图 " + n + " 个");
+        }
+
+        /// <summary>删 dir 里老于 cutoff 的文件；总数超过 keep 就按时间从老到新砍。返回删了几个。</summary>
+        private static int DeleteOld(string dir, string pattern, DateTime cutoff, int keep)
+        {
+            int n = 0;
             try
             {
-                string[] fs = Directory.GetFiles(LogDir, "log-*.txt");
-                if (fs.Length <= 40) return;
-                Array.Sort(fs, StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < fs.Length - 40; i++) { try { File.Delete(fs[i]); } catch { } }
+                string[] fs = Directory.GetFiles(dir, pattern);
+                Comparison<string> byTime = delegate(string a, string b)
+                {
+                    DateTime ta = DateTime.MinValue, tb = DateTime.MinValue;
+                    try { ta = File.GetLastWriteTime(a); } catch { }
+                    try { tb = File.GetLastWriteTime(b); } catch { }
+                    return ta.CompareTo(tb);
+                };
+                Array.Sort(fs, byTime);
+                int overflow = fs.Length - keep;
+                for (int i = 0; i < fs.Length; i++)
+                {
+                    bool del = i < overflow;
+                    if (!del) { try { del = File.GetLastWriteTime(fs[i]) < cutoff; } catch { } }
+                    if (!del) continue;
+                    try { File.Delete(fs[i]); n++; } catch { }
+                }
             }
             catch { }
+            return n;
         }
 
         /// <summary>
@@ -492,6 +524,38 @@ namespace Installer
                         n++;
                     }
                     catch { }
+                }
+                // 程序在系统临时目录里还会建这些一次性工作目录（识别、导入、改名、复制测试、自检沙箱…）。
+                // 正常收工自己会删；强退 / 拔盘就留在那儿，用户根本看不到。只认下面这些本程序专用前缀，
+                // 也只清一天以前的，别的一概不碰。
+                DateTime day = DateTime.UtcNow.AddDays(-1);
+                string[] doomed = new string[] { "l4d2tree-*", "l4d2sides-*", "l4d2import_*",
+                                                 "l4d2-sweep-*", "l4d2-gate-*", "l4d2-safepath-*",
+                                                 "l4d2gb", "ws-rename-*", "ws-dest-*",
+                                                 "dupself-*", "plugself-*", "syncself-*",
+                                                 "l4d2-selftest-broken" };
+                foreach (string pat in doomed)
+                {
+                    foreach (string d in Directory.GetDirectories(Path.GetTempPath(), pat))
+                    {
+                        try
+                        {
+                            if (Directory.GetLastWriteTimeUtc(d) > day) continue;
+                            Directory.Delete(d, true);
+                            n++;
+                        }
+                        catch { }
+                    }
+                    foreach (string f in Directory.GetFiles(Path.GetTempPath(), pat))
+                    {
+                        try
+                        {
+                            if (File.GetLastWriteTimeUtc(f) > day) continue;
+                            File.Delete(f);
+                            n++;
+                        }
+                        catch { }
+                    }
                 }
                 if (n > 0) Log("INFO", "清掉上次中断留下的临时文件 " + n + " 个（*.part / 分片目录）");
             }
@@ -578,6 +642,7 @@ namespace Installer
                     else if (k == "AutoSync") Cfg.AutoSync = (v != "0");
                     else if (k == "UpdateCheck") Cfg.UpdateCheck = (v != "0");
                     else if (k == "WorkshopDir") Cfg.WorkshopDir = v;
+                    else if (k == "DataDir") Cfg.DataDir = v;
                     else if (k == "Lang") Cfg.Lang = (string.Equals(v, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh");
                     else if (k == "ModDir") Cfg.ModDirs.Add(v);
                     else if (k == "Recent") Cfg.Recent.Add(v);
@@ -617,6 +682,7 @@ namespace Installer
 
                 sb.AppendLine("Lang=" + Cfg.Lang);
                 sb.AppendLine("WorkshopDir=" + Cfg.WorkshopDir);
+                sb.AppendLine("DataDir=" + Cfg.DataDir);
                 foreach (string d in Cfg.ModDirs) sb.AppendLine("ModDir=" + d);
                 foreach (string rp in Cfg.Recent) sb.AppendLine("Recent=" + rp);
                 sb.AppendLine("[mods]");
@@ -667,6 +733,114 @@ namespace Installer
             return true;
         }
 
+        /// <summary>默认的记录与缓存目录（配置目录下的 _本地版记录）。</summary>
+        public static string DefaultDataDir { get { return Path.Combine(CfgDir, "_本地版记录"); } }
+
+        private static string _dataDirBroken;   // 配置指的目录这次用不了（盘没插），起来后写进日志
+
+        /// <summary>只从配置里抠 DataDir 一行：LogDir 得在读配置之前定下来。</summary>
+        private static string PeekDataDir()
+        {
+            try
+            {
+                if (!File.Exists(CfgPath)) return "";
+                foreach (string raw in File.ReadAllLines(CfgPath, Encoding.UTF8))
+                {
+                    string s = raw.Trim().TrimStart('\uFEFF');
+                    if (s.StartsWith("DataDir=", StringComparison.OrdinalIgnoreCase)) return s.Substring(8).Trim();
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        /// <summary>定记录目录：配置里指定优先；建不出来（盘不在、只读）就退回默认，不能因此打不开程序。</summary>
+        private static string ResolveDataDir(string want)
+        {
+            string def = Path.Combine(CfgDir, "_本地版记录");
+            string p = (want ?? "").Trim().TrimEnd('\\');
+            if (p.Length == 0 || string.Equals(p, def, StringComparison.OrdinalIgnoreCase)) return EnsureLogDir(def);
+            try
+            {
+                if (!Directory.Exists(p)) Directory.CreateDirectory(p);
+                return p;
+            }
+            catch
+            {
+                _dataDirBroken = p;
+                return EnsureLogDir(def);
+            }
+        }
+
+        /// <summary>
+        /// 把记录与缓存整体指到别处（设置里改）。传空 = 回默认位置。
+        /// 只复制不删：旧的那份留给人自己点头后删（界面会问一句），程序不自己删用户目录。
+        /// </summary>
+        public static bool SetDataDir(string path, out string msg, out string copied)
+        {
+            msg = "";
+            copied = "";
+            string def = Path.Combine(CfgDir, "_本地版记录");
+            string p = (path ?? "").Trim().TrimEnd('\\');
+            if (p.Length == 0) p = def;
+            if (string.Equals(p, LogDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                Cfg.DataDir = string.Equals(p, def, StringComparison.OrdinalIgnoreCase) ? "" : p;
+                SaveConfig();
+                msg = "已经在用这个位置了。";
+                return true;
+            }
+            try
+            {
+                if (!Directory.Exists(p)) Directory.CreateDirectory(p);
+                string probe = Path.Combine(p, "可写测试.tmp");
+                File.WriteAllText(probe, "1");
+                File.Delete(probe);
+            }
+            catch (Exception ex)
+            {
+                msg = "这个位置写不进去：" + ex.Message;
+                return false;
+            }
+
+            CloseLog();     // 旧目录里那份日志还开着，复制完得能删得动
+            int files = 0, skipped = 0;
+            long bytes = 0;
+            try
+            {
+                CopyTree(LogDir, p, ref files, ref bytes, ref skipped);
+            }
+            catch (Exception ex)
+            {
+                LogFile = Path.Combine(LogDir, "log-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
+                msg = "复制到新位置时出错：" + ex.Message + "\r\n原位置没动，程序照旧用原来那份。";
+                return false;
+            }
+
+            Cfg.DataDir = string.Equals(p, def, StringComparison.OrdinalIgnoreCase) ? "" : p;
+            LogDir = p;
+            LogFile = Path.Combine(LogDir, "log-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
+            SaveConfig();
+            copied = files + " 个文件 / " + Human(bytes);
+            msg = "已指到新位置：" + p + "\r\n\r\n复制了 " + copied
+                + (skipped > 0 ? "，跳过 " + skipped + " 个同名文件" : "") + "。";
+            Log("INFO", "记录目录改为 " + p + "（复制 " + copied + "，跳过同名 " + skipped + "）");
+            return true;
+        }
+
+        private static void CopyTree(string from, string to, ref int files, ref long bytes, ref int skipped)
+        {
+            if (!Directory.Exists(to)) Directory.CreateDirectory(to);
+            foreach (string f in Directory.GetFiles(from))
+            {
+                string d = Path.Combine(to, Path.GetFileName(f));
+                if (File.Exists(d)) { skipped++; continue; }
+                try { File.Copy(f, d, false); files++; bytes += new FileInfo(d).Length; }
+                catch { skipped++; }
+            }
+            foreach (string sub in Directory.GetDirectories(from))
+                CopyTree(sub, Path.Combine(to, Path.GetFileName(sub)), ref files, ref bytes, ref skipped);
+        }
         // ---------------- 找游戏 ----------------
         // 本地模式：游戏目录 addons 直接当库用，删除放行、装机只翻开关
         // 本地版：游戏目录 addons 就是库，没有第二条路。
