@@ -7893,7 +7893,9 @@ namespace Installer
             Image old = pics[idx];
             pics[idx] = img;
             if (old != null && !ReferenceEquals(old, img)) { try { old.Dispose(); } catch { } }
-            Invalidate();
+            Rectangle cr = CardRect(idx);
+            cr.Height += TH;                                   // 标题画在卡片下面那一条里，一起刷
+            Invalidate(cr);
         }
 
         /// <summary>

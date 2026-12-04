@@ -37,6 +37,7 @@ namespace Installer
         // WordBreak 文字排版），这就是滚动发卡/卡顿的主因。
         private readonly Dictionary<string, Bitmap> cardCache = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
         private int cacheW = -1;                // 缓存生成时的卡宽：宽度变了全部作废
+    private readonly Dictionary<string, string> cardSig = new Dictionary<string, string>(StringComparer.Ordinal);   // 位图对应的文字签名：签名变了就重渲染那一张
         private int cols = 1, cardW = 240, cardH = 200, gap = 12, imgH = 135;
         private int lastW = -1;
 
@@ -139,7 +140,7 @@ namespace Installer
             EmptyText = "";
             EmptyHint = "";
             Pulse.Forget(this);
-            ClearCardCache();
+            PruneCardCache();
             enterAt.Clear();
             lock (gate)
             {
@@ -293,7 +294,40 @@ namespace Installer
         {
             foreach (Bitmap b in cardCache.Values) if (b != null) b.Dispose();
             cardCache.Clear();
+            cardSig.Clear();
             cacheW = -1;
+        }
+
+        /// <summary>卡片位图对应的文字签名：影响画面内容的字段都算进来，签名一致才复用旧图。</summary>
+        private string SigOf(WsItem it)
+        {
+            bool owned = DownloadedIds.Contains(it.Id);
+            bool on = CheckMode && (CheckedIds.Contains(it.Id) || (CheckInstalled && owned));
+            return (it.Title ?? "") + "\u0001" + it.Subs + "\u0001" + it.Size + "\u0001" + (it.IsCollection ? "1" : "0")
+                 + "\u0001" + (owned ? "1" : "0") + "\u0001" + (UpdatedIds.Contains(it.Id) ? "1" : "0")
+                 + "\u0001" + (CheckMode ? "1" : "0") + "\u0001" + (on ? "1" : "0")
+                 + "\u0001" + (ThumbOf(it.Id) != null ? "1" : "0");
+        }
+
+        /// <summary>换一批结果时只扔掉不在新列表里的位图：同一批再搜一次不必整墙重铺（12-05 第一刀）。</summary>
+        private void PruneCardCache()
+        {
+            if (cardCache.Count == 0) return;
+            List<string> drop = new List<string>();
+            foreach (string key in cardCache.Keys)
+            {
+                bool keep = false;
+                for (int i = 0; i < items.Count; i++)
+                    if (items[i] != null && items[i].Id == key) { keep = true; break; }
+                if (!keep) drop.Add(key);
+            }
+            foreach (string key in drop)
+            {
+                Bitmap b;
+                if (cardCache.TryGetValue(key, out b) && b != null) b.Dispose();
+                cardCache.Remove(key);
+                cardSig.Remove(key);
+            }
         }
 
         /// <summary>
@@ -310,6 +344,7 @@ namespace Installer
         private void InvalidateCardById(string id)
         {
             cardCache.Remove(id);
+            cardSig.Remove(id);
             for (int i = 0; i < items.Count; i++)
                 if (items[i].Id == id) { Invalidate(CardRect(i)); return; }
         }
@@ -646,8 +681,13 @@ namespace Installer
         private Bitmap GetCardBitmap(WsItem it)
         {
             if (cardW != cacheW) ClearCardCache();
+            cacheW = cardW;                      // 记住这批位图按多宽渲染（漏了这句 = 每帧全墙重渲染，12-05 查出）
+            string sig = SigOf(it);              // 卡上的字会变（订阅数/已下载/勾选），签名一致才认旧图
             Bitmap b;
-            if (cardCache.TryGetValue(it.Id, out b) && b != null) return b;
+            string oldSig;
+            if (cardCache.TryGetValue(it.Id, out b) && b != null
+                && cardSig.TryGetValue(it.Id, out oldSig) && oldSig == sig) return b;
+            if (b != null) { try { b.Dispose(); } catch { } cardCache.Remove(it.Id); }
 
             int w = Math.Max(1, cardW), h = Math.Max(1, cardH);
             b = new Bitmap(w, h);
@@ -657,6 +697,7 @@ namespace Installer
                 PaintCard(g, it, w, h);
             }
             cardCache[it.Id] = b;
+            cardSig[it.Id] = sig;
             if (cardCache.Count > 400) ClearCardCache();    // 防涨：翻太多页时整体重来
             return b;
         }

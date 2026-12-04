@@ -1126,7 +1126,6 @@ namespace Installer
                     atEnd = idCount < PageSize || fresh.Count == 0;
                     pagesLoaded = append ? pagesLoaded + 1 : 1;
 
-                    grid.HideSkeleton();
                     retryPage = 0;
                     if (append) grid.AppendItems(fresh);
                     // 用户可能已经从推荐区直接进了某个详情页：搜索晚回来时别把详情页顶回墙

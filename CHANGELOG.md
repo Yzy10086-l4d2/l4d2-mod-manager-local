@@ -1,4 +1,18 @@
-﻿ 更新日志
+ 更新日志
+
+## 未发版（v0.6.83 之后）
+
+- 卡片位图缓存其实从来没生效（12-05 查出「信息出来之前整个画面重建」的根）：`cacheW` 只被写成 -1、从没赋过当前卡宽，
+  `GetCardBitmap` 每次进来都判「宽度变了」→ `ClearCardCache()` 把整墙位图 dispose 再逐个重渲染。淡入那 460ms 里
+  15 张卡 × 约 29 帧 ≈ 430 次全量重绘（每张都要缩封面、画标题和订阅数），滚动时同样每帧重铺。
+  现在补上 `cacheW = cardW`，一帧只贴图；另加文字签名 `cardSig`（标题/订阅/大小/合集/已下载/有更新/勾选/有图），
+  字变了才重渲染那一张，不会贴出旧文字。
+- 换搜索结果不再清整墙位图（新增 `PruneCardCache`）：不在新列表里的才扔掉，同一批再搜一次不重铺。
+- 搜索回来那一下少跑一趟：`grid.HideSkeleton()` 与随后的 `SetItems()`/`AppendItems()` 重复（后者自己会清骨架、
+  重排、Invalidate），删掉前者；失败分支的那句 `HideSkeleton()` 保留 —— 那里要留「点这里重试」。
+- 推荐区补图只刷那一格：`SetPicById` 从整块 `Invalidate()` 改成只刷 `CardRect(idx)` 加下面那条标题带。
+- 验证：`build.bat` 零错零警；十组离线自检全 exit=0；真机图 `gallery.png`、`gallery-scrolled.png`、`bases-checked.png`
+  复核，翻页后的卡片文字与勾选状态都正确。
 
 ## v0.6.83
 
