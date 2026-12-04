@@ -240,18 +240,10 @@ namespace Installer
 
         // ---------------------------------------------------------- 版式零件
 
-        /// <summary>分组标题 + 圆角卡片。标题在卡片外，是 iOS 分组列表的固定写法。</summary>
-        private Card AddGroup(string caption, int top, int height)
+        /// <summary>分组卡片（1204：卡片上方那行灰字标题已经删掉 —— 每页一两个，字的下半截被 16px 的标签框切掉一点；卡片位置与间距都不动）。</summary>
+        private Card AddGroup(int top, int height)
         {
             Panel host = pages[curPage];
-            Label head = new Label();
-            head.Text = caption;
-            head.SetBounds(24, top, 400, 16);
-            head.Font = Theme.UI;
-            head.ForeColor = Theme.Ink3;
-            head.BackColor = Color.Transparent;
-            host.Controls.Add(head);
-
             Card card = new Card();
             card.SetBounds(20, top + 18, ClientSize.Width - 40, height);
             host.Controls.Add(card);
@@ -311,7 +303,7 @@ namespace Installer
 
         private void BuildGeneral()
         {
-            Card s = AddGroup(Lang.S("常规"), 0, 232);
+            Card s = AddGroup(0, 232);
 
             RowTitle(s, Lang.S("减少动态效果"), 16, 8, 220);
             RowNote(s, Lang.S("关掉按钮与状态切换的过渡，低配机器更轻快"), 16, 28, 320);
@@ -404,7 +396,7 @@ namespace Installer
         /// </summary>
         private void BuildGameDir()
         {
-            Card s = AddGroup(Lang.S("游戏目录"), 0, 148);
+            Card s = AddGroup(0, 148);
 
             RowTitle(s, Lang.S("游戏根目录"), 16, 8, 200);
 
@@ -449,7 +441,7 @@ namespace Installer
         /// </summary>
         private void BuildWorkshop()
         {
-            Card s = AddGroup(Lang.S("MOD 来源"), 180, 176);
+            Card s = AddGroup(180, 176);
 
             // 左：Steam 工坊 + key
             RowTitle(s, Lang.S("Steam 创意工坊"), 16, 8, 250);
@@ -532,7 +524,7 @@ namespace Installer
 
         private void BuildDiagnostics()
         {
-            Card s = AddGroup(Lang.S("位置与诊断"), 0, 132);
+            Card s = AddGroup(0, 132);
 
             lblCfg = new Label();
             lblCfg.SetBounds(16, 8, 548, 16);
@@ -665,7 +657,7 @@ namespace Installer
         /// </summary>
         private void BuildAbout()
         {
-            Card s = AddGroup(Lang.S("作者与仓库"), 0, 176);
+            Card s = AddGroup(0, 176);
 
             RowTitle(s, Lang.S("作者"), 16, 8, 200);
 
@@ -725,7 +717,7 @@ namespace Installer
 
             // 新手引导入口（2026-12-04）：引导是独立窗口，这里只负责叫它一声，
             // 讲什么、怎么翻页都在 Guide.cs 里，改引导不用动设置窗口。
-            Card gd = AddGroup(Lang.S("新手引导"), 206, 76);   // 作者卡 18..194，留 12 间距，别压上去
+            Card gd = AddGroup(206, 76);   // 作者卡 18..194，留 12 间距，别压上去
             RowTitle(gd, Lang.S("怎么玩 MOD"), 16, 8, 300);
             RowNote(gd, Lang.S("4 件事：为什么用本工具 / 搬订阅 / 填 key / 两张测试图"), 16, 28, 430);
             FlatButton bgd = SoftButton(gd, "再看一遍", 460, 16, 104, 30);
@@ -986,7 +978,7 @@ namespace Installer
         /// </summary>
         private void BuildUpdate()
         {
-            Card s = AddGroup(Lang.S("程序更新"), 164, 104);
+            Card s = AddGroup(164, 104);
 
             lblUpd = new Label();
             lblUpd.SetBounds(16, 8, 548, 16);
