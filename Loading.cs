@@ -53,7 +53,10 @@ namespace Installer
         /// <summary>0..1 循环，一次扫光 1.6 秒（48 帧 × 33ms，配方里的基础值）。</summary>
         public static float Phase { get { return (tick % 48) / 48f; } }
 
-        /// <summary>在给定矩形上刷一道斜向高光（调用方负责裁剪，卡片才不会画出圆角）。</summary>
+        // 扫光带缓存：一屏几十张卡、每帧都新建渐变笔刷太费，按卡宽生成一张 1px 高的带子，之后直接贴图。
+        private static readonly Dictionary<int, Bitmap> sheenBands = new Dictionary<int, Bitmap>();
+
+        /// <summary>在给定矩形上刷一道柔光（调用方负责裁剪，卡片才不会画出圆角）。</summary>
         public static void PaintSheen(Graphics g, Rectangle r)
         {
             if (!Animating || r.Width <= 0 || r.Height <= 0) return;
@@ -63,21 +66,39 @@ namespace Installer
             float ph = Phase;
             float e = ph < 0.5f ? 2f * ph * ph : 1f - 2f * (1f - ph) * (1f - ph);   // ease-in-out：起止慢、中间快
             int x = r.X - band + (int)((r.Width + band) * e);
-            Color c = Color.FromArgb(26, 255, 255, 255);
+            Bitmap bmp = BandOf(band);
+            if (bmp == null) return;
+            try { g.DrawImage(bmp, new Rectangle(x, r.Y, band, r.Height)); }
+            catch { }
+        }
+
+        /// <summary>按宽度取一张渐变带（缓存，卡宽变了才重建；最多留 6 种宽度）。</summary>
+        private static Bitmap BandOf(int band)
+        {
+            Bitmap b;
+            if (sheenBands.TryGetValue(band, out b)) return b;
             try
             {
+                b = new Bitmap(band, 1, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using (Graphics gb = Graphics.FromImage(b))
                 using (LinearGradientBrush br = new LinearGradientBrush(
-                    new Rectangle(x, r.Y, Math.Max(1, band), Math.Max(1, r.Height)),
-                    Color.Transparent, Color.Transparent, LinearGradientMode.Horizontal))
+                    new Rectangle(0, 0, band, 1), Color.Transparent, Color.Transparent, LinearGradientMode.Horizontal))
                 {
                     ColorBlend blend = new ColorBlend(3);
-                    blend.Colors = new Color[] { Color.Transparent, c, Color.Transparent };
+                    blend.Colors = new Color[] { Color.Transparent, Color.FromArgb(26, 255, 255, 255), Color.Transparent };
                     blend.Positions = new float[] { 0f, 0.5f, 1f };
                     br.InterpolationColors = blend;
-                    g.FillRectangle(br, x, r.Y, band, r.Height);
+                    gb.FillRectangle(br, 0, 0, band, 1);
                 }
+                if (sheenBands.Count >= 6)
+                {
+                    foreach (Bitmap old0 in sheenBands.Values) { try { old0.Dispose(); } catch { } }
+                    sheenBands.Clear();
+                }
+                sheenBands[band] = b;
+                return b;
             }
-            catch { }
+            catch { return null; }
         }
     }
 

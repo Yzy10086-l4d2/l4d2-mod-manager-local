@@ -505,7 +505,8 @@ namespace Installer
             FillVisibleFromCache(top, viewH);    // 缓存里的先上图（毫秒级），联网的随后补
 
             int total = TotalCount;
-            bool drewSk = false;      // 渐进式：整墙只留一个"下一张"骨架位（2026-12-01 用户定）
+            // 2026-12-05 用户：搜索中一整屏只冒出一张骨架、其余全空 —— 骨架屏该是整面墙一起铺、一起扫。
+            // 原来的 drewSk 门闩（12-01「整墙只留一个下一张骨架位」）在这里是反效果，去掉。
             for (int i = 0; i < total; i++)
             {
                 Rectangle r = CardRect(i);
@@ -515,7 +516,7 @@ namespace Installer
                 // 现在每张卡各自就绪各自出现，没图的那张画「加载中…」占位，不挡别人。
                 if (i >= items.Count)
                 {
-                    if (!drewSk) { DrawSkeletonCard(g, r, i); drewSk = true; }
+                    DrawSkeletonCard(g, r, i);
                     continue;
                 }
                 {
@@ -523,7 +524,7 @@ namespace Installer
                     bool ready0 = ShowAll || it0 == null || string.IsNullOrEmpty(it0.Preview) || ThumbOf(it0.Id) != null;
                     if (!ready0)
                     {
-                        if (!drewSk) { DrawSkeletonCard(g, r, i); drewSk = true; }
+                        DrawSkeletonCard(g, r, i);
                         continue;
                     }
                     {
