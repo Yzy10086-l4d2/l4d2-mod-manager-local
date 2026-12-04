@@ -4585,10 +4585,20 @@ namespace Installer
                         int recAvail = whole - candH - Dpi.S(6);
                         int rows = (recAvail - Dpi.S(24)) / Dpi.S(pitch);
                         if (rows > 4) rows = 4;      // 2026-11-26 用户定：最多 4 行，再多就成一堵墙了
-                        if (rows < 1) rows = 1;
+                        // 2026-12-05 用户定：候选列表要挤的时候，推荐区自动让行，但**最低 2 行**。
+                        // 只够 1 行时不再画 1 行（那半截最难看），而是把列表再收一点、腾出第 2 行；
+                        // 列表收到 listMin 还放不下 2 行，就整块让位（下面那条 whole - recH < 60 的既有判断）。
+                        if (rows < 2)
+                        {
+                            rows = 2;
+                            int need2 = Dpi.S(24) + rows * Dpi.S(pitch) + Dpi.S(6);
+                            candH = Math.Max(listMin, whole - need2);
+                        }
                         recH = Dpi.S(24) + rows * Dpi.S(pitch);
                     }
-                    if (whole - recH < Dpi.S(60)) { recPanel.Visible = false; }   // 列太矮就整块让给候选
+                    // 列太矮就整块让给候选；12-05 追加一条：连「候选最小高度 + 推荐 2 行」都摆不下时也整块让位，
+                    // 否则推荐区会从列底溢出去、被父控件裁掉半截（比不显示更难看）。
+                    if (whole - recH < Math.Max(Dpi.S(60), candH + Dpi.S(6))) { recPanel.Visible = false; }
                     else
                     {
                         // 2026-12-02 用户定：推荐区**贴列底**，不要因为列表短就往上提。
