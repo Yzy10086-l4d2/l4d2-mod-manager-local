@@ -684,6 +684,14 @@ namespace Installer
             downsPage.Visible = dm;
             int pageTop = dm ? S(14) + S(34) : S(56) + S(34);
             downsPage.SetBounds(m, pageTop, W - 2 * m, Math.Max(S(200), H - pageTop - S(12)));
+            // 顶栏那一条（分段控件所在）在「卡片墙 / 详情 / 我的下载」之间切换后会留成没画过的黑块：
+            // 子控件自己没被作废、窗体又不画被它盖住的地方。切完顺手把这条带作废一次（2026-12-04）。
+            if (segMode != null && segMode.Visible)
+            {
+                int bandW = Math.Max(0, ClientSize.Width - segMode.Left);
+                Invalidate(new Rectangle(segMode.Left, segMode.Top, bandW, segMode.Height));
+                segMode.Invalidate();
+            }
 
             // 底部状态 + 翻页
             int by = H - bottom + S(6);
@@ -2829,6 +2837,10 @@ namespace Installer
                     long savedSize = 0;
                     try { savedSize = new FileInfo(dest).Length; } catch { }
                     Workshop.RememberDownload(it.Id, name, it.Updated, savedSize);   // 记 id→文件名/更新时间/大小：检查更新要用
+                    // 收尾要在这儿直接写，不能塞进下面的 Ui(...)：用户一下完就关窗 / 切走时 Ui 整段丢掉
+                    // （IsDisposed 直接 return），结果文件早落盘了，记录却永远停在「下载中」——
+                    // 界面上进度 0、暂停/取消点了没反应、重新下载还被拦，只能重启（2026-12-04 用户遇到）。
+                    WorkshopDownloads.Finish(it.Id, true, dest, savedSize, "");
                     Ui(delegate()
                     {
                         bool mine = detailItem != null && string.Equals(detailItem.Id, it.Id, StringComparison.Ordinal);
@@ -2836,9 +2848,6 @@ namespace Installer
                         btnGet.Enabled = true;
                         grid.DownloadedIds.Add(it.Id);
                         grid.Invalidate();
-                        long sz = 0;
-                        try { sz = new FileInfo(dest).Length; } catch { }
-                        WorkshopDownloads.Finish(it.Id, true, dest, sz, "");
                         if (mine)
                             lblState.Text = "已下载到库里：" + name + (note.Length > 0 ? "（" + note + "）" : "（已自动刷新方案树）");
                         // 下完立刻刷主界面，不用等关窗（用户 2026-11-21 反馈）
@@ -2874,12 +2883,12 @@ namespace Installer
                 }
                 catch (Exception ex)
                 {
+                    WorkshopDownloads.Finish(it.Id, false, "", 0, ex.Message);   // 同上：失败也要落记录，别卡在「下载中」
                     Ui(delegate()
                     {
                         bool mine = detailItem != null && string.Equals(detailItem.Id, it.Id, StringComparison.Ordinal);
                         if (mine) EndDownBar();
                         btnGet.Enabled = true;
-                        WorkshopDownloads.Finish(it.Id, false, "", 0, ex.Message);
                         if (mine) lblState.Text = "下载失败：" + ex.Message;
                     });
                     Core.Log("FAIL", "画廊下载失败 " + it.Id + ": " + ex.Message);
@@ -2913,6 +2922,8 @@ namespace Installer
                 try
                 {
                     WorkshopDownloads.Begin(it.Id, it.Title, it.Url ?? "", "");   // 进「下载管理」，切走也看得见
+                    WorkshopDownloads.Ctl(it.Id);                                  // 占住开关：下载页靠「有没有开关」判断线程还在不在，
+                                                                                   // GameBanana 这条路不传开关，不占会被当成幽灵记录收掉
                     msg = Workshop.GbInstall(it, out added, delegate(string stage)
                     {
                         BeginInvoke((MethodInvoker)delegate() { lblState.Text = stage; });

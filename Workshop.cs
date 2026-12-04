@@ -3810,7 +3810,8 @@ namespace Installer
                 seen[cid] = true;
                 WsColl c = new WsColl();
                 c.Id = cid;
-                c.Title = CleanHtml(ms[i].Groups[2].Value);
+                // 合集名走 JStr 解 JSON 转义（\uXXXX 那种），不然俄文/中文合集名会显示成一串 \u043c\u0444
+                c.Title = CleanHtml(JStr(ms[i].Value, "title"));
                 list.Add(c);
             }
             try { Core.Log("INFO", "合集 " + id + "：" + list.Count + " 个"); } catch { }

@@ -100,7 +100,9 @@ namespace Installer
             drip.Interval = 300;
             drip.Tick += delegate
             {
-                if (!dirty || IsDisposed) return;
+                if (IsDisposed) return;
+                SweepGhosts();                       // 先收「线程早没了、状态还写着下载中」的幽灵记录
+                if (!dirty) return;
                 dirty = false;
                 try { RefreshPage(); } catch { }
             };
@@ -281,7 +283,8 @@ namespace Installer
         /// <summary>这条下载记录归在树的哪个位置（"大类 › 小类 › 位置"）；没归上返回空串。</summary>
         private string SlotTextOf(WsDownload d)
         {
-            string fn = d != null && d.Path.Length > 0 ? Path.GetFileName(d.Path) : "";
+            string src = FileOf(d);
+            string fn = src.Length > 0 ? Path.GetFileName(src) : "";
             if (fn.Length == 0) return "";
             string v;
             if (slotOfFile.TryGetValue(fn, out v)) return v;
@@ -361,7 +364,7 @@ namespace Installer
             if (row < 0 || row >= data.Count) return;
             WsDownload d = data[row];
             ModGroup g = null;
-            try { if (d != null && d.Path.Length > 0) g = owner.GroupOfFile(Path.GetFileName(d.Path)); } catch { }
+            try { string src = FileOf(d); if (src.Length > 0) g = owner.GroupOfFile(Path.GetFileName(src)); } catch { }
             if (g == null) { MessageBox.Show("这条还没进 MOD 库（文件可能不在了），先下载或重扫一次再改。"); return; }
             owner.SetModCatFor(g);
             slotOfFile.Clear();
@@ -526,8 +529,10 @@ namespace Installer
                 while (e0 + 1 < data.Count && levelOf[e0 + 1] == 1) e0++;
                 // 2026-12-02 审计：卡片左边距原来是 2、右边 10，一张卡左右不对称；卡与卡之间只有 8。
                 // 统一成左右各 8、卡间 10（上下各 5 由行高补足）。
-                int top0 = yOf[s0] - scroll - S(5);
-                int hh = (yOf[e0] + hOf[e0]) - yOf[s0] + S(10);
+                // 卡间留 10 = 上下各 5：卡顶往下让 5、卡高收 10。原来写成「上移 5、高度加 10」，
+                // 结果每张卡比行高多出 10px，下一张卡正好压在前一张卡的下边上（2026-12-04 用户反馈「都挤在一起重叠」）。
+                int top0 = yOf[s0] - scroll + S(5);
+                int hh = (yOf[e0] + hOf[e0]) - yOf[s0] - S(10);
                 if (top0 + hh > 0 && top0 < h)
                 {
                     Rectangle cr = new Rectangle(S(8), top0, Math.Max(S(80), w - S(16)), hh);
@@ -539,7 +544,10 @@ namespace Installer
                         g.DrawPath(pen, p);
                     }
                     // 分类胶囊只挂在「主 mod」那张卡上（配套行属于同一个卡、同一个位置，再挂一个只会打架）
-                    chipOf[s0] = ChipBounds(cr, ChipLabel(SlotTextOf(data[s0])));
+                    // 胶囊挂「主行」那条的中间，不挂整张卡：卡里带配套子行时，整卡中线正好落在子行标题上，
+                    // 会把「└ 配套 · …」压掉一截（2026-12-04 用户反馈「挤在一起重叠」）。
+                    Rectangle mr = new Rectangle(cr.X, cr.Y, cr.Width, hOf[s0] - S(10));
+                    chipOf[s0] = ChipBounds(mr, ChipLabel(SlotTextOf(data[s0])));
                     cardOf[s0] = cr;
                 }
                 s0 = e0;
@@ -570,19 +578,20 @@ namespace Installer
                 try { g.DrawImage(img != null ? img : Placeholder(), tr); } catch { }
 
                 int cx = tr.Right + S(10);
-                int avail = w - cx - S(120);
+                int avail = w - cx - S(levelOf[i] == 0 ? 120 : 12);   // 只有主行要躲胶囊，子行别白让 120px
                 // 胶囊挪到正文同一水平线后，正文右边界让到胶囊左边，别让字压上去
                 if (levelOf[i] == 0 && chipOf.ContainsKey(i))
                 {
                     int lim = chipOf[i].Left - S(8) - cx;
-                    if (lim >= S(60) && lim < avail) avail = lim;
+                    if (lim < S(40)) lim = S(40);        // 窄窗口下胶囊挤过来时，宁可截字也不让字压在胶囊上
+                    if (lim < avail) avail = lim;
                 }
                 WsState.Info st = i < rowState.Count ? rowState[i] : WsState.Of(d.Id);
                 string title = (levelOf[i] == 1 ? "└ 配套 · " : "") + (Favorites.Has(d.Id) ? "★ " : "") + (d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id));
                 TextRenderer.DrawText(g, title, Theme.UI, new Rectangle(cx, y + S(8), avail, S(20)), Theme.Ink,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 string slotTxt = SlotTextOf(d);
-                string meta = d.SizeText + " · " + MetaText(st, d) + WorkshopDownloads.ParentText(d.Id)
+                string meta = SizeTextOf(st, d) + " · " + MetaText(st, d) + WorkshopDownloads.ParentText(d.Id)
                     + " · " + Lang.S("位置") + " " + (slotTxt.Length > 0 ? slotTxt : Lang.S("未归类"));
                 TextRenderer.DrawText(g, meta, Theme.UISmall, new Rectangle(cx, y + S(27), avail, S(16)), Theme.Ink3,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -598,7 +607,7 @@ namespace Installer
                 }
                 else if (st.State == WsState.Broken)
                 {
-                    TextRenderer.DrawText(g, "进游戏会缺件：" + Short(st.Why), Theme.UISmall, new Rectangle(cx, y + rh - S(15), avail, S(14)), Theme.Accent,
+                    TextRenderer.DrawText(g, "进游戏会缺件：" + Short(st.Why), Theme.UISmall, new Rectangle(cx, y + rh - S(13), avail, S(14)), Theme.Accent,
                         TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 }
 
@@ -698,9 +707,10 @@ namespace Installer
         {
             try
             {
-                if (!string.IsNullOrEmpty(d.Path))
+                string src = FileOf(d);
+                if (src.Length > 0)
                 {
-                    string stem = Path.Combine(Path.GetDirectoryName(d.Path) ?? "", Path.GetFileNameWithoutExtension(d.Path));
+                    string stem = Path.Combine(Path.GetDirectoryName(src) ?? "", Path.GetFileNameWithoutExtension(src));
                     foreach (string ext in new string[] { ".jpg", ".jpeg", ".png", ".gif" })
                     {
                         string cand = stem + ext;
@@ -821,6 +831,58 @@ namespace Installer
         private WsDownload Sel() { return selIndex >= 0 && selIndex < data.Count ? data[selIndex] : null; }
 
         /// <summary>
+        /// 幽灵记录：状态写着「下载中」，背后那个下载线程却早就没了（开关被收走）。
+        /// 停在这种状态时进度永远是 0、暂停/取消点了没反应、重新下载又被拦，用户只能重启程序
+        /// （2026-12-04 实测：文件 19:11:23 就落盘了，记录还停在 19:09 的 downloading）。
+        /// 这里分两种收法：文件其实已经在了 → 补成「已完成」并写回真实路径；真的没下完 → 收成「已中断」。
+        /// 只认「没线程 + 距最后一次进度 15 秒以上」两条同时成立，刚点下下载的那几百毫秒不会误伤。
+        /// </summary>
+        private void SweepGhosts()
+        {
+            for (int i = 0; i < data.Count; i++)
+            {
+                WsDownload d = data[i];
+                if (d == null || !d.Running) continue;
+                if (WorkshopDownloads.Alive(d.Id)) continue;
+                int secs = (int)(DateTime.Now - d.LastTick).TotalSeconds;
+                if (secs < 15) continue;
+                WsState.Info st = WsState.Of(d.Id);
+                if (st.State == WsState.Complete || st.State == WsState.HasUpdate)
+                {
+                    try { WorkshopDownloads.Finish(d.Id, true, st.File, st.Size, ""); } catch { }
+                    continue;
+                }
+                try { WorkshopDownloads.Stall(d.Id, secs); } catch { }
+            }
+        }
+
+        /// <summary>
+        /// 这条记录实际落在哪个文件上：记录里的路径优先；记录没存路径时，按工坊 ID 让 WsState 认一份
+        /// （下载后按 addoninfo 改过名的也认得出）。以前只认记录里的路径，于是「✓ 已下载 · 本地启用」
+        /// 和「保存到：—」同时出现，打开位置/删除两颗按钮也一起消失（2026-12-04 用户遇到）。
+        /// </summary>
+        private static string FileOf(WsDownload d)
+        {
+            if (d == null) return "";
+            try { if (!string.IsNullOrEmpty(d.Path) && File.Exists(d.Path)) return d.Path; } catch { }
+            try
+            {
+                WsState.Info st = WsState.Of(d.Id);
+                if (!string.IsNullOrEmpty(st.File) && File.Exists(st.File)) return st.File;
+            }
+            catch { }
+            return "";
+        }
+
+        /// <summary>大小：记录里没存（老记录/合集父项）就借状态判定那份，仍没有才显示破折号。</summary>
+        private static string SizeTextOf(WsState.Info st, WsDownload d)
+        {
+            if (d != null && d.Size > 0) return Core.Human(d.Size);
+            if (st != null && st.Size > 0) return Core.Human(st.Size);
+            return "—";
+        }
+
+        /// <summary>
         /// 右栏按钮：按当前这条记录的状态决定「出不出来」，不再一律摆出来灰着。
         /// 2026-12-01 用户反馈：常态 5 颗按钮里 2 颗永远点不动，看着像一堆工具其实多半没用。
         /// 可见即能用，所以 Enabled 直接跟着 Visible 走。
@@ -830,7 +892,8 @@ namespace Installer
             WsDownload sel = Sel();
             bool has = sel != null;
             bool down = has && (sel.Running || sel.Paused);
-            bool onDisk = has && sel.ExistsOnDisk;
+            string realFile = FileOf(sel);          // 记录里没存路径时按工坊 ID 认文件，别让按钮跟着消失
+            bool onDisk = realFile.Length > 0;
             // 2026-12-02 用户要求：文件已经下好、结构也完整时，这颗按钮不该叫「重新下载」——
             // 点一次就是几十上百兆重下一遍，多出来的 disk 副本还会滚成「(2)(3)」。
             // 换成「检查完整性」：点下去先校验 vpk 结构，完整就只报一句，不重下；坏了才走重下。
@@ -838,7 +901,7 @@ namespace Installer
             if (has)
             {
                 string why0;
-                try { intact = WsState.IsIntact(sel.Path, out why0); } catch { intact = false; }
+                try { intact = WsState.IsIntact(realFile, out why0); } catch { intact = false; }   // 按真实文件判，别让「检查完整性」变成重下 350MB
             }
             btnAgain.Text = intact ? Lang.S("检查完整性") : Lang.S("重新下载");
             btnAgain.Visible = has && sel.Url.Length > 0 && !(sel.Running || sel.Paused);
@@ -908,7 +971,8 @@ namespace Installer
             lblState.Text = (badge.Length > 0 ? badge : "✓ 已下载") + " · " + Lang.S("本地启用");
             lblState.ForeColor = st.Anomaly || sel.Paused ? Theme.Warn : Theme.Ok;
             if (st.State == WsState.Broken || st.State == WsState.Failed) lblState.ForeColor = Theme.Accent;
-            lblPath.Text = "保存到：" + (sel.Path.Length > 0 ? Path.GetDirectoryName(sel.Path) : "—");
+            string realFile = FileOf(sel);
+            lblPath.Text = "保存到：" + (realFile.Length > 0 ? Path.GetDirectoryName(realFile) : "—");
             bool running = sel.Running || sel.Paused;
             bar.Visible = running; lblProgLeft.Visible = running; lblProgRight.Visible = running;
             if (running)
@@ -981,13 +1045,14 @@ namespace Installer
         {
             WsDownload d = Sel();
             if (d == null) return 2;
+            string file = FileOf(d);
             string why = "";
             bool ok = false;
-            try { ok = WsState.IsIntact(d.Path, out why); } catch { ok = false; }
+            try { ok = WsState.IsIntact(file, out why); } catch { ok = false; }
             if (ok)
             {
                 long sz = 0;
-                try { sz = new FileInfo(d.Path).Length; } catch { }
+                try { sz = new FileInfo(file).Length; } catch { }
                 lblStatus.Text = Lang.S("已校验：结构完整") + (sz > 0 ? "（" + Core.Human(sz) + "）" : "")
                     + Lang.S("，不用重新下载。");
                 return 0;
@@ -996,7 +1061,7 @@ namespace Installer
             string bad = why.Length > 0 ? why : "文件不在";
             string delWhy = "";
             bool gone = false;
-            try { gone = WsNet.DeleteBroken(d.Path, out delWhy); } catch { gone = false; }
+            try { gone = WsNet.DeleteBroken(file, out delWhy); } catch { gone = false; }
             if (!gone)
             {
                 lblStatus.Text = Lang.S("校验没通过：") + bad + Lang.S("。这份坏文件删不掉（") + delWhy
@@ -1089,14 +1154,15 @@ namespace Installer
         private void DeleteFile()
         {
             WsDownload d = Sel();
-            if (d == null || !d.ExistsOnDisk) return;
+            string file = FileOf(d);
+            if (file.Length == 0) return;
             if (MessageBox.Show(this, "把这个文件删掉？", "从磁盘删除", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
             try
             {
-                File.Delete(d.Path);
+                File.Delete(file);
                 WorkshopDownloads.Remove(d);
                 if (owner != null) owner.AfterDownloadDeleted(d.Id);
-                lblStatus.Text = "已删除：" + Path.GetFileName(d.Path);
+                lblStatus.Text = "已删除：" + Path.GetFileName(file);
             }
             catch (Exception ex) { lblStatus.Text = "删不掉：" + ex.Message; }
         }
@@ -1104,8 +1170,9 @@ namespace Installer
         private void Locate()
         {
             WsDownload d = Sel();
-            if (d == null || !d.ExistsOnDisk) return;
-            try { Process.Start("explorer.exe", "/select,\"" + d.Path + "\""); } catch { }
+            string file = FileOf(d);
+            if (file.Length == 0) return;
+            try { Process.Start("explorer.exe", "/select,\"" + file + "\""); } catch { }
         }
 
         private void OpenFolder(string dir)

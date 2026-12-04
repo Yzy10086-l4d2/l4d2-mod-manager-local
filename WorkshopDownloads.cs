@@ -96,6 +96,17 @@ namespace Installer
             return d != null && (d.Running || d.Paused);
         }
 
+        /// <summary>
+        /// 这条记录背后还有没有活的下载线程。线程一开工就拿走开关（Ctl），
+        /// 暂停 / 取消 / 卡死 / 正常下完都会把开关收走（DropCtl）。
+        /// 所以「状态写着下载中、开关却没了」= 线程早就不在了，界面必须自己收尾，
+        /// 否则会永远停在「下载中…」，暂停 / 取消点了也没反应（2026-12-04 用户遇到）。
+        /// </summary>
+        public static bool Alive(string id)
+        {
+            lock (gate) { return ctls.ContainsKey(id ?? ""); }
+        }
+
         public static WsNet.DlCtl Ctl(string id)
         {
             Ensure();
@@ -354,6 +365,7 @@ namespace Installer
                 }
                 Trim();
             }
+            DropCtl(id);          // 线程到此结束，开关作废：Alive() 才能如实回答「还有没有它在跑」
             Save();
             Fire();
         }
