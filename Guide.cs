@@ -116,6 +116,16 @@ namespace Installer
                             bad++;
                             Console.WriteLine("[FAIL] guide: 第 3 屏的「怎么拿 key」该露的没露、该藏的没藏");
                         }
+                        if (i == 3)
+                        {
+                            // 封面是后台线程拉的（先选优选 IP，约 2 秒），不等就只能拍到「封面加载中」
+                            DateTime t0 = DateTime.Now;
+                            while (!f.CoversReady() && (DateTime.Now - t0).TotalSeconds < 12.0)
+                            {
+                                Application.DoEvents();
+                                Thread.Sleep(80);
+                            }
+                        }
                         if (i == 3 && f.TestCardsBad())
                         {
                             bad++;
@@ -283,7 +293,7 @@ namespace Installer
             btnSkip = new FlatButton();
             btnSkip.Plain = true;
             btnSkip.SetBounds(Pad, 498, 260, 32);
-            btnSkip.Click += delegate { SkipAll(); };
+            btnSkip.Click += delegate { OnSkip(); };
             Controls.Add(btnSkip);
 
             btnBack = new FlatButton();
@@ -349,6 +359,12 @@ namespace Installer
             Goto(i);
         }
 
+        /// <summary>自检用：两张测试图都拿到没（截图前等它，别拍到「封面加载中」）。</summary>
+        internal bool CoversReady()
+        {
+            return coverA != null && coverB != null;
+        }
+
         /// <summary>自检用：有控件跑出客户区就返回 true。</summary>
         internal bool ShotOutside()
         {
@@ -377,7 +393,10 @@ namespace Installer
 
             btnBack.Visible = step >= 1;
             btnNext.Text = Lang.S(last ? "开始使用" : "下一步");
-            btnSkip.Text = Lang.S("跳过，以后在设置里补");
+            // 第 1 屏是「整段引导要不要看」，跳过＝全走；后面几步跳过只放掉当前这一件。
+            if (step == 0) btnSkip.Text = Lang.S("跳过整个引导，以后在设置里补");
+            else if (last) btnSkip.Text = Lang.S("跳过，直接开始");
+            else btnSkip.Text = Lang.S("这步跳过");
 
             SetButtons(false);
             lblKeyState.Visible = false;
@@ -460,6 +479,14 @@ namespace Installer
             if (busy) return;
             Guide.MarkSeen();
             Close();
+        }
+
+        /// <summary>左下那颗「跳过」：第 1 屏放掉整段引导，后面几屏只放掉当前这一步。</summary>
+        void OnSkip()
+        {
+            if (busy) return;
+            if (step <= 0) { SkipAll(); return; }
+            Next();
         }
 
         void SetButtons(bool running)
