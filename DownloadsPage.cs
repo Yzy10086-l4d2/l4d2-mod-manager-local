@@ -322,12 +322,16 @@ namespace Installer
             return (k > 0 ? slotPath.Substring(0, k) : slotPath).Trim();
         }
 
-        private Rectangle ChipBounds(Rectangle card, string label)
+        private Rectangle ChipBounds(Rectangle card, Rectangle row, string label)
         {
             Size sz = TextRenderer.MeasureText(label, Theme.UISmall);
             int cw = Math.Min(S(200), sz.Width + S(18));
             int ch = S(20);
-            return new Rectangle(card.Right - S(8) - cw, card.Bottom - S(8) - ch, cw, ch);
+            // 和主行正文同一水平线居中（以前贴卡片下沿，看着像要掉出去）
+            int y = row.Top + (row.Height - ch) / 2;
+            if (y < card.Top + S(6)) y = card.Top + S(6);
+            if (y > card.Bottom - S(6) - ch) y = card.Bottom - S(6) - ch;
+            return new Rectangle(card.Right - S(8) - cw, y, cw, ch);
         }
 
         private void DrawChip(Graphics g, int row, string slotPath, Rectangle r)
@@ -538,7 +542,8 @@ namespace Installer
                         g.DrawPath(pen, p);
                     }
                     // 分类胶囊只挂在「主 mod」那张卡上（配套行属于同一个卡、同一个位置，再挂一个只会打架）
-                    chipOf[s0] = ChipBounds(cr, ChipLabel(SlotTextOf(data[s0])));
+                    Rectangle mrow = new Rectangle(S(8), yOf[s0] - scroll, Math.Max(S(80), w - S(16)), hOf[s0]);
+                    chipOf[s0] = ChipBounds(cr, mrow, ChipLabel(SlotTextOf(data[s0])));
                 }
                 s0 = e0;
             }
@@ -569,6 +574,12 @@ namespace Installer
 
                 int cx = tr.Right + S(10);
                 int avail = w - cx - S(120);
+                // 胶囊挪到正文同一水平线后，正文右边界让到胶囊左边，别让字压上去
+                if (levelOf[i] == 0 && chipOf.ContainsKey(i))
+                {
+                    int lim = chipOf[i].Left - S(8) - cx;
+                    if (lim >= S(60) && lim < avail) avail = lim;
+                }
                 WsState.Info st = i < rowState.Count ? rowState[i] : WsState.Of(d.Id);
                 string title = (levelOf[i] == 1 ? "└ 配套 · " : "") + (Favorites.Has(d.Id) ? "★ " : "") + (d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id));
                 TextRenderer.DrawText(g, title, Theme.UI, new Rectangle(cx, y + S(8), avail, S(20)), Theme.Ink,
