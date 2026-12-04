@@ -3395,9 +3395,37 @@ namespace Installer
 
         private bool foldLoaded;
 
+        // 12-04 起写在配置目录（%APPDATA%\L4D2Local），不再跟着 exe 落一地在桌面。
         private static string FoldFile
         {
+            get { return string.IsNullOrEmpty(Core.CfgDir) ? "" : Path.Combine(Core.CfgDir, "方案树折叠.ini"); }
+        }
+
+        /// <summary>旧位置：0.6.82 及以前写在 exe 旁边。只用来搬一次家，搬完不再读写它。</summary>
+        private static string FoldFileLegacy
+        {
             get { return string.IsNullOrEmpty(Core.PkgDir) ? "" : Path.Combine(Core.PkgDir, "方案树折叠.ini"); }
+        }
+
+        /// <summary>读一份折叠文件，返回「文件在不在」；格式不认识的行走忽略。</summary>
+        private bool ReadFold(string path)
+        {
+            foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
+            {
+                string s = raw.TrimEnd();
+                if (s.Length == 0 || s[0] == '#') continue;
+                if (s.StartsWith("cat=", StringComparison.Ordinal))
+                {
+                    string v = s.Substring(4).Trim();
+                    if (v.Length > 0) folded.Add(v);
+                }
+                else if (s.StartsWith("sub=", StringComparison.Ordinal))
+                {
+                    string[] p = s.Substring(4).Split('\t');
+                    if (p.Length >= 2 && p[0].Trim().Length > 0) folded.Add(SubKey(p[0].Trim(), p[1].Trim()));
+                }
+            }
+            return true;
         }
 
         private void LoadFold()
@@ -3409,23 +3437,18 @@ namespace Installer
             try
             {
                 string f = FoldFile;
-                if (f.Length > 0 && File.Exists(f))
+                if (f.Length > 0 && File.Exists(f)) had = ReadFold(f);
+                else
                 {
-                    had = true;
-                    foreach (string raw in File.ReadAllLines(f, Encoding.UTF8))
+                    // 旧版那份在 exe 旁边：读进来、立刻落一份到配置目录；旧文件不替用户删，用完就当没看见
+                    string oldFile = FoldFileLegacy;
+                    if (f.Length > 0 && oldFile.Length > 0
+                        && !string.Equals(oldFile, f, StringComparison.OrdinalIgnoreCase)
+                        && File.Exists(oldFile))
                     {
-                        string s = raw.TrimEnd();
-                        if (s.Length == 0 || s[0] == '#') continue;
-                        if (s.StartsWith("cat=", StringComparison.Ordinal))
-                        {
-                            string v = s.Substring(4).Trim();
-                            if (v.Length > 0) folded.Add(v);
-                        }
-                        else if (s.StartsWith("sub=", StringComparison.Ordinal))
-                        {
-                            string[] p = s.Substring(4).Split('\t');
-                            if (p.Length >= 2 && p[0].Trim().Length > 0) folded.Add(SubKey(p[0].Trim(), p[1].Trim()));
-                        }
+                        had = ReadFold(oldFile);
+                        if (had) SaveFold();
+                        Core.Log("OK", "方案树折叠状态：从 exe 目录搬到配置目录（旧文件留在原处，可删）");
                     }
                 }
             }
