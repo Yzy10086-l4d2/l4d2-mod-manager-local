@@ -68,6 +68,11 @@ namespace Installer
         /// <summary>记录有变化（新增 / 进度 / 结束 / 删除）。列表窗口订阅它刷新。</summary>
         public static event Action Changed;
 
+        // 进度回调一秒几十上百次，每次都 Fire 等于让界面把整页重排几十遍，消息队列会被灌满 ——
+        // 用户 12-04 反馈「进度条在刷的时候做别的操作必然卡死」。界面 150ms 刷一次肉眼看不出差别，
+        // 多出来的直接合并掉；学到总大小的那一次照旧立刻通知，别把「刚知道大小」也吞了。
+        private static DateTime lastProgFire = DateTime.MinValue;
+
         /// <summary>
         /// 每条下载的暂停 / 取消开关：下载线程在每个读循环里查它。
         /// 这里只负责把开关递到线程手上，状态什么时候变由线程自己停下来后调 Pause / Cancel —— 那样记下的进度才是真的。
@@ -345,7 +350,16 @@ namespace Installer
                     break;
                 }
             }
-            if (hit) { if (learnedSize) Save(); Fire(); }
+            if (hit)
+            {
+                if (learnedSize) Save();
+                DateTime now = DateTime.Now;
+                if (learnedSize || (now - lastProgFire).TotalMilliseconds >= 150)
+                {
+                    lastProgFire = now;
+                    Fire();
+                }
+            }
         }
 
         public static void Finish(string id, bool ok, string path, long size, string error)
