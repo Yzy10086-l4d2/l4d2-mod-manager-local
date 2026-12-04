@@ -177,7 +177,9 @@ namespace Installer
             Shown += delegate { Theme.ApplyChrome(this); Theme.DeepNative(this); };
         }
 
-        /// <summary>自检用：翻到第 i 页（走和鼠标点一样的事件路径），好逐页截图。</summary>
+        /// <summary>自检用：翻到第 i 页（走和鼠标点一样的事件路径），好逐页截图。
+        /// 滑块是缓动动画（15ms 一帧、0.4 系数），以前翻完立刻截，截到的是「内容已是新页、
+        /// 滑块还停在上页」的半路帧 —— 四张图里滑块位置全对不上。这里等它停稳再返回。</summary>
         internal void ShowTabForTest(int i)
         {
             if (segTab == null) return;
@@ -185,6 +187,11 @@ namespace Installer
             Application.DoEvents();
             PerformLayout();
             Application.DoEvents();
+            for (int g = 0; g < 60 && segTab.Animating; g++)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(10);
+            }
         }
 
         /// <summary>自检用：作者卡现在到底是什么样（昵称 + 头像有没有真的载入）。</summary>

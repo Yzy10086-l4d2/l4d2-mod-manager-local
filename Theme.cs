@@ -47,18 +47,21 @@ namespace Installer
 
         public static readonly Palette Graphite = new Palette
         {
-            Bg = C(18, 18, 18),          // 再压暗一档：卡片和画布的亮度差拉开了，才有"浮起来"的层级
-            Surface = C(26, 26, 26),
-            SurfaceAlt = C(32, 32, 32),
-            BtnHover = C(40, 40, 40),
-            BtnDown = C(48, 48, 48),
-            Chip = C(36, 36, 36),
-            ChipHover = C(45, 45, 45),
-            ChipDown = C(54, 54, 54),
-            Line = C(42, 42, 42),
-            LineSoft = C(32, 32, 32),
+            // 2026-12-04：底盘从纯中性灰（R=G=B）换成带蓝的冷灰，取自 USB 版 v2.63 那套
+            // （画布 #1E2126 / 树 #181A1E / 更深 #0F1114）。明度秩序保持不变：画布最暗、卡片亮一档、
+            // 胶囊与输入再亮一档 —— 只换色相，不动层次，所以所有既有绘制代码不用改。
+            Bg = C(24, 27, 32),          // #181B20 画布：比卡片暗 6 档，卡片才浮得起来
+            Surface = C(30, 33, 38),     // #1E2126 卡片 / 面板（USB 版的主底色）
+            SurfaceAlt = C(42, 46, 53),  // #2A2E35 输入框与胶囊：比卡片亮一档，一眼看得出能打字
+            BtnHover = C(48, 53, 61),
+            BtnDown = C(57, 62, 71),
+            Chip = C(44, 48, 56),
+            ChipHover = C(53, 58, 67),
+            ChipDown = C(62, 68, 78),
+            Line = C(48, 52, 60),        // #30343C 结构线
+            LineSoft = C(38, 42, 49),
             Ink = C(233, 236, 239),
-            Ink2 = C(167, 176, 186),
+            Ink2 = C(150, 158, 169),     // #969EA9 次要字（对卡片 6.7:1）
             Ink3 = C(139, 149, 162),      // 对卡片 5.97:1；对选中行底(TreeSel) 4.61:1、对胶囊 5.04:1
                                           // （原来 139,147,158 在选中行只有 4.02、胶囊 4.39，不到 AA 的 4.5）
             // 深底上的主按钮用饱和度更高的红，白字 5.9:1；悬停提亮、按下压深
@@ -78,16 +81,16 @@ namespace Installer
             RowOn = C(27, 42, 31),
             RowOff = C(44, 39, 24),
             RowGame = C(27, 38, 50),
-            CardEdge = C(42, 42, 42),
-            SegTrack = C(36, 36, 36),
-            SegEdge = C(56, 56, 56),
-            TrackOff = C(55, 55, 55),
+            CardEdge = C(48, 52, 60),
+            SegTrack = C(44, 48, 56),
+            SegEdge = C(62, 68, 78),
+            TrackOff = C(62, 68, 78),
             TrackEdge = C(110, 116, 124),   // 对卡片 3.42:1：轨道本身太暗，靠这一圈 1px 边交代「这是个可点的开关」
             ThumbOn = C(22, 25, 29),
         
-            TreeBg = C(22, 22, 22),
+            TreeBg = C(28, 31, 36),
             TreeSel = C(45, 30, 31),
-            TreeHover = C(34, 34, 34),
+            TreeHover = C(40, 44, 51),
             TreeBranch = C(72, 78, 88),
         };
 
@@ -1016,7 +1019,7 @@ namespace Installer
             catch { }
         }
 
-        /// <summary>输入类控件统一外观：白底、一条细线、内边距靠系统。</summary>
+        /// <summary>输入类控件统一外观：底色比卡片亮一档（USB 版那套），一条细线、内边距靠系统。</summary>
         public static void Dress(Control c)
         {
             c.Font = UI;
@@ -1024,7 +1027,7 @@ namespace Installer
             {
                 TextBox t = (TextBox)c;
                 t.BorderStyle = BorderStyle.None;      // 原生边框是白线，改不掉；见 EdgeHook
-                t.BackColor = Surface;
+                t.BackColor = SurfaceAlt;              // 2026-12-04：原来跟卡片同色（Surface），凹进去看着像不能打字
                 t.ForeColor = Ink;
                 t.HandleCreated += delegate { AttachEdge(t); };
                 t.GotFocus += delegate { SetEdge(t, InputEdge); };
@@ -1034,7 +1037,7 @@ namespace Installer
             {
                 ComboBox cb = (ComboBox)c;
                 cb.FlatStyle = FlatStyle.Flat;
-                cb.BackColor = Surface;
+                cb.BackColor = SurfaceAlt;
                 cb.ForeColor = Ink;
                 // 原生下拉箭头永远按浅色画（WinForms 自己画的，不受深色影响），
                 // 所以打开自绘列表，再用一个小控件盖住那块白方块，画成当前主题的箭头。
@@ -1617,6 +1620,9 @@ namespace Installer
         {
             Pick(i);
         }
+
+        /// <summary>自测用：滑块还在动就别截图（不然截到的是「点了新页、滑块还停在上页」的半路帧）。</summary>
+        internal bool Animating { get { return anim.Enabled; } }
 
         private int CellWidth()
         {
