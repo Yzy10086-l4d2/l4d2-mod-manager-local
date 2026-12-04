@@ -8003,7 +8003,7 @@ namespace Installer
                     bool animOn = Theme.MotionEnabled;
                     if (animOn && !fadeAt.TryGetValue(fkey, out at))
                     {
-                        at = DateTime.Now.AddMilliseconds(Math.Min(i, 9) * 30);
+                        at = DateTime.Now.AddMilliseconds(Math.Min(i, 20) * 45);   // 逐张淡入：45ms 一张、一屏内不封顶（2026-12-04 用户要求别再整片一起淡）
                         fadeAt[fkey] = at;
                         if (!fadeTimer.Enabled) { fadeTimerStart = DateTime.Now; fadeTimer.Start(); }
                     }

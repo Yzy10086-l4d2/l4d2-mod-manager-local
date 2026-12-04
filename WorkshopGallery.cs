@@ -478,7 +478,7 @@ namespace Installer
                         DateTime at0;
                         if (!enterAt.TryGetValue(ekey, out at0))
                         {
-                            at0 = DateTime.Now.AddMilliseconds(Math.Min(i, 9) * 30);   // 级联 30ms，最多错开 270ms
+                            at0 = DateTime.Now.AddMilliseconds(Math.Min(i, 20) * 45);   // 逐张淡入：45ms 一张、一屏内不封顶（2026-12-04 用户要求）
                             enterAt[ekey] = at0;
                             if (!enterTimer.Enabled) { enterTimerStart = DateTime.Now; enterTimer.Start(); }
                         }
