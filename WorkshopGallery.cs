@@ -149,8 +149,21 @@ namespace Installer
             enterAt.Clear();
             lock (gate)
             {
-                foreach (Image im in imgs.Values) if (im != null) im.Dispose();
-                imgs.Clear();
+                // 新列表里还在的 Id 把缩略图留下：再搜同一批不必重新读盘、也不会先变回「加载中…」（12-05）
+                List<string> gone = new List<string>();
+                foreach (string key in imgs.Keys)
+                {
+                    bool keepIt = false;
+                    for (int i = 0; i < items.Count; i++)
+                        if (items[i] != null && items[i].Id == key) { keepIt = true; break; }
+                    if (!keepIt) gone.Add(key);
+                }
+                foreach (string key in gone)
+                {
+                    Image im;
+                    if (imgs.TryGetValue(key, out im) && im != null) im.Dispose();
+                    imgs.Remove(key);
+                }
                 pending.Clear();
                 queue.Clear();
                 hot.Clear();

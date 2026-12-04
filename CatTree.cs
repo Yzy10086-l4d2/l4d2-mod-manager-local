@@ -5386,7 +5386,8 @@ namespace Installer
             if (body == null) return;
             offset = Math.Max(0, Math.Min(offset, MaxOffset));
             bool bar = MaxOffset > 0;
-            int w = Math.Max(20, ClientSize.Width - (bar ? BarW : 0));
+            // 滚动条槽一直留着：内容变长时正文宽度不变，卡片/文字就不用整墙重排重画（12-05 用户报「信息一出来整页重建」）
+            int w = Math.Max(20, ClientSize.Width - BarW);
             body.SetBounds(0, -offset, w, body.Height);
             Invalidate();
         }
