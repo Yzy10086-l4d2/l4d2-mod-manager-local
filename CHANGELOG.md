@@ -1,6 +1,6 @@
  更新日志
 
-## 未发版（v0.6.83 之后）
+## v0.6.84
 
 - 「检查更新」接回真入口（12-05 用户定 A）：以前只查不给人看 —— 查完的结果弹给 `UpdateForm`，可那个窗口全仓只有自检在 `new`，
   `StartUpdates` 也没人调。现在 `Workshop.CheckUpdates` 把结果留在 `LastUpdates` 并抛一次 `UpdatesChecked`；
