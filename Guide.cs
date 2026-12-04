@@ -131,6 +131,11 @@ namespace Installer
                             f.HoverForTest(false);
                         }
                     }
+                    // 再补一张「从没填过 key」的样子（新机器第一次开引导看到的就是这张）
+                    Core.Cfg.WsApiKey = "";
+                    f.GotoStepForTest(2);
+                    Application.DoEvents();
+                    ShotPage(f, "guide-2-nokey.png");
                     Core.Cfg.WsApiKey = keepKey;
                     f.Close();
                 }
@@ -170,8 +175,7 @@ namespace Installer
         Label lblTitle, lblStep, lblState;
         Panel[] bar = new Panel[Steps];      // 进度：4 段，对应第 1~4 件事
         Panel shot, txt;
-        FlatButton btnBack, btnNext, btnSkip, btnAct, btnKeyHelp;
-        TextBox txtKey;
+        FlatButton btnBack, btnNext, btnSkip, btnAct;
         Label lblKeyState;
 
         // 搬家：运行时扫描的结果（面向新电脑，什么都可能没有）
@@ -262,14 +266,7 @@ namespace Installer
             btnAct.Click += delegate { ActClicked(); };
             Controls.Add(btnAct);
 
-            // 第 3 屏：API key 输入
-            txtKey = new TextBox();
-            txtKey.SetBounds(408, 336, 196, 26);
-            txtKey.BorderStyle = BorderStyle.FixedSingle;
-            txtKey.Font = Theme.UI;
-            Theme.Dress(txtKey);
-            txtKey.Visible = false;
-            Controls.Add(txtKey);
+
 
             lblKeyState = new Label();
             lblKeyState.SetBounds(408, 412, W - 408 - Pad, 52);
@@ -281,34 +278,7 @@ namespace Installer
             Controls.Add(lblKeyState);
 
 
-            // 第 3 屏：「怎么拿 key」直接开设置里那个现成向导（KeyGuideForm），
-            // 不在引导窗里再抄一份图文 —— 两处各写一套，改一处就漏一处。
-            btnKeyHelp = new FlatButton();
-            btnKeyHelp.Plain = true;
-            btnKeyHelp.Text = Lang.S("怎么拿 key");
-            btnKeyHelp.SetBounds(612, 333, 112, 26);
-            btnKeyHelp.Visible = false;
-            btnKeyHelp.Click += delegate
-            {
-                try
-                {
-                    using (KeyGuideForm w = new KeyGuideForm(txtKey.Text.Trim()))
-                    {
-                        if (w.ShowDialog(this) != DialogResult.OK) return;
-                        txtKey.Text = w.Key;
-                        txtKey.SelectionStart = txtKey.Text.Length;
-                        txtKey.SelectionLength = 0;
-                        lblKeyState.ForeColor = Theme.Ok;
-                        lblKeyState.Text = Lang.S("拿到了：点「保存 key」写进这台电脑。");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    lblKeyState.ForeColor = Theme.Warn;
-                    lblKeyState.Text = Lang.S("向导没打开：") + ex.Message;
-                }
-            };
-            Controls.Add(btnKeyHelp);
+
 
             btnSkip = new FlatButton();
             btnSkip.Plain = true;
@@ -344,14 +314,12 @@ namespace Installer
 
         // ---------------------------------------------------------- 翻页
 
-        /// <summary>自检用：第 3 屏的「怎么拿 key」得露出来，不能压住输入框和状态字。</summary>
+        /// <summary>自检用：第 3 屏只许有一颗按钮，不许再摆输入框（摆了就是两个填 key 的地方）。</summary>
         internal bool KeyHelpClash()
         {
-            if (Workshop.HasApiKey) return btnKeyHelp.Visible;   // 已经填好了还教一遍，就是重复引导
-            if (!btnKeyHelp.Visible) return true;
-            if (btnKeyHelp.Bounds.IntersectsWith(txtKey.Bounds)) return true;
-            if (btnKeyHelp.Bounds.IntersectsWith(lblKeyState.Bounds)) return true;
-            if (btnKeyHelp.Right > ClientSize.Width - 8) return true;
+            if (!btnAct.Visible || !btnAct.Enabled) return true;
+            if (btnAct.Bounds.IntersectsWith(lblKeyState.Bounds)) return true;
+            if (btnAct.Right > ClientSize.Width - 8) return true;
             return false;
         }
 
@@ -412,11 +380,9 @@ namespace Installer
             btnSkip.Text = Lang.S("跳过，以后在设置里补");
 
             SetButtons(false);
-            txtKey.Visible = false;
             lblKeyState.Visible = false;
             btnAct.Visible = false;
             btnAct.Top = 340;
-            btnKeyHelp.Visible = false;
             shot.Cursor = Cursors.Default;
             hotA = false;
             hotB = false;
@@ -438,30 +404,27 @@ namespace Installer
                     lblState.Visible = true;
                     break;
                 case 2:
+                    // 这屏不放输入框：拿 key 的向导里本来就能填、能测，
+                    // 外面再摆一个输入框加保存，就成了两个填 key 的地方（12-04 用户指出重复）。
+                    // 现在只留一颗按钮，点开向导走完，key 由这里接住并落盘。
                     lblTitle.Text = Lang.S("填一个 Steam API key，搜索快十倍");
                     lblStep.Text = Lang.F("第 {0} 件事 · 共 {1} 件", 3, Steps);
-                    txtKey.Visible = true;
                     lblKeyState.Visible = true;
-                    btnAct.Text = Lang.S("保存 key");
                     btnAct.Visible = true;
-                    btnAct.Top = 372;
-                    // 已有 key 就只显示状态，不再让人重填
+                    btnAct.Enabled = true;
+                    btnAct.Top = 340;
                     if (Workshop.HasApiKey)
                     {
-                        // 已经填过了：这屏就别再教一遍「怎么拿 key」，只留一句状态和「换一个 key」
                         lblTitle.Text = Lang.S("API key 已经填好，这步不用做");
-                        txtKey.Text = "";
-                        txtKey.Visible = false;
-                        btnKeyHelp.Visible = false;
                         btnAct.Text = Lang.S("换一个 key");
                         lblKeyState.ForeColor = Theme.Ok;
                         lblKeyState.Text = Lang.S("这台电脑已经填好 key，搜索已经在走官方接口。");
                     }
                     else
                     {
-                        btnKeyHelp.Visible = true;
+                        btnAct.Text = Lang.S("怎么拿 key");
                         lblKeyState.ForeColor = Theme.Ink3;
-                        lblKeyState.Text = Lang.S("把 32 位 key 粘进上面的框，点「保存 key」。");
+                        lblKeyState.Text = Lang.S("点这个按钮：打开申请页、填、测，三步走完 key 就存好了，不用自己复制粘贴。");
                     }
                     break;
                 default:
@@ -905,7 +868,7 @@ namespace Installer
         {
             if (busy) return;
             if (step == 1) StartMove();
-            else if (step == 2) SaveKey();
+            else if (step == 2) AskKey();
             // 第 4 屏没有按钮：两张卡本身就是入口，点了直接开详情页
         }
 
@@ -985,26 +948,36 @@ namespace Installer
 
         // ---------------------------------------------------------- 第 3 屏：key
 
-        void SaveKey()
+        /// <summary>点按钮 → 开设置里那个现成的拿 key 向导 → 回来的 key 直接测、直接存。</summary>
+        void AskKey()
         {
-            if (Workshop.HasApiKey && txtKey.Visible == false)
+            string key = "";
+            try
             {
-                // 已经有 key，点「换一个」→ 显示输入框
-                txtKey.Visible = true;
-                btnKeyHelp.Visible = false;
-                lblKeyState.ForeColor = Theme.Ink3;
-                lblKeyState.Text = Lang.S("把 32 位 key 粘进上面的框，点「保存 key」。");
-                btnAct.Text = Lang.S("保存 key");
-                txtKey.Focus();
+                using (KeyGuideForm w = new KeyGuideForm(""))
+                {
+                    if (w.ShowDialog(this) != DialogResult.OK) return;
+                    key = w.Key == null ? "" : w.Key.Trim();
+                }
+            }
+            catch (Exception ex)
+            {
+                lblKeyState.ForeColor = Theme.Warn;
+                lblKeyState.Text = Lang.S("向导没打开：") + ex.Message;
                 return;
             }
-            string key = txtKey.Text == null ? "" : txtKey.Text.Trim();
+            if (key.Length == 0) return;
             if (key.Length < 20)
             {
                 lblKeyState.ForeColor = Theme.Warn;
                 lblKeyState.Text = Lang.S("这串太短了，key 是 32 位，多半没复制全。");
                 return;
             }
+            SaveKey(key);
+        }
+
+        void SaveKey(string key)
+        {
             SetButtons(true);
             lblKeyState.ForeColor = Theme.Ink3;
             lblKeyState.Text = Lang.S("正在测这个 key…");
@@ -1029,9 +1002,7 @@ namespace Installer
                             catch { }
                             lblKeyState.ForeColor = Theme.Ok;
                             lblKeyState.Text = Lang.S("能用，已经存进这台电脑的配置。搜索现在走官方接口。");
-                            btnAct.Enabled = false;
-                            txtKey.Visible = false;
-                            btnKeyHelp.Visible = false;
+                            btnAct.Text = Lang.S("换一个 key");
                         }
                         else
                         {
