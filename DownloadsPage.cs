@@ -646,8 +646,16 @@ namespace Installer
                 Rectangle tr = new Rectangle(tx + indent, y + (rh - th) / 2, tw, th);
                 try { g.DrawImage(img != null ? img : Placeholder(), tr); } catch { }
 
+                WsState.Info st = i < rowState.Count ? rowState[i] : WsState.Of(d.Id);
+                // 12-05 边界排查：缺件 / 已删除 / 有更新这类角标，原来和右下角那颗分类胶囊画在同一水平线上，
+                // 两个框直接叠着互相盖。现在角标贴到胶囊左侧，正文右边界把两者一起让开。
+                string tagB = BadgeText(st, d);
+                Color fgB = BadgeColor(st, d);
+                int tagW = tagB.Length > 0 ? TextRenderer.MeasureText(tagB, Theme.UISmall).Width + S(12) : 0;
                 int cx = tr.Right + S(10);
-                int avail = w - cx - S(levelOf[i] == 0 ? 120 : 12);   // 只有主行要躲胶囊，子行别白让 120px
+                int reserve = levelOf[i] == 0 ? S(120) : S(12);
+                if (tagW > 0) reserve += tagW + S(10);
+                int avail = w - cx - reserve;
                 // 胶囊挪到正文同一水平线后，正文右边界让到胶囊左边，别让字压上去
                 if (levelOf[i] == 0 && chipOf.ContainsKey(i))
                 {
@@ -655,7 +663,6 @@ namespace Installer
                     if (lim < S(40)) lim = S(40);        // 窄窗口下胶囊挤过来时，宁可截字也不让字压在胶囊上
                     if (lim < avail) avail = lim;
                 }
-                WsState.Info st = i < rowState.Count ? rowState[i] : WsState.Of(d.Id);
                 string title = (levelOf[i] == 1 ? "└ 配套 · " : "") + (Favorites.Has(d.Id) ? "★ " : "") + (d.Title.Length > 0 ? d.Title : ("workshop_" + d.Id));
                 TextRenderer.DrawText(g, title, levelOf[i] == 0 ? Theme.H2 : Theme.UI, new Rectangle(cx, y + S(13), avail, S(24)), Theme.Ink,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -685,18 +692,19 @@ namespace Installer
                         TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 }
 
-                // 右侧状态角标
-                string tag = BadgeText(st, d);
-                Color fg = BadgeColor(st, d);
-                if (tag.Length > 0)
+                // 右侧状态角标：有归类胶囊时贴在胶囊左边（12-05 边界排查，原来两个框叠在一起）
+                if (tagB.Length > 0)
                 {
-                    Size sz = TextRenderer.MeasureText(tag, Theme.UISmall);
-                    Rectangle br2 = new Rectangle(w - S(12) - sz.Width - S(12), y + (rh - S(20)) / 2, sz.Width + S(12), S(20));
+                    int bx = w - S(12) - tagW;
+                    if (levelOf[i] == 0 && chipOf.ContainsKey(i) && chipOf[i].Width > 0)
+                        bx = chipOf[i].Left - S(8) - tagW;
+                    if (bx < cx + S(24)) bx = Math.Max(S(8), w - S(12) - tagW);   // 窄到挤不下就仍靠右，宁可截字
+                    Rectangle br2 = new Rectangle(bx, y + (rh - S(20)) / 2, tagW, S(20));
                     using (GraphicsPath p = Round(br2, S(10)))
-                    using (SolidBrush fb = new SolidBrush(Color.FromArgb(38, fg)))
-                    using (Pen pen = new Pen(Color.FromArgb(90, fg)))
+                    using (SolidBrush fb = new SolidBrush(Color.FromArgb(38, fgB)))
+                    using (Pen pen = new Pen(Color.FromArgb(90, fgB)))
                     { g.FillPath(fb, p); g.DrawPath(pen, p); }
-                    TextRenderer.DrawText(g, tag, Theme.UISmall, br2, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(g, tagB, Theme.UISmall, br2, fgB, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 }
             }
             // 分类胶囊：画在最后，压住卡底色，才像卡上的按钮
@@ -1059,7 +1067,6 @@ namespace Installer
         }
 
         internal int ItemCountForTest() { return data.Count; }
-
         /// <summary>自检：胶囊要能点中自己（画在哪就得能点哪）、顶边贴卡片高度中点、底边不许压到卡片下沿。</summary>
         internal string ChipsForTest()
         {
