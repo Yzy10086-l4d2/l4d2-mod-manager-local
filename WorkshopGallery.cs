@@ -37,7 +37,11 @@ namespace Installer
         // WordBreak 文字排版），这就是滚动发卡/卡顿的主因。
         private readonly Dictionary<string, Bitmap> cardCache = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
         private int cacheW = -1;                // 缓存生成时的卡宽：宽度变了全部作废
-    private readonly Dictionary<string, string> cardSig = new Dictionary<string, string>(StringComparer.Ordinal);   // 位图对应的文字签名：签名变了就重渲染那一张
+        private readonly Dictionary<string, string> cardSig = new Dictionary<string, string>(StringComparer.Ordinal);   // 位图对应的文字签名：签名变了就重渲染那一张
+        // 12-05：末行铺满时那几张大卡的位图单独存一份 —— 尺寸和普通卡不同，混在一个字典里会互相清缓存（每帧全墙重渲染）
+        private readonly Dictionary<string, Bitmap> lastCache = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> lastSig = new Dictionary<string, string>(StringComparer.Ordinal);
+        private int lastCardW = -1, lastCardH = -1;
         private int cols = 1, cardW = 240, cardH = 200, gap = 12, imgH = 135;
         private int lastW = -1;
 
@@ -308,7 +312,8 @@ namespace Installer
             if (skeletonFit && SkeletonCount > 0) SkeletonCount = FitCount();
             int rows = (TotalCount + cols - 1) / cols;
             int footH = FooterText.Length > 0 ? Dpi.S(64) : 0;
-            int h = Math.Max(Dpi.S(60), rows * (cardH + gap) + gap + footH);
+            // 末行铺满时那一行比常规卡高：总高度按「前几行常规 + 末行实际高」算，滚动条才够长
+            int h = Math.Max(Dpi.S(60), rows * (cardH + gap) + gap + footH + Math.Max(0, LastRowH() - cardH));
             // 一面空墙：撑到宿主可视区那么高，居中那句说明才有地方落 ——
             // 否则控件只有 60px 高，文字画在 300px 处直接被裁掉（第一版就是这样，一片空白）。
             if (rows == 0 && EmptyText.Length > 0 && Parent != null && Parent.ClientSize.Height > h)
@@ -323,6 +328,10 @@ namespace Installer
             cardCache.Clear();
             cardSig.Clear();
             cacheW = -1;
+            foreach (Bitmap lb in lastCache.Values) if (lb != null) lb.Dispose();
+            lastCache.Clear();
+            lastSig.Clear();
+            lastCardW = -1; lastCardH = -1;
         }
 
         /// <summary>卡片位图对应的文字签名：影响画面内容的字段都算进来，签名一致才复用旧图。</summary>
@@ -415,28 +424,56 @@ namespace Installer
             base.OnMouseWheel(e);
         }
 
+        /// <summary>
+        /// 末行不满时那几张卡的宽高：铺满整行，但最宽按两倍卡宽打住（只剩 1 张时不至于糊满整屏）。
+        /// 2026-12-05 用户选 A：末行剩 2 张就各占半行（卡片放大），不再「中间飘两张、左右各空一格」。
+        /// </summary>
+        private void LastSize(int n, out int w2, out int h2)
+        {
+            if (n < 1) n = 1;
+            int avail = Math.Max(1, Width - gap * (n + 1));
+            w2 = avail / n;
+            int cap = cardW * 2;
+            if (w2 > cap) w2 = cap;
+            if (w2 < cardW) w2 = cardW;
+            h2 = w2 * 9 / 16 + Dpi.S(8) + Dpi.S(40) + Dpi.S(18);      // 跟图同比例长高，封面才不会被压成一条
+            if (h2 < cardH) h2 = cardH;
+        }
+
+        /// <summary>末行大卡的高度（不在「末行铺满」状态时就是普通卡高）。</summary>
+        private int LastRowH()
+        {
+            if (!CenterLastRow || TotalCount <= 0) return cardH;
+            int rows = (TotalCount + cols - 1) / cols;
+            int n = TotalCount - (rows - 1) * cols;
+            if (n <= 0 || n >= cols) return cardH;
+            int w2, h2;
+            LastSize(n, out w2, out h2);
+            return h2;
+        }
+
         private Rectangle CardRect(int i)
         {
             int r = i / cols, c = i % cols;
-            int x = c * (cardW + gap);
-            // 到底那一行不满：整行居中收尾（左对齐会像「后面还有卡没加载出来」）
-            if (CenterLastRow && TotalCount > 0)
+            if (LastRowH() != cardH)
             {
                 int rows = (TotalCount + cols - 1) / cols;
                 if (r == rows - 1)
                 {
                     int n = TotalCount - r * cols;
-                    if (n > 0 && n < cols) x += (cols - n) * (cardW + gap) / 2;
+                    int w2, h2;
+                    LastSize(n, out w2, out h2);
+                    int x0 = (Width - (n * w2 + (n - 1) * gap)) / 2;   // 多数情况正好铺满，只剩 1 张时才留白
+                    return new Rectangle(x0 + c * (w2 + gap), gap + r * (cardH + gap), w2, h2);
                 }
             }
-            return new Rectangle(x, gap + r * (cardH + gap), cardW, cardH);
+            return new Rectangle(c * (cardW + gap), gap + r * (cardH + gap), cardW, cardH);
         }
-
         /// <summary>底部那一行「加载更多 / 正在加载 / 已到底」的位置：最后一行卡片下面。</summary>
         private Rectangle FooterRect()
         {
             int rows = (TotalCount + cols - 1) / cols;
-            int y = gap + rows * (cardH + gap);
+            int y = gap + rows * (cardH + gap) + Math.Max(0, LastRowH() - cardH);
             // 一面空墙时没有卡片撑着，提示条会浮在顶上；贴到底部才像"这页没内容，可以重试"
             if (rows == 0 && Height > Dpi.S(200)) y = Height - Dpi.S(56);
             return new Rectangle(gap, y, Math.Max(0, Width - gap * 2), Dpi.S(48));
@@ -712,10 +749,10 @@ namespace Installer
             bool hot = i == hover;
 
             // 卡片主体走位图缓存：渲染一次，之后每帧只贴图
-            Bitmap b = GetCardBitmap(it);
+            Bitmap b = GetCardBitmap(it, r.Width, r.Height);
             if (b != null)
             {
-                if (alpha >= 255) g.DrawImage(b, r.Location);
+                if (alpha >= 255) g.DrawImage(b, r);
                 else
                 {
                     using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
@@ -740,30 +777,49 @@ namespace Installer
         }
 
         /// <summary>取一张卡的缓存位图；没有就现场渲染并缓存。</summary>
-        private Bitmap GetCardBitmap(WsItem it)
+        /// <summary>
+        /// 取一张卡的缓存位图；w×h 与常规卡不同时（末行铺满的大卡）走另一份缓存，
+        /// 否则两套尺寸会互相把对方的位图清掉，每帧全墙重渲染。
+        /// </summary>
+        private Bitmap GetCardBitmap(WsItem it, int w, int h)
         {
-            if (cardW != cacheW) ClearCardCache();
-            cacheW = cardW;                      // 记住这批位图按多宽渲染（漏了这句 = 每帧全墙重渲染，12-05 查出）
+            if (w < 1) w = 1;
+            if (h < 1) h = 1;
+            bool big = (w != cardW || h != cardH);
+            Dictionary<string, Bitmap> cache = big ? lastCache : cardCache;
+            Dictionary<string, string> sigs = big ? lastSig : cardSig;
+            if (big)
+            {
+                if (lastCardW != w || lastCardH != h)
+                {
+                    foreach (Bitmap lb in lastCache.Values) if (lb != null) lb.Dispose();
+                    lastCache.Clear(); lastSig.Clear();
+                    lastCardW = w; lastCardH = h;
+                }
+            }
+            else
+            {
+                if (cardW != cacheW) ClearCardCache();
+                cacheW = cardW;                  // 记住这批位图按多宽渲染（漏了这句 = 每帧全墙重渲染，12-05 查出）
+            }
             string sig = SigOf(it);              // 卡上的字会变（订阅数/已下载/勾选），签名一致才认旧图
             Bitmap b;
             string oldSig;
-            if (cardCache.TryGetValue(it.Id, out b) && b != null
-                && cardSig.TryGetValue(it.Id, out oldSig) && oldSig == sig) return b;
-            if (b != null) { try { b.Dispose(); } catch { } cardCache.Remove(it.Id); }
+            if (cache.TryGetValue(it.Id, out b) && b != null
+                && sigs.TryGetValue(it.Id, out oldSig) && oldSig == sig) return b;
+            if (b != null) { try { b.Dispose(); } catch { } cache.Remove(it.Id); }
 
-            int w = Math.Max(1, cardW), h = Math.Max(1, cardH);
             b = new Bitmap(w, h);
             using (Graphics g = Graphics.FromImage(b))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 PaintCard(g, it, w, h);
             }
-            cardCache[it.Id] = b;
-            cardSig[it.Id] = sig;
-            if (cardCache.Count > 400) ClearCardCache();    // 防涨：翻太多页时整体重来
+            cache[it.Id] = b;
+            sigs[it.Id] = sig;
+            if (cache.Count > 400) ClearCardCache();    // 防涨：翻太多页时整体重来
             return b;
         }
-
         /// <summary>把一张卡画到 (0,0) 起点的 w×h 画布上（供缓存与预览共用）。边框不在这里画。</summary>
         private void PaintCard(Graphics g, WsItem it, int w, int h)
         {
@@ -771,7 +827,9 @@ namespace Installer
             using (SolidBrush b = new SolidBrush(Theme.Surface))
                 g.FillPath(b, p);
 
-            Rectangle ir = new Rectangle(1, 1, w - 2, imgH);
+            // 图区吃掉「卡高 - 文字区」的全部高度：末行大卡更高，图区跟着长，文字区高度不变
+            int areaH = Math.Max(1, h - (cardH - imgH));
+            Rectangle ir = new Rectangle(1, 1, w - 2, areaH);
             using (SolidBrush b = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(b, ir);   // 信箱底色
             Image img = ThumbOf(it.Id);
             if (img != null)
