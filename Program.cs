@@ -890,6 +890,7 @@ namespace Installer
                     if (uiLaunch) { f.UiTestLaunch(); System.Windows.Forms.Application.DoEvents(); }
             if (uiBases) { f.UiTestBases(); System.Windows.Forms.Application.DoEvents(); }
                     if (uiDup) { f.UiTestDup(); System.Windows.Forms.Application.DoEvents(); }
+                    if (uiSelect != null) { f.UiTestSelect(uiSelect); System.Windows.Forms.Application.DoEvents(); }
                     if (mapShot) { f.OverviewShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (loadShot) { f.LoadingShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (downsShot) { f.DownsShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
@@ -908,7 +909,7 @@ namespace Installer
                         return badm == 0 ? 0 : 1;
                     }
                     if (uiTree) { f.UiTestTree(); System.Windows.Forms.Application.DoEvents(); }
-                    if (uiSelect != null) { f.UiTestSelect(uiSelect); System.Windows.Forms.Application.DoEvents(); }
+
                     if (uiDragPrev) { f.UiTestDragHover(); System.Windows.Forms.Application.DoEvents(); }
                     if (uiDrag != null) { f.UiTestDrag(uiDrag); System.Windows.Forms.Application.DoEvents(); }
                     if (uiDragCat != null)

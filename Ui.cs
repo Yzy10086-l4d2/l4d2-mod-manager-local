@@ -1883,6 +1883,9 @@ namespace Installer
                 {
                     if (s == null || s.Empty || s.Items == null) continue;
                     if (!s.Items.Contains(g)) continue;
+                    // 人工小类的包：最后那一格是程序占的位（常等于包名），说了也是重复，省掉
+                    if (s.Sub.Length > 0 && CatPrefs.SubOverride(s.Cat, s.Name).Length > 0)
+                        return (s.Cat.Length > 0 ? s.Cat + " › " : "") + s.Sub;
                     return (s.Cat.Length > 0 ? s.Cat + " › " : "")
                         + (s.Sub.Length > 0 ? s.Sub + " › " : "") + s.Name;
                 }

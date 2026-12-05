@@ -871,6 +871,14 @@ namespace Installer
                     perSub[k] = n + 1;
                 }
                 bool showSub = perSub.Count > 1;
+                if (!showSub && inCat.Count == 1)
+                {
+                    // 一大类只有一个位置时本来省掉分组标题；但如果这个分组是人自己起的小类，
+                    // 省掉就等于「我的」从树上消失 —— 那种要显示（标题即位置，一行说完）。
+                    Slot only = inCat[0];
+                    if (!string.IsNullOrEmpty(only.Sub) && CatPrefs.SubOverride(cat, only.Name).Length > 0)
+                        showSub = true;
+                }
                 // 和界面一样，第四级子位置紧跟父行并缩进（目前只有 Tank → 石头）
                 Dictionary<string, Slot> keyed = new Dictionary<string, Slot>(StringComparer.Ordinal);
                 foreach (Slot s in inCat) if (!string.IsNullOrEmpty(s.Key)) keyed[s.Key] = s;
@@ -1085,6 +1093,17 @@ namespace Installer
         public bool IsFolded(string cat) { return folded.Contains(cat); }
         /// <summary>自检 / 截图用：树本体（行号、拖动预览这些都在它身上）。</summary>
         internal SlotTree Body { get { return body; } }
+
+        /// <summary>自检用：树上有没有「小类标题和那个位置合并成一行」的行。</summary>
+        internal bool HasMergedSubRow(string sub)
+        {
+            for (int i = 0; i < body.RowCount; i++)
+            {
+                TreeRow r = body.RowAt(i);
+                if (r != null && r.IsSub && r.Slot != null && r.Sub == sub) return true;
+            }
+            return false;
+        }
         /// <summary>台面用：树排好的位置表（顺序也在这上面，台面照它的顺序建卡）。</summary>
         internal List<Slot> Slots { get { return slots; } }
         /// <summary>把每一行所有格子的底色对齐成整行那个色（行底色是按格子刷的，见 ApplyStateCells）。</summary>
@@ -1929,6 +1948,14 @@ namespace Installer
                     perSub[kSub] = cSub + 1;
                 }
                 bool showSub = perSub.Count > 1;
+                if (!showSub && inCat.Count == 1)
+                {
+                    // 一大类只有一个位置时本来省掉分组标题；但如果这个分组是人自己起的小类，
+                    // 省掉就等于「我的」从树上消失 —— 那种要显示（标题即位置，一行说完）。
+                    Slot only = inCat[0];
+                    if (!string.IsNullOrEmpty(only.Sub) && CatPrefs.SubOverride(cat, only.Name).Length > 0)
+                        showSub = true;
+                }
                 // 第四级子行（Tank → 石头）：先把父子关系理出来，子行不单独走主循环，
                 // 统一紧跟在父行后面，缩进画在 SlotTree 里。
                 Dictionary<string, Slot> keyed = new Dictionary<string, Slot>(StringComparer.Ordinal);
@@ -3384,6 +3411,7 @@ namespace Installer
 
         public bool IsSubFolded(string cat, string sub) { return folded.Contains(SubKey(cat, sub)); }
 
+
         public void SetSubFolded(string cat, string sub, bool on)
         {
             bool ch = on ? folded.Add(SubKey(cat, sub)) : folded.Remove(SubKey(cat, sub));
@@ -3568,7 +3596,9 @@ namespace Installer
                             break;
                         }
                 }
-                if (!string.IsNullOrEmpty(s.Name))
+                // 人工小类的包：最后那格是程序占的位（常就是包名），面包屑说了等于把位置名又念一遍，省掉
+                bool manualSub = !string.IsNullOrEmpty(s.Sub) && CatPrefs.SubOverride(s.Cat, s.Name).Length > 0;
+                if (!string.IsNullOrEmpty(s.Name) && !manualSub)
                     t = string.IsNullOrEmpty(t) ? s.Name : t + " › " + s.Name;
                 return t;
             }
@@ -5591,6 +5621,9 @@ namespace Installer
         }
 
         public int RowCount { get { return rows.Count; } }
+
+        /// <summary>自检用：读第 i 行（越界返回 null）。</summary>
+        internal TreeRow RowAt(int i) { return (i >= 0 && i < rows.Count) ? rows[i] : null; }
         internal int FocusIndex { get { return focus; } }
 
         public void SetRows(List<TreeRow> r)
@@ -7344,6 +7377,7 @@ namespace Installer
             treeView.Rebuild();
         }
 
+
         /// <summary>自检：切到方案树并选某个槽位（按显示名）；传「未归类」就打开未归类页。</summary>
         internal void UiTestSelect(string slotName)
         {
@@ -7571,6 +7605,7 @@ namespace Installer
             Core.Log("INFO", "FIX 已按方案「" + name + "」恢复勾选，共 " + checkedKeys.Count + " 个文件");
         }
 
+
         private int TotalCheckedParts()        {
             int n = 0;
             foreach (ModGroup g in Catalog.Groups) n += CountChecked(g);
@@ -7630,6 +7665,10 @@ namespace Installer
                 if (s2 != null && s2.Cat == "测试分类" && s2.Name == "测试位置") { gotSub = s2.Sub; break; }
             Core.Log(gotSub == "测试小类" ? "OK" : "FAIL",
                 "SETCAT 自定义大类下的小类：测试分类 › " + gotSub + " › 测试位置（要 测试小类）");
+
+            bool subRow = treeView.HasMergedSubRow("测试小类");
+            Core.Log(subRow ? "OK" : "FAIL",
+                "SETCAT 树上就一行「测试小类」（不再单挂一行同名位置）：合并行=" + subRow);
             Core.Log(t1.Cat == "测试分类" ? "OK" : "FAIL",
                 "SETCAT 分类落到数据上：ModGroup.Cat=" + t1.Cat + "（树跟着走）");
             Core.Log(Array.IndexOf(Catalog.Cats, "测试分类") >= 0 ? "OK" : "FAIL",
