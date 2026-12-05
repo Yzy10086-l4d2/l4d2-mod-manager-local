@@ -711,27 +711,25 @@ namespace Installer
 
     // ============================================================
     //  「设置 MOD 分类」独立窗口
-    //  左：大类（顺序就是树里的顺序，只能新建，2026-12-04 用户要求砍掉改名/上下移）
-    //  右：这一类下「替换什么」（只点选，不能新建/排序）
-    //  点左边某一行 = 这个 MOD 归到这一类；点右边某一行 = 它替换那个位置。
+    //  左：大类（顺序就是树里的顺序，只能新建）
+    //  右：这一大类下的小类（可新建）
+    //  「替换什么位置」不再在这里改：认得出就跟随识别结果，认不出自动拿 MOD 名占一格
     // ============================================================
 
     public class ModCatForm : Form
     {
-        private const string AUTO = "按识别结果自动：{0}";
         private const string SUB_AUTO = "（按识别结果）";
 
         private readonly ModGroup g;
         private readonly string autoCat;
         private readonly string autoSlot;
-        private readonly ListBox lbCat, lbSlot, lbSub;
-        private readonly Label lblTop, lblTip, lblCatHd, lblSlotHd, lblSubHd;
+        private readonly ListBox lbCat, lbSub;
+        private readonly Label lblTop, lblTip, lblCatHd, lblSubHd;
+        private Label lblHint;            // 操作说明独立一行
         private readonly Dictionary<string, List<string>> extraSubs = new Dictionary<string, List<string>>();
-        private Label lblHint;            // 操作说明独立一行：以前跟「识别结果」挤在同一句里，读起来像乱码
         private List<Slot> snapshot;      // 打开时算一次，切换大类不再重扫
 
         private string curCat = "";
-        private string curSlot = "";
         private string curSub = "";
         private bool subPinned;           // 手动点过小类 → 确定时写 slotSub
         private bool quietSub;            // 程序改选中项时别把它当成用户操作
@@ -748,7 +746,6 @@ namespace Installer
             autoSlot = (group.Main != null && group.Main.Subject != null) ? group.Main.Subject.Trim() : "";
             if (IsCountName(autoSlot)) autoSlot = "";        // 「4 件」是上报格式，不是位置名
             curCat = CatPrefs.CatOf(group.Main, group.Cat);
-            curSlot = CatPrefs.SlotOf(group.Main);
 
             Text = "设置 MOD 分类 — " + group.Name;
             Theme.UseDpi(this);
@@ -782,7 +779,7 @@ namespace Installer
                 lblSuggested = Positions.Suggest(group.Name + " " +
                     ((group.Main != null && group.Main.AddonTitle != null) ? group.Main.AddonTitle : ""), 1)[0].Name;
             }
-            else act = "左边点一行 = 归到这一类；右边点一行 = 它替换那个位置";
+            else act = "左边点一行 = 归到这一大类；右边点一行 = 换成这个小类";
             lblTop.Text = sb.ToString();
             Controls.Add(lblTop);
 
@@ -821,38 +818,19 @@ namespace Installer
             Theme.StyleList(lbSub);
             Controls.Add(lbSub);
             Panel subBox = Theme.Frame(lbSub);
-            subBox.SetBounds(256, 96, 412, 96);
+            subBox.SetBounds(256, 96, 412, 296);
             Controls.Add(subBox);
 
-            Small("新建小类…", 256, 196, 104).Click += delegate { NewSub(); };
-            Small("新建位置…", 368, 196, 104).Click += delegate { NewSlot(); };
-
-            lblSlotHd = new Label();
-            lblSlotHd.SetBounds(256, 234, 412, 18);
-            lblSlotHd.Text = "替换什么（这一类的具体位置）";
-            lblSlotHd.Font = Theme.UIBold;
-            lblSlotHd.ForeColor = Theme.Ink;
-            Controls.Add(lblSlotHd);
-
-            lbSlot = new ListBox();
-            lbSlot.Font = Theme.UI;
-            Theme.StyleList(lbSlot);
-            Controls.Add(lbSlot);
-            Panel slotBox = Theme.Frame(lbSlot);
-            slotBox.SetBounds(256, 254, 412, 138);
-            Controls.Add(slotBox);
-
-            // 2026-12-04 用户定稿：这一排只留「新建分类…」。原来的「改名…/↑/↓」、
-            // 「新建位置…/↑/↓/并到上面的位置」全砍掉 —— 分类窗只干两件事：改归属、恢复自动。
             Small("新建大类…", 12, 400, 104).Click += delegate { NewCat(); };
+            Small("新建小类…", 256, 400, 104).Click += delegate { NewSub(); };
 
             lblTip = new Label();
             lblTip.SetBounds(12, 436, 656, 48);
             lblTip.Font = Theme.UISmall;
             lblTip.ForeColor = Theme.Ink3;
-            lblTip.Text = "分类只有这一套：方案树、搜索都按它走，改一处两处一起变。\r\n"
-                        + "新建分类 → 树上会多一层；地图 / 喷漆归「一堆」（它们能叠好几张）。\r\n"
-                        + "位置选「自动」= 只改分类，位置仍按识别结果。";
+            lblTip.Text = "只认两件事：大类 + 小类。位置（树里最后一层）自动跟识别结果走，认不出就拿 MOD 名占一格。\r\n"
+                        + "分类只有这一套：方案树 / 搜索一起变。\r\n"
+                        + "「恢复自动」= 大类、小类都回到识别结果。";
             Controls.Add(lblTip);
 
             FlatButton b = new FlatButton();
@@ -881,21 +859,10 @@ namespace Installer
                 string c = lbCat.SelectedItem.ToString();
                 if (c == curCat) return;
                 curCat = c;
-                curSlot = "";
                 curSub = "";
                 subPinned = false;
                 resetMode = false;
                 FillSubs();
-                FillSlots();
-            };
-            lbSlot.SelectedIndexChanged += delegate
-            {
-                if (lbSlot.SelectedItem == null) return;
-                string v = lbSlot.SelectedItem.ToString();
-                curSlot = v.StartsWith("（", StringComparison.Ordinal) ? "" : v;
-                resetMode = false;
-                SyncSubFromSlot();
-                RefreshTip();
             };
             lbSub.SelectedIndexChanged += delegate
             {
@@ -910,7 +877,6 @@ namespace Installer
             snapshot = SlotIndex.Build();
             FillCats();
             FillSubs();
-            FillSlots();
         }
 
         /// <summary>「4 件」「12 件」这种是「一包改了好几样」的上报格式，不是位置名。</summary>
@@ -944,49 +910,6 @@ namespace Installer
             RefreshTip();
         }
 
-        private void FillSlots()
-        {
-            string keep = curSlot;
-            lbSlot.BeginUpdate();
-            lbSlot.Items.Clear();
-            if (autoSlot.Length > 0) lbSlot.Items.Add(string.Format(AUTO, autoSlot));
-            else lbSlot.Items.Add("（不填也行：认不出就拿这个 MOD 的名字当位置）");
-            List<string> names = new List<string>(CatPrefs.Slots(curCat));
-            // 这一类里已经认出来的位置也列上：新 MOD 可以并到现成的位置，而不是又开一个。
-            // 顺序跟方案树里一致（步枪 → AK-47 → M16 → …），不然这里是乱序，找位置很费眼。
-            List<Slot> mine = new List<Slot>();
-            if (snapshot != null)
-                foreach (Slot s in snapshot) if (s.Cat == curCat) mine.Add(s);
-            mine.Sort(delegate(Slot x, Slot y)
-            {
-                int a = SlotIndex.SubRank(x.Sub), b = SlotIndex.SubRank(y.Sub);
-                if (a != b) return a.CompareTo(b);
-                int c = SlotIndex.NameRank(x.Sub, x.Name), d = SlotIndex.NameRank(y.Sub, y.Name);
-                if (c != d) return c.CompareTo(d);
-                return string.Compare(x.Name, y.Name, StringComparison.CurrentCulture);
-            });
-            foreach (Slot s in mine) if (!names.Contains(s.Name)) names.Add(s.Name);
-            if (names.Count == 0 && keep.Length == 0)
-                lbSlot.Items.Add("（这一类还没有位置，点上面「新建位置…」起一个）");
-            foreach (string n in names) lbSlot.Items.Add(n);
-            if (keep.Length > 0 && !lbSlot.Items.Contains(keep)) lbSlot.Items.Add(keep);   // 刚敲的新位置名
-            lbSlot.EndUpdate();
-            int i = keep.Length > 0 ? lbSlot.Items.IndexOf(keep) : 0;
-            lbSlot.SelectedIndex = i >= 0 ? i : 0;
-            RefreshTip();
-        }
-
-        private void RefreshTip()
-        {
-            string slot = curSlot.Length > 0 ? curSlot : "自动（" + (autoSlot.Length > 0 ? autoSlot : "认不出来") + "）";
-            string sub = curSub.Length > 0 ? curSub : "按识别";
-            lblSubHd.Text = "小类 · " + sub;
-            lblSlotHd.Text = "替换什么 · " + curCat;
-            lblTip.Text = "这个 MOD：" + (resetMode ? "恢复全自动" : curCat + " · " + sub + " › " + slot) + "\r\n"
-                        + "小类只影响这一大类里的分组；位置决定它和谁「只能留一个」。\r\n"
-                        + "两样都不动 = 完全按识别结果。";
-        }
-
         /// <summary>小类列表：这一大类下已经有的小类 + 本窗刚新建的。</summary>
         private void FillSubs()
         {
@@ -1013,34 +936,38 @@ namespace Installer
             finally { quietSub = false; }
         }
 
-        /// <summary>点了某个位置：小类跟着它现在那一格走；新位置名则保留刚选的小类。</summary>
-        private void SyncSubFromSlot()
+        private void RefreshTip()
         {
-            string own = "";
-            bool found = false;
-            if (curSlot.Length > 0 && snapshot != null)
-                foreach (Slot s in snapshot)
-                    if (s != null && s.Cat == curCat && s.Name == curSlot) { own = s.Sub; found = true; break; }
-            if (!found && subPinned) return;
-            curSub = own;
-            subPinned = false;
-            quietSub = true;
-            try
-            {
-                int i = own.Length > 0 ? lbSub.Items.IndexOf(own) : 0;
-                lbSub.SelectedIndex = i >= 0 ? i : 0;
-            }
-            finally { quietSub = false; }
+            string sub = curSub.Length > 0 ? curSub : "按识别";
+            lblSubHd.Text = "小类 · " + sub;
+            lblTip.Text = "这个 MOD：" + (resetMode ? "恢复全自动" : curCat + " · " + sub) + "\r\n"
+                        + "位置（树里最后一层）自动跟识别结果走；认不出就拿 MOD 名占一格。\r\n"
+                        + "分类只有这一套：方案树 / 搜索一起变。";
         }
 
-        /// <summary>这个 MOD 现在在这一大类里的位置名：手选 &gt; 树里现有 &gt; 自动识别。</summary>
+        /// <summary>这个 MOD 现在在这一大类里的位置名：树里现有 &gt; 自动识别（可能空）。</summary>
         private string SlotNameNow()
         {
-            if (curSlot.Length > 0) return curSlot;
             if (snapshot != null)
                 foreach (Slot s in snapshot)
                     if (s != null && s.Cat == curCat && s.Items != null && s.Items.Contains(g)) return s.Name;
             return autoSlot;
+        }
+
+        // ---------------------------------------------------------- 分类操作
+
+        private void NewCat()
+        {
+            string n = PromptForm.Ask("新分类的名字。加在树的末尾。", "新建大类");
+            if (n == null) return;
+            n = n.Trim();
+            if (n.Length == 0) return;
+            CatPrefs.AddCat(n);
+            curCat = n; curSub = ""; subPinned = false; resetMode = false;
+            FillCats();
+            FillSubs();
+            int i = lbCat.Items.IndexOf(n);
+            if (i >= 0) lbCat.SelectedIndex = i;
         }
 
         private void NewSub()
@@ -1058,71 +985,38 @@ namespace Installer
             RefreshTip();
         }
 
-        private void NewSlot()
-        {
-            string def = (g != null && !string.IsNullOrEmpty(g.Name)) ? Path.GetFileNameWithoutExtension(g.Name) : "";
-            if (def.Length > 24) def = def.Substring(0, 24);
-            string n = PromptForm.Ask("位置名字（树上那一行）。默认填的是这个 MOD 的名字，直接回车就行。", "新建位置", def);
-            if (n == null) return;
-            n = n.Trim();
-            if (n.Length == 0) return;
-            curSlot = n;
-            resetMode = false;
-            FillSlots();
-            RefreshTip();
-        }
-
-        // ---------------------------------------------------------- 大类操作
-
-        private void NewCat()
-        {
-            string n = PromptForm.Ask("新分类的名字。加在树的末尾。", "新建分类");
-            if (n == null) return;
-            n = n.Trim();
-            if (n.Length == 0) return;
-            CatPrefs.AddCat(n);
-            curCat = n; curSlot = ""; resetMode = false;
-            FillCats();
-            FillSlots();
-            int i = lbCat.Items.IndexOf(n);
-            if (i >= 0) lbCat.SelectedIndex = i;
-        }
-
         private void ResetAll()
         {
             resetMode = true;
             curCat = autoCat;
-            curSlot = "";
             curSub = "";
             subPinned = false;
             FillCats();
             FillSubs();
-            FillSlots();
             RefreshTip();
         }
 
         private void Accept()
         {
             ResultCat = curCat;
-            ResultSlot = curSlot;
             string nm = SlotNameNow();
-            if (!resetMode && nm.Length == 0)
+            if (resetMode)
             {
-                // 认不出位置又不肯填：拿这个 MOD 自己的名字占一格，照样能归进树
-                nm = (g != null && !string.IsNullOrEmpty(g.Name)) ? Path.GetFileNameWithoutExtension(g.Name) : "";
-                if (nm.Length > 40) nm = nm.Substring(0, 40);
-                if (nm.Length == 0) nm = "未命名位置";
-                curSlot = nm;
-                ResultSlot = nm;
+                ResultSlot = "";
+                CatPrefs.Reset(g);
             }
-            if (resetMode) CatPrefs.Reset(g);
             else
             {
-                CatPrefs.Assign(g, curCat, curSlot);
-                // 小类是这个「位置」的属性：只在这个位置上写，不动同类的其它位置
-                if (subPinned && nm.Length > 0) CatPrefs.SetSlotSub(curCat, nm, curSub);
-                else if (subPinned)
-                    MessageBox.Show("这个包还没认出「替换什么位置」，小类必须有位置才能挂上去。\r\n先在下面选一个位置（或点「新建位置…」），再点确定。", "小类没生效");
+                bool hold = nm.Length == 0;      // 认不出位置：写死一格（MOD 名），不然它进不了树
+                if (hold)
+                {
+                    nm = (g != null && !string.IsNullOrEmpty(g.Name)) ? Path.GetFileNameWithoutExtension(g.Name) : "";
+                    if (nm.Length > 40) nm = nm.Substring(0, 40);
+                    if (nm.Length == 0) nm = "未命名位置";
+                }
+                ResultSlot = nm;
+                CatPrefs.Assign(g, curCat, hold ? nm : "");
+                if (subPinned) CatPrefs.SetSlotSub(curCat, nm, curSub);
             }
             DialogResult = DialogResult.OK;
             Close();
