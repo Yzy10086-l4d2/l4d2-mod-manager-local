@@ -1157,16 +1157,19 @@ namespace Installer
                         if (one != null && seenIds.Add(one.Id)) fresh.Add(one);
 
                     atEnd = idCount < PageSize || fresh.Count == 0;
+                    // 12-05：到底与否留个数字痕迹，下次「翻不了页」直接看日志，不用猜
+                    Core.Log("INFO", "SEARCH 第 " + p + " 页 接口给=" + idCount + " 去重后=" + fresh.Count + " 页上限=" + PageSize + " 到底=" + (atEnd ? "是" : "否"));
                     pagesLoaded = append ? pagesLoaded + 1 : 1;
 
                     retryPage = 0;
                     foreach (WsItem one in fresh) back.Add(one);
+                    // 12-05：一页 30 条、一批 32 张，差 2 张必然凑不满 —— 先把下一页补进缓冲再上墙。
+                    // 以前是先发 28 张、补页后又发 32 张，一次搜索就上 60 张，跟「一次 32」不符。
+                    if (!atEnd && fresh.Count > 0 && back.Count < WantNow) { LoadPage(p + 1, append); return; }
                     int sent = FlushBack();                 // 按整行发，余数留到下一批
                     if (!append && grid.Items.Count == 0) grid.SetItems(new List<WsItem>());   // 没东西可发：撤骨架走空态
                     // 用户可能已经从推荐区直接进了某个详情页：搜索晚回来时别把详情页顶回墙
                     if (!append && (detail == null || !detail.Visible)) { ShowGallery(); host.ScrollTo(0); }
-                    // 这一批连一整行都凑不满、又还没到底：接着要下一页，别让墙停在这儿
-                    if (sent == 0 && !atEnd && fresh.Count > 0) { LoadPage(p + 1, true); return; }
 
                     UpdateFooter();
                     KickPrefetch();
@@ -1223,7 +1226,7 @@ namespace Installer
             txtJump.Enabled = !busy;
             if (!busy) txtJump.Text = page.ToString();
             lblStatus.Text = n == 0 ? lblStatus.Text
-                : "已加载 " + n + " 个 · 第 1–" + pagesLoaded + " 页"
+                : "已加载 " + n + " 个 · 第 1–" + Math.Max(1, page) + " 页"
                   + (atEnd ? "" : pagesLoaded < AutoPages ? " · 继续下滑自动加载" : " · 点底部继续");
 
             // 底部提示条改高改矮都会影响墙的总高度，必须跟着重算 ——

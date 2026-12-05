@@ -2776,7 +2776,9 @@ namespace Installer
             u.Append("&key=").Append(ApiKey);
             u.Append("&appid=").Append(AppId);
             u.Append("&page=").Append(page);
-            u.Append("&numperpage=").Append(Math.Min(100, Math.Max(1, 50)));   // 一页 50：少翻一次总比多等一次好（2026-12-01）
+            // 2026-12-05 用户定：一页就要 30 条，和网页接口对齐 —— 两条路的页大小必须一样，
+            // 否则「这一页不足 30 条就到底」那把尺子会误判（要 50 拿 50 时，30~49 条的最后一页会被当成还有下一页）。
+            u.Append("&numperpage=").Append(Math.Min(100, Math.Max(1, 30)));
             u.Append("&return_short_description=true");
             u.Append("&language=schinese");                 // 作者填过中文的，直接拿中文
             u.Append("&cache_max_age_seconds=600");         // 同一分类反复刷不重复打接口
