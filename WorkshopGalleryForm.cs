@@ -974,10 +974,12 @@ namespace Installer
             if (busy || atEnd) return;
             if (prefetched != null && prefetchedPage == page + 1)
             {
-                List<WsItem> batch = prefetched;
+                List<WsItem> pv = prefetched;
                 prefetched = null;
                 page++;
                 pagesLoaded++;
+                List<WsItem> batch = new List<WsItem>();
+                foreach (WsItem one in pv) if (one != null && seenIds.Add(one.Id)) batch.Add(one);
                 if (batch.Count == 0) atEnd = true;
                 else if (batch.Count < PageSize) autoDone = true;
                 foreach (WsItem one in batch) back.Add(one);
@@ -1104,9 +1106,12 @@ namespace Installer
                     page = p;
                     if (gbUsed) lblStatus.Text = Lang.S("工坊连不上，下面是 GameBanana 的搜索结果");
                     // 去重：排序变化时同一物品可能在相邻两页都出现，重复卡片比少几张更让人困惑
+                    // 预扫只在本批内部去重：以前这里往 seenIds 里塞，正式取这一页时全被判成「已上墙」，
+                    // 于是「去重后=0」→ 提前判到底 —— ak47 明明有 7933 个，只看到 60 个就停，就是它。
                     List<WsItem> fresh = new List<WsItem>();
+                    HashSet<string> localSeen = new HashSet<string>(StringComparer.Ordinal);
                     foreach (WsItem one in got)
-                        if (one != null && seenIds.Add(one.Id)) fresh.Add(one);
+                        if (one != null && localSeen.Add(one.Id)) fresh.Add(one);
 
                     atEnd = fresh.Count == 0;                       // 真到底：这一页一条新的都没有
                     autoDone = idCount < PageSize || atEnd;         // 这页不满 30：自动滚动到此为止，后面交给用户点
@@ -1214,9 +1219,12 @@ namespace Installer
                     prefetching = false;
                     if (gen != searchGen) return;                  // 条件变了，这批扔掉
                     if (err != null) { Core.Log("WARN", "画廊预扫第 " + p + " 页失败（静默）: " + err); return; }
+                    // 预扫只在本批内部去重：以前这里往 seenIds 里塞，正式取这一页时全被判成「已上墙」，
+                    // 于是「去重后=0」→ 提前判到底 —— ak47 明明有 7933 个，只看到 60 个就停，就是它。
                     List<WsItem> fresh = new List<WsItem>();
+                    HashSet<string> localSeen = new HashSet<string>(StringComparer.Ordinal);
                     foreach (WsItem one in got)
-                        if (one != null && seenIds.Add(one.Id)) fresh.Add(one);
+                        if (one != null && localSeen.Add(one.Id)) fresh.Add(one);
                     if (fresh.Count == 0) return;
                     prefetched = fresh;
                     prefetchedPage = p;
