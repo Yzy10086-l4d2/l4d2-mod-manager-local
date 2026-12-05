@@ -157,7 +157,7 @@ namespace Installer
         private readonly HashSet<string> seenIds = new HashSet<string>(StringComparer.Ordinal);
         private List<WsItem> prefetched;    // 预扫好的下一页（含缩略图预热），滑到底直接上墙
         private readonly List<WsItem> back = new List<WsItem>();   // 攒着等凑满整行的余数（见 FlushBack）
-        const int RowsPerPage = 10;     // 一批 = 10 行：4 列正好 40 张（12-05 用户定）
+        const int RowsPerPage = 8;      // 一批 = 8 行：4 列正好 32 张（12-05 用户定）；5 列 40、3 列 24 跟着列数走
         private int prefetchedPage;
         private volatile bool prefetching;
         private int searchGen;              // 搜索条件代数：换条件后，在途的预取作废
@@ -1031,7 +1031,7 @@ namespace Installer
 
         /// <summary>当前列数（跟着窗口宽度走）。</summary>
         private int ColsNow { get { int c = grid.ColsForTest; return c < 1 ? 1 : c; } }
-        /// <summary>一批最多发几张 = 10 行。</summary>
+        /// <summary>一批最多发几张 = 8 行（4 列 32 张 / 5 列 40 / 3 列 24）。</summary>
         private int WantNow { get { return ColsNow * RowsPerPage; } }
 
         /// <summary>
