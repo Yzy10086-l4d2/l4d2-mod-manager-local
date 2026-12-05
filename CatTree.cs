@@ -7612,6 +7612,16 @@ namespace Installer
                 if (s.Name == "测试位置" && s.Items.Contains(t1))
                 { inSlot = true; catOk = s.Cat == "测试分类"; }
             Core.Log(inSlot && catOk ? "OK" : "FAIL", "SETCAT 全人工：" + t1.Name + " → 测试分类 / 测试位置，进树=" + inSlot + " 归类=" + catOk);
+
+            // 自定义大类下面再挂小类：新类在库里没有任何位置时，也必须能建出「大类 › 小类 › 位置」
+            CatPrefs.SetSlotSub("测试分类", "测试位置", "测试小类");
+            Catalog.ApplyCats();
+            treeView.Rebuild();
+            string gotSub = "";
+            foreach (Slot s2 in SlotIndex.Build())
+                if (s2 != null && s2.Cat == "测试分类" && s2.Name == "测试位置") { gotSub = s2.Sub; break; }
+            Core.Log(gotSub == "测试小类" ? "OK" : "FAIL",
+                "SETCAT 自定义大类下的小类：测试分类 › " + gotSub + " › 测试位置（要 测试小类）");
             Core.Log(t1.Cat == "测试分类" ? "OK" : "FAIL",
                 "SETCAT 分类落到数据上：ModGroup.Cat=" + t1.Cat + "（树跟着走）");
             Core.Log(Array.IndexOf(Catalog.Cats, "测试分类") >= 0 ? "OK" : "FAIL",
