@@ -588,7 +588,7 @@ namespace Installer
             Controls.Add(lblBrandMark);
 
             lblBrand = new Label();
-            lblBrand.Text = Lang.S("L4D2 MOD 管理器");
+            lblBrand.Text = "打一辈子求";      // 12-05 用户定：左上角招牌换这个名（固定中文，不走语言表）
             lblBrand.Font = Theme.UIBold;           // 13.5px 粗体
             lblBrand.ForeColor = Theme.Ink;
             lblBrand.BackColor = Color.Transparent;
@@ -2723,6 +2723,7 @@ namespace Installer
                 Application.DoEvents();
                 Application.DoEvents();
                 Shot(f, "gallery-empty");
+
                 f.Close();
             }
         }

@@ -570,7 +570,8 @@ namespace Installer
 
             btnNextPage.Text = Lang.S("下一页 ▶");
             btnNextPage.Enabled = false;
-            btnNextPage.Click += delegate { DoSearch(page + 1); };
+            // 12-05 用户反馈「到底了不能点下一页」：按钮一直可点，真到底了就回一句提示，不发请求
+            btnNextPage.Click += delegate { if (atEnd) { lblStatus.Text = "已经是最后一页了"; return; } DoSearch(page + 1); };
             Controls.Add(btnNextPage);
 
             txtJump.Width = 48;
@@ -1222,7 +1223,7 @@ namespace Installer
             }
 
             btnPrevPage.Enabled = page > 1 && !busy;
-            btnNextPage.Enabled = !busy && !atEnd;      // 到底了没有下一页，按钮就该灰着
+            btnNextPage.Enabled = !busy;                // 12-05：到底也不灰 —— 灰着会让人以为按钮坏了，点了给提示
             txtJump.Enabled = !busy;
             if (!busy) txtJump.Text = page.ToString();
             lblStatus.Text = n == 0 ? lblStatus.Text
