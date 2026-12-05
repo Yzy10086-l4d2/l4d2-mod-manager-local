@@ -113,7 +113,15 @@ namespace Installer
                         // 人物、投掷物这类没有「模型名」，只有认出来的名字 —— 就用名字当位置
                         if (key.Length == 0)
                         {
-                            if (nm.Length == 0) continue;              // 名字都认不出：不进树
+                            if (nm.Length == 0)
+                            {
+                                // 人工归过类、只是位置认不出：拿文件名占一格。不然它从树里「消失」，下载页也没分类可显示。
+                                if (!CatPrefs.HasCat(m)) continue;
+                                string fn = Path.GetFileNameWithoutExtension(m.Name ?? "");
+                                if (fn.Length > 40) fn = fn.Substring(0, 40);
+                                if (fn.Length == 0) continue;
+                                nm = fn;
+                            }
                             key = "sub:" + nm;
                         }
                     }

@@ -94,6 +94,7 @@ namespace Installer
                             if (p.Length < 2) continue;
                             string c = NormLegacy(p[0].Trim()), nm = NormLegacy(p[1].Trim());
                             if (c.Length == 0 || nm.Length == 0) continue;
+                            if (nm.StartsWith("按识别结果自动", StringComparison.Ordinal)) continue;   // 老版本把提示语当位置名写进来的脏行
                             List<string> l = SlotList(c);
                             if (!l.Contains(nm)) l.Add(nm);
                         }
@@ -148,6 +149,7 @@ namespace Installer
                             if (p.Length < 3) continue;
                             string c = NormLegacy(p[0].Trim()), nm = NormLegacy(p[1].Trim()), sb = p[2].Trim();
                             if (c.Length == 0 || nm.Length == 0) continue;
+                            if (nm.StartsWith("按识别结果自动", StringComparison.Ordinal)) continue;   // 同上，脏槽名连带的小类归属一起丢
                             slotSub[c + "\u0001" + nm] = sb;
                         }
                     }
@@ -292,6 +294,17 @@ namespace Installer
             return auto;
         }
 
+        /// <summary>这个包有没有人工指定过大类（位置认不出来时用它决定要不要兜底进树）。</summary>
+        public static bool HasCat(ModItem m)
+        {
+            Ensure();
+            if (m == null) return false;
+            string tmp;
+            if (modCat.TryGetValue(m.Key, out tmp) && !string.IsNullOrEmpty(tmp)) return true;
+            if (!string.IsNullOrEmpty(m.Fp) && fpCat.TryGetValue(m.Fp, out tmp) && !string.IsNullOrEmpty(tmp)) return true;
+            return false;
+        }
+
         /// <summary>人工指定的位置名；没指定返回空串。</summary>
         public static string SlotOf(ModItem m)
         {
@@ -359,6 +372,7 @@ namespace Installer
             if (g == null) return;
             string c = (cat ?? "").Trim();
             string s = (slot ?? "").Trim();
+            if (s.StartsWith("按识别结果自动", StringComparison.Ordinal)) s = "";
             foreach (ModItem p in g.Parts)
             {
                 if (c.Length > 0)
@@ -1015,7 +1029,7 @@ namespace Installer
                     if (nm.Length == 0) nm = "未命名位置";
                 }
                 ResultSlot = nm;
-                CatPrefs.Assign(g, curCat, hold ? nm : "");
+                CatPrefs.Assign(g, curCat, nm);
                 if (subPinned) CatPrefs.SetSlotSub(curCat, nm, curSub);
             }
             DialogResult = DialogResult.OK;
