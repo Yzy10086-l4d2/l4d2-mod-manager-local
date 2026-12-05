@@ -148,7 +148,8 @@ namespace Installer
         // 骨架卡张数由卡片墙自己按视口算（ShowSkeletonFit / ShowSkeletonAppend）——
         // 以前这里写死 12 和 5：1080 宽 5 列时最后一行只排得下 2 张，右下角固定空三格。
         private int pagesLoaded;        // 本次搜索已经加载了几页
-        private bool atEnd;             // 已到底
+        private bool atEnd;             // 真到底：接口某一页一条新的都没有
+        private bool autoDone;          // 自动滚动加载已停（某页不足 30 条）：后面交给用户点「加载更多」
         private readonly HashSet<string> seenIds = new HashSet<string>(StringComparer.Ordinal);
         private List<WsItem> prefetched;    // 预扫好的下一页（含缩略图预热），滑到底直接上墙
         private readonly List<WsItem> back = new List<WsItem>();   // 攒着等凑满整行的余数（见 FlushBack）
@@ -309,7 +310,7 @@ namespace Installer
             grid.NearEnd += delegate
             {
                 if (sampleMode) return;               // 样例没有下一页，别去真搜
-                if (busy || atEnd || retryPage > 0) { UpdateFooter(); return; }
+                if (busy || atEnd || autoDone || retryPage > 0) { UpdateFooter(); return; }   // 自动阶段结束就停手，等用户点底条
                 LoadMore();
             };
             grid.FooterClicked += delegate
@@ -957,6 +958,7 @@ namespace Installer
             back.Clear();                      // 换搜索：攒的余数一起丢
             seenIds.Clear();
             atEnd = false;
+            autoDone = false;
             pagesLoaded = 0;
             grid.SetItems(new List<WsItem>()); // 旧结果连图一起清（换搜索了）
             grid.ShowSkeletonFit();             // 立刻铺满一屏骨架，别让人对着空墙猜
@@ -976,7 +978,8 @@ namespace Installer
                 prefetched = null;
                 page++;
                 pagesLoaded++;
-                if (batch.Count < PageSize) atEnd = true;
+                if (batch.Count == 0) atEnd = true;
+                else if (batch.Count < PageSize) autoDone = true;
                 foreach (WsItem one in batch) back.Add(one);
                 FlushBack();                   // 按整行发：不够一整行的留到下一批，底部不再缺格
                 UpdateFooter();
@@ -1003,7 +1006,7 @@ namespace Installer
             if (back.Count == 0) return 0;
             int cols = ColsNow;
             int take = Math.Min(back.Count, WantNow);
-            if (!atEnd) take = (take / cols) * cols;
+            if (!atEnd && !autoDone) take = (take / cols) * cols;
             if (take <= 0) return 0;
             List<WsItem> batch = back.GetRange(0, take);
             back.RemoveRange(0, take);
@@ -1105,22 +1108,25 @@ namespace Installer
                     foreach (WsItem one in got)
                         if (one != null && seenIds.Add(one.Id)) fresh.Add(one);
 
-                    atEnd = idCount < PageSize || fresh.Count == 0;
+                    atEnd = fresh.Count == 0;                       // 真到底：这一页一条新的都没有
+                    autoDone = idCount < PageSize || atEnd;         // 这页不满 30：自动滚动到此为止，后面交给用户点
                     // 12-05：到底与否留个数字痕迹，下次「翻不了页」直接看日志，不用猜
-                    Core.Log("INFO", "SEARCH 第 " + p + " 页 接口给=" + idCount + " 去重后=" + fresh.Count + " 页上限=" + PageSize + " 到底=" + (atEnd ? "是" : "否"));
+                    Core.Log("INFO", "SEARCH 第 " + p + " 页 接口给=" + idCount + " 去重后=" + fresh.Count + " 页上限=" + PageSize + " 到底=" + (atEnd ? "是" : "否") + " 自动停=" + (autoDone ? "是" : "否"));
                     pagesLoaded = append ? pagesLoaded + 1 : 1;
 
                     retryPage = 0;
                     foreach (WsItem one in fresh) back.Add(one);
                     // 12-05：一页 30 条、一批 32 张，差 2 张必然凑不满 —— 先把下一页补进缓冲再上墙。
                     // 以前是先发 28 张、补页后又发 32 张，一次搜索就上 60 张，跟「一次 32」不符。
-                    if (!atEnd && fresh.Count > 0 && back.Count < WantNow) { LoadPage(p + 1, append); return; }
+                    if (!atEnd && !autoDone && fresh.Count > 0 && back.Count < WantNow) { LoadPage(p + 1, append); return; }
                     int sent = FlushBack();                 // 按整行发，余数留到下一批
                     if (!append && grid.Items.Count == 0) grid.SetItems(new List<WsItem>());   // 没东西可发：撤骨架走空态
                     // 用户可能已经从推荐区直接进了某个详情页：搜索晚回来时别把详情页顶回墙
                     if (!append && (detail == null || !detail.Visible)) { ShowGallery(); host.ScrollTo(0); }
 
                     UpdateFooter();
+                    // 用户点了「加载更多」但这一页一条新的都没有：明确回一句，别让人以为点了没反应
+                    if (append && fresh.Count == 0) lblStatus.Text = "已加载 " + grid.Items.Count + " 个 · 没有更多了";
                     KickPrefetch();
                     if (grid.Items.Count == 0)
                     {
@@ -1143,7 +1149,7 @@ namespace Installer
         private void UpdateFooter()
         {
             int n = grid.Items.Count;
-            grid.CenterLastRow = atEnd && !busy;      // 到底那一行不满就居中（A 方案）
+            grid.CenterLastRow = (atEnd || autoDone) && !busy;   // 自动加载停了、或真到底：末行不满就居中（A 方案）
             if (busy)
             {
                 // 加载中不把底条抹成「正在加载…」—— 那样滑到底只看到一句进度，像入口没了。
@@ -1165,7 +1171,7 @@ namespace Installer
                 grid.FooterClickable = true;
             }
             lblStatus.Text = busy && n > 0 ? "已加载 " + n + " 个 · 正在加载下一批…" : (n == 0 ? lblStatus.Text
-                : "已加载 " + n + " 个" + (atEnd ? "" : " · 下滑继续加载"));
+                : "已加载 " + n + " 个" + (atEnd ? "" : (autoDone ? " · 点底部加载更多" : " · 下滑继续加载")));
 
             // 底部提示条改高改矮都会影响墙的总高度，必须跟着重算 ——
             // 少了这一步，提示文字就算写好了也会被控件边界裁掉（第一版就是这么不显示的）。
@@ -1179,7 +1185,7 @@ namespace Installer
         /// </summary>
         private void KickPrefetch()
         {
-            if (atEnd || busy || prefetching) return;
+            if (atEnd || autoDone || busy || prefetching) return;
             if (prefetched != null && prefetchedPage == page + 1) return;   // 已经备好
             int gen = searchGen;
             GalChoice c = cboCat.SelectedItem as GalChoice;
