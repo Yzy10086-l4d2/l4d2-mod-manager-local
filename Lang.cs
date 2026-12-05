@@ -268,9 +268,6 @@ namespace Installer
             Add(d, "正在翻译…长介绍要翻一会儿，可先看原文", "Translating… long descriptions take a while; you can read the original meanwhile");
             Add(d, "等介绍读完再翻，稍等一下…", "Still reading the description — try again in a moment…");
             Add(d, "回到顶部", "Back to top");
-            Add(d, "◀ 上一页", "◀ Prev");
-            Add(d, "下一页 ▶", "Next ▶");
-            Add(d, "页", "Page");
             Add(d, "选里面有 left4dead2.exe 的那一层；本地模式只扫这里的 left4dead2\\addons。",
                 "Pick the folder that contains left4dead2.exe; local mode only scans its left4dead2\\addons.");
 

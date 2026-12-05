@@ -138,10 +138,6 @@ namespace Installer
         private bool downsMode;                        // true = 整个窗口切到「我的下载」
         private bool startDowns;                       // 开窗就停下载页（顶栏「我的下载」图标进来）
         private readonly FlatButton btnTop = new FlatButton();       // 回到顶部
-        private readonly FlatButton btnPrevPage = new FlatButton();  // 上一页（替换式定位）
-        private readonly FlatButton btnNextPage = new FlatButton();  // 下一页（替换式定位）
-        private readonly TextBox txtJump = new TextBox();            // 输入页数回车直达
-        private readonly Label lblJump = new Label();                // 「页」
         private readonly ProgressBar barLoad = new ProgressBar();    // 详情页加载动效（跑马灯）
         private int detailLoading;                                   // 详情页在途的加载任务数
         private bool ready;                                          // 构造完成：之后的分类切换才自动搜索
@@ -149,7 +145,6 @@ namespace Installer
         private readonly Label lblCat = new Label();
 
         const int PageSize = 30;        // 工坊 browse 一页固定 30 个，用它判断到底
-        const int AutoPages = 3;        // 自动连翻的页数上限，再多就等用户点（别一口气拉十页）
         // 骨架卡张数由卡片墙自己按视口算（ShowSkeletonFit / ShowSkeletonAppend）——
         // 以前这里写死 12 和 5：1080 宽 5 列时最后一行只排得下 2 张，右下角固定空三格。
         private int pagesLoaded;        // 本次搜索已经加载了几页
@@ -309,13 +304,12 @@ namespace Installer
             host.Attach(grid);
             Controls.Add(host);
             grid.Activated += delegate(WsItem it) { ShowDetail(it); };
-            // 快滑到底：还没到自动翻页上限就自己接着取，到了上限就把「加载更多」摆出来等用户点
+            // 快滑到底就自己接着取（12-05 用户定：不设上限，往下滑一直加载，不要翻页按钮）
             grid.NearEnd += delegate
             {
                 if (sampleMode) return;               // 样例没有下一页，别去真搜
                 if (busy || atEnd || retryPage > 0) return;   // 上次失败了：等用户点「重试」，别自作主张往下翻
-                if (pagesLoaded < AutoPages) LoadMore();
-                else UpdateFooter();
+                LoadMore();
             };
             grid.FooterClicked += delegate
             {
@@ -562,39 +556,6 @@ namespace Installer
             btnTop.Click += delegate { GoTop(); };
             Controls.Add(btnTop);
 
-            // 页码导航：滑动是流式浏览，跳页是精确定位 —— 两种都要
-            btnPrevPage.Text = Lang.S("◀ 上一页");
-            btnPrevPage.Enabled = false;
-            btnPrevPage.Click += delegate { if (page > 1) DoSearch(page - 1); };
-            Controls.Add(btnPrevPage);
-
-            btnNextPage.Text = Lang.S("下一页 ▶");
-            btnNextPage.Enabled = false;
-            // 12-05 用户反馈「到底了不能点下一页」：按钮一直可点，真到底了就回一句提示，不发请求
-            btnNextPage.Click += delegate { if (atEnd) { lblStatus.Text = "已经是最后一页了"; return; } DoSearch(page + 1); };
-            Controls.Add(btnNextPage);
-
-            txtJump.Width = 48;
-            txtJump.TextAlign = HorizontalAlignment.Center;
-            Theme.Dress(txtJump);
-            txtJump.AccessibleName = "跳到第几页";
-            txtJump.KeyDown += delegate(object s2, KeyEventArgs e2)
-            {
-                if (e2.KeyCode != Keys.Enter) return;
-                int p;
-                if (int.TryParse(txtJump.Text.Trim(), out p) && p >= 1) DoSearch(p);
-                else txtJump.Text = page.ToString();
-                e2.Handled = true;
-                e2.SuppressKeyPress = true;
-            };
-            Controls.Add(txtJump);
-
-            lblJump.Text = Lang.S("页");
-            lblJump.Font = Theme.UISmall;
-            lblJump.ForeColor = Theme.Ink2;
-            lblJump.AutoSize = false;
-            Controls.Add(lblJump);
-
             // 滚轮要能落在卡片墙上：WM_MOUSEWHEEL 只发给有焦点的控件，
             // 搜索完焦点通常在输入框里，光靠子控件的 OnMouseWheel 一辈子收不到。
             Load += delegate { Application.AddMessageFilter(this); };
@@ -680,8 +641,7 @@ namespace Installer
             cboSort.Visible = !dm;
             // 翻页条和「已加载 N 个」是卡片墙自己的东西：详情页是一屏独立页面，不挂这一行（12-04）
             bool wallBar = !dm && !(detail != null && detail.Visible);
-            btnTop.Visible = wallBar; btnPrevPage.Visible = wallBar; btnNextPage.Visible = wallBar;
-            txtJump.Visible = wallBar; lblJump.Visible = wallBar; lblStatus.Visible = wallBar;
+            btnTop.Visible = wallBar; lblStatus.Visible = wallBar;
             // 下载页不再给「← 创意工坊」单留一行（那一行中间全是空白）：返回走右上角那颗键，
             // 整块内容往上顶 42px，列表直接多出近两行的高度。
             segMode.Visible = true;              // 两段始终在场：在下载页里也要能看见「自己在哪」
@@ -691,15 +651,10 @@ namespace Installer
             int pageTop = dm ? S(14) + S(34) : S(56) + S(34);
             downsPage.SetBounds(m, pageTop, W - 2 * m, Math.Max(S(200), H - pageTop - S(12)));
 
-            // 底部状态 + 翻页
+            // 底部状态 + 回到顶部（12-05 用户定：翻页整块撤掉，只做往下滑自动加载）
             int by = H - bottom + S(6);
-            // 右侧从右往左：回到顶部 | 页 | 页码框 | 下一页 | 上一页
             btnTop.SetBounds(W - m - S(84), by, S(84), S(30));
-            lblJump.SetBounds(W - m - S(84) - S(8) - S(18), by + S(8), S(18), S(18));
-            txtJump.SetBounds(W - m - S(84) - S(8) - S(18) - S(6) - S(48), by + S(2), S(48), S(26));
-            btnNextPage.SetBounds(W - m - S(84) - S(8) - S(18) - S(6) - S(48) - S(8) - S(74), by, S(74), S(30));
-            btnPrevPage.SetBounds(W - m - S(84) - S(8) - S(18) - S(6) - S(48) - S(8) - S(74) - S(6) - S(74), by, S(74), S(30));
-            lblStatus.SetBounds(m, by + S(6), Math.Max(S(130), btnPrevPage.Left - S(8) - m), S(18));
+            lblStatus.SetBounds(m, by + S(6), Math.Max(S(130), W - m - S(84) - S(8) - m), S(18));
 
             // 详情页内部：图集（大图在上、缩略条在下）+ 右栏（信息与配套）—— 2026-12-03 用户定的 A + B。
             int dw = detail.ClientSize.Width, dh = detail.ClientSize.Height;
@@ -1088,9 +1043,6 @@ namespace Installer
             busy = true;
             busySince = DateTime.Now;
             btnSearch.Enabled = false;
-            btnPrevPage.Enabled = false;
-            btnNextPage.Enabled = false;
-            txtJump.Enabled = false;
             if (!append) lblStatus.Text = Lang.S("正在搜工坊…");
             if (append)
             {
@@ -1138,9 +1090,6 @@ namespace Installer
                         grid.HideSkeleton();
                         retryPage = p;
                         retryAppend = append;
-                        btnPrevPage.Enabled = page > 1;
-                        btnNextPage.Enabled = grid.Items.Count > 0;
-                        txtJump.Enabled = true;
                         grid.EmptyText = "搜索失败";
                         grid.EmptyHint = (err ?? "").Replace("\r", " ").Replace("\n", " ");
                         grid.FooterText = "点这里重试";
@@ -1188,8 +1137,9 @@ namespace Installer
         }
 
         /// <summary>
-        /// 底部提示与按钮的状态集中在这里算：
-        /// 还能自动翻 → 不显示提示；自动翻到上限 → 显示可点的「加载更多」；到底了 → 显示已到底。
+        /// 底部提示与状态集中在这里算。
+        /// 12-05 用户定：翻页按钮整块撤掉，只留「往下滑自动加载」——加载中给一句进度，
+        /// 到底就干净收住（不写「到底了」，墙末那一行本来就是收尾的大卡）。
         /// </summary>
         private void UpdateFooter()
         {
@@ -1200,41 +1150,19 @@ namespace Installer
                 grid.FooterText = "正在加载…";
                 grid.FooterClickable = false;
             }
-            else if (n == 0)
-            {
-                grid.FooterText = "";
-                grid.FooterClickable = false;
-            }
-            else if (atEnd)
-            {
-                // 12-05 用户定：到底了不写「到底了」，底部留给翻页按钮，墙末就干净收住
-                grid.FooterText = "";
-                grid.FooterClickable = false;
-            }
-            else if (pagesLoaded < AutoPages)
-            {
-                grid.FooterText = "";          // 还能自动往下翻，先不打扰
-                grid.FooterClickable = false;
-            }
             else
             {
-                grid.FooterText = "加载更多（第 " + (page + 1) + " 页）";
-                grid.FooterClickable = true;
+                // 自动加载：平时不占位不打扰；搜索失败时的「点这里重试」由失败分支自己写
+                grid.FooterText = "";
+                grid.FooterClickable = false;
             }
-
-            btnPrevPage.Enabled = page > 1 && !busy;
-            btnNextPage.Enabled = !busy;                // 12-05：到底也不灰 —— 灰着会让人以为按钮坏了，点了给提示
-            txtJump.Enabled = !busy;
-            if (!busy) txtJump.Text = page.ToString();
             lblStatus.Text = n == 0 ? lblStatus.Text
-                : "已加载 " + n + " 个 · 第 1–" + Math.Max(1, page) + " 页"
-                  + (atEnd ? "" : pagesLoaded < AutoPages ? " · 继续下滑自动加载" : " · 点底部继续");
+                : "已加载 " + n + " 个" + (atEnd ? "" : " · 继续下滑加载更多");
 
             // 底部提示条改高改矮都会影响墙的总高度，必须跟着重算 ——
             // 少了这一步，提示文字就算写好了也会被控件边界裁掉（第一版就是这么不显示的）。
             RelayoutWall();
         }
-
         /// <summary>
         /// 预扫下一页：数据 + 元数据 + 缩略图全部提前备好。
         /// 只预取一页、失败静默、换搜索条件即作废 —— 克制，不把 Steam 刷狠了。
@@ -3215,7 +3143,7 @@ namespace Installer
             grid.SeedSampleImages();
             ShowGallery();
             // 截图要能看到新的底部提示：样例当成「自动翻页已经用满、该点了」的状态
-            pagesLoaded = AutoPages;
+            pagesLoaded = 1;
             atEnd = false;
             UpdateFooter();
         }
