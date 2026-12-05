@@ -950,7 +950,7 @@ namespace Installer
             lbSlot.BeginUpdate();
             lbSlot.Items.Clear();
             if (autoSlot.Length > 0) lbSlot.Items.Add(string.Format(AUTO, autoSlot));
-            else lbSlot.Items.Add("（没认出位置 — 上面「新建位置…」名字已填好）");
+            else lbSlot.Items.Add("（不填也行：认不出就拿这个 MOD 的名字当位置）");
             List<string> names = new List<string>(CatPrefs.Slots(curCat));
             // 这一类里已经认出来的位置也列上：新 MOD 可以并到现成的位置，而不是又开一个。
             // 顺序跟方案树里一致（步枪 → AK-47 → M16 → …），不然这里是乱序，找位置很费眼。
@@ -1106,6 +1106,15 @@ namespace Installer
             ResultCat = curCat;
             ResultSlot = curSlot;
             string nm = SlotNameNow();
+            if (!resetMode && nm.Length == 0)
+            {
+                // 认不出位置又不肯填：拿这个 MOD 自己的名字占一格，照样能归进树
+                nm = (g != null && !string.IsNullOrEmpty(g.Name)) ? Path.GetFileNameWithoutExtension(g.Name) : "";
+                if (nm.Length > 40) nm = nm.Substring(0, 40);
+                if (nm.Length == 0) nm = "未命名位置";
+                curSlot = nm;
+                ResultSlot = nm;
+            }
             if (resetMode) CatPrefs.Reset(g);
             else
             {
