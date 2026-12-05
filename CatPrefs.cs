@@ -949,7 +949,8 @@ namespace Installer
             string keep = curSlot;
             lbSlot.BeginUpdate();
             lbSlot.Items.Clear();
-            lbSlot.Items.Add(string.Format(AUTO, autoSlot.Length > 0 ? autoSlot : "认不出来"));
+            if (autoSlot.Length > 0) lbSlot.Items.Add(string.Format(AUTO, autoSlot));
+            else lbSlot.Items.Add("（没认出位置 — 上面「新建位置…」名字已填好）");
             List<string> names = new List<string>(CatPrefs.Slots(curCat));
             // 这一类里已经认出来的位置也列上：新 MOD 可以并到现成的位置，而不是又开一个。
             // 顺序跟方案树里一致（步枪 → AK-47 → M16 → …），不然这里是乱序，找位置很费眼。
@@ -1059,7 +1060,9 @@ namespace Installer
 
         private void NewSlot()
         {
-            string n = PromptForm.Ask("位置名字（树上那一行，例如「AK-47」「止痛药」）。", "新建位置");
+            string def = (g != null && !string.IsNullOrEmpty(g.Name)) ? Path.GetFileNameWithoutExtension(g.Name) : "";
+            if (def.Length > 24) def = def.Substring(0, 24);
+            string n = PromptForm.Ask("位置名字（树上那一行）。默认填的是这个 MOD 的名字，直接回车就行。", "新建位置", def);
             if (n == null) return;
             n = n.Trim();
             if (n.Length == 0) return;
