@@ -304,12 +304,13 @@ namespace Installer
             host.Attach(grid);
             Controls.Add(host);
             grid.Activated += delegate(WsItem it) { ShowDetail(it); };
-            // 12-05 二次修订：不在「倒数第二行」抢着加载 —— 那会把底部的「加载更多」直接顶成「正在加载…」，
-            // 用户滑到底只看得到一句进度，以为没有入口。现在滑到底只把「加载更多」露出来，点它才取下一批。
+            // 12-05 三次修订：滑到倒数第二行就自己接下一批 —— 用户要的是「一直往下滑一直有新内容」，
+            // 不是再点一下。底部那条「加载更多」保留，但加载期间不再被抹掉（见了 UpdateFooter）。
             grid.NearEnd += delegate
             {
                 if (sampleMode) return;               // 样例没有下一页，别去真搜
-                UpdateFooter();
+                if (busy || atEnd || retryPage > 0) { UpdateFooter(); return; }
+                LoadMore();
             };
             grid.FooterClicked += delegate
             {
@@ -1046,9 +1047,7 @@ namespace Installer
             if (!append) lblStatus.Text = Lang.S("正在搜工坊…");
             if (append)
             {
-                grid.FooterText = "正在加载…";
-                grid.FooterClickable = false;
-                grid.ShowSkeletonAppend();            // 骨架跟在已有卡片后面，等待看得见
+                grid.ShowSkeletonAppend();            // 骨架跟在已有卡片后面，等待看得见（底条状态交给 UpdateFooter）
             }
 
             Thread t = new Thread(delegate()
@@ -1147,8 +1146,10 @@ namespace Installer
             grid.CenterLastRow = atEnd && !busy;      // 到底那一行不满就居中（A 方案）
             if (busy)
             {
-                grid.FooterText = "正在加载…";
-                grid.FooterClickable = false;
+                // 加载中不把底条抹成「正在加载…」—— 那样滑到底只看到一句进度，像入口没了。
+                // 底条继续写「加载更多」（已有卡片时可点，但点了也会被 busy 挡住），进度放状态栏。
+                grid.FooterText = n == 0 ? "正在加载…" : "加载更多";
+                grid.FooterClickable = n > 0;
             }
             else if (n == 0 || atEnd)
             {
@@ -1158,18 +1159,19 @@ namespace Installer
             }
             else
             {
-                // 12-05：底部常驻一条可点的「加载更多」，点一下接下一批（不自动，免得把入口顶掉）：
-                // 到底和空墙都不显示；「正在加载…」只在真加载的那几百毫秒里出现。
+                // 12-05：底部常驻一条可点的「加载更多」；平时滑到倒数第二行自己会接，这条留着当兜底。
+                // 到底和空墙都不显示。
                 grid.FooterText = "加载更多";
                 grid.FooterClickable = true;
             }
-            lblStatus.Text = n == 0 ? lblStatus.Text
-                : "已加载 " + n + " 个" + (atEnd ? "" : " · 点底部加载更多");
+            lblStatus.Text = busy && n > 0 ? "已加载 " + n + " 个 · 正在加载下一批…" : (n == 0 ? lblStatus.Text
+                : "已加载 " + n + " 个" + (atEnd ? "" : " · 下滑继续加载"));
 
             // 底部提示条改高改矮都会影响墙的总高度，必须跟着重算 ——
             // 少了这一步，提示文字就算写好了也会被控件边界裁掉（第一版就是这么不显示的）。
             RelayoutWall();
         }
+
         /// <summary>
         /// 预扫下一页：数据 + 元数据 + 缩略图全部提前备好。
         /// 只预取一页、失败静默、换搜索条件即作废 —— 克制，不把 Steam 刷狠了。
