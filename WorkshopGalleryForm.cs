@@ -1150,14 +1150,21 @@ namespace Installer
                 grid.FooterText = "正在加载…";
                 grid.FooterClickable = false;
             }
-            else
+            else if (n == 0 || atEnd)
             {
-                // 自动加载：平时不占位不打扰；搜索失败时的「点这里重试」由失败分支自己写
+                // 空墙 / 已到底：底部不写字（到底那行本来就是收尾的大卡，写「到底了」是多余的一行）
                 grid.FooterText = "";
                 grid.FooterClickable = false;
             }
+            else
+            {
+                // 12-05：滑到底自动接一批，但一批接完就停手 —— 底部留一条可点的「加载更多」：
+                // 想继续滑的人再滑一下会自动接；不想滑的人直接点这条，也不用翻页。
+                grid.FooterText = "加载更多";
+                grid.FooterClickable = true;
+            }
             lblStatus.Text = n == 0 ? lblStatus.Text
-                : "已加载 " + n + " 个" + (atEnd ? "" : " · 继续下滑加载更多");
+                : "已加载 " + n + " 个" + (atEnd ? "" : " · 下滑或点底部加载更多");
 
             // 底部提示条改高改矮都会影响墙的总高度，必须跟着重算 ——
             // 少了这一步，提示文字就算写好了也会被控件边界裁掉（第一版就是这么不显示的）。
