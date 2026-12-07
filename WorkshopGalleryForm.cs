@@ -2842,6 +2842,15 @@ namespace Installer
                     // （IsDisposed 直接 return），结果文件早落盘了，记录却永远停在「下载中」——
                     // 界面上进度 0、暂停/取消点了没反应、重新下载还被拦，只能重启（2026-12-04 用户遇到）。
                     WorkshopDownloads.Finish(it.Id, true, dest, savedSize, "");
+                    // 自动刷新跟 Finish 一个道理，不能挂在下面的 Ui(...) 里：用户点完下载就关窗（436 MB 要下 80 秒，
+                    // 很常见），Ui 整段丢弃，重扫 / 归类 / 自动启用全没了 —— 方案树里看不到刚下的东西，
+                    // 只能自己手动点「刷新游戏现状」（2026-12-07 用户实测）。改挂主窗口的跨线程入口，关窗也照做。
+                    try
+                    {
+                        if (owner != null)
+                            owner.SafeBeginInvoke(delegate() { try { owner.RefreshAfterImport(name); } catch { } });
+                    }
+                    catch { }
                     Ui(delegate()
                     {
                         bool mine = detailItem != null && string.Equals(detailItem.Id, it.Id, StringComparison.Ordinal);
@@ -2851,8 +2860,6 @@ namespace Installer
                         grid.Invalidate();
                         if (mine)
                             lblState.Text = "已下载到库里：" + name + (note.Length > 0 ? "（" + note + "）" : "（已自动刷新方案树）");
-                        // 下完立刻刷主界面，不用等关窗（用户 2026-11-21 反馈）
-                        try { if (owner != null) owner.RefreshAfterImport(name); } catch { }
                         // 用户在提示里选了「连配套一起下」：主件落库后接着下配套
                         if (withDeps) DownloadDeps(true);
                     });

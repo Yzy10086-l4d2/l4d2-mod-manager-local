@@ -461,7 +461,11 @@ namespace Installer
 
         private void Accept()
         {
-            if (box.SelectedItem == null) return;
+            if (box.SelectedItem == null)
+            {
+                MessageBox.Show(this, "先在下面选一个分支，再点确定。", "还没选分支", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             int i = box.SelectedIndex;
             Picked = (i >= 0 && i < keys.Count) ? keys[i] : box.SelectedItem.ToString();
             DialogResult = DialogResult.OK;

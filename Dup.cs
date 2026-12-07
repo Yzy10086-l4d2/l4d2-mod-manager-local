@@ -266,7 +266,6 @@ namespace Installer
                 if (it.IsArchive && e.NewValue == CheckState.Checked)
                     status.Text = "「" + it.Name + "」在压缩包里，只能「这次不装」，不能删（本工具不改压缩包）";
             };
-            lv.ItemSelectionChanged += delegate { UpdateButtons(); };
             Controls.Add(lv);
 
             status = new Label();
@@ -365,18 +364,12 @@ namespace Installer
                             + Core.Human(freedomBytes) + "。";
                 status.ForeColor = Theme.Ink3;
             }
-            UpdateButtons();
         }
 
         private static string Where(ModItem m)
         {
             if (!m.IsArchive) return m.RelPath;
             return Path.GetFileName(m.Container) + " › " + m.Inner;
-        }
-
-        private void UpdateButtons()
-        {
-            // 只做提示，不做禁用：按钮禁用会让人不知道为什么点不动
         }
 
         private List<ModItem> CheckedItems()

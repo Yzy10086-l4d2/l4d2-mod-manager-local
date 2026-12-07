@@ -46,6 +46,12 @@ namespace Installer
         private static readonly Dictionary<string, bool> okCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, string> whyCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+        // ---------- 改名兜底用的「字节数 → 文件」表：整目录 stat 一次，5 秒内复用 ----------
+        // 列表里几十条缺件记录同时问一遍也不会把 addons 目录 stat 几十遍。
+        private static string sizeDir = "";
+        private static Dictionary<long, List<string>> sizeMap;
+        private static DateTime sizeAt = DateTime.MinValue;
+
         private static string Key(string path)
         {
             try
@@ -227,8 +233,8 @@ namespace Installer
 
         /// <summary>
         /// 找这条记录对应的文件：① 下载记录里的绝对路径 ② 记录目录 + 文件名
-        /// ③ 按工坊 ID 在已扫到的库里找 ④ 按旧主名在目录里模糊找（改名是产品设计，旧记录名对不上）。
-        /// ③④ 命中且名字不同，就把真实文件名写回下载史（RememberRename），下次直接命中。
+        /// ③ 按工坊 ID 在已扫到的库里找 ④ 按字节数认（用户手动改名后，名字和 ID 全对不上）
+        /// ⑤ 按旧主名在目录里模糊找。③④⑤ 命中且名字不同，就把真实文件名写回下载史（RememberRename），下次直接命中。
         /// </summary>
         private static string BestFile(Workshop.DownloadRec rec, WsDownload live)
         {
@@ -249,6 +255,11 @@ namespace Installer
                         if (m == null || !string.Equals(m.WorkshopId, rec.Id, StringComparison.Ordinal)) continue;
                         if (!string.IsNullOrEmpty(m.FullPath) && File.Exists(m.FullPath)) return Heal(rec, m.FullPath);
                     }
+                // ④ 按字节数认：用户手动把 vpk 改成中文名（很常见）时，名字、工坊 ID 全对不上，
+                //    但字节数就是这个包的指纹。整个目录里同大小只有一份才认，两份以上不猜 ——
+                //    2026-12-07：改名后一直被当成「缺件」，点重下又真去下一份 436 MB，根子就是只认名字。
+                string bySize = BySize(dir, rec.Size);
+                if (bySize.Length > 0) return Heal(rec, bySize);
                 if (dir.Length > 0 && !string.IsNullOrEmpty(rec.File))
                 {
                     string stem = Path.GetFileNameWithoutExtension(rec.File);
@@ -266,6 +277,41 @@ namespace Installer
             }
             catch { }
             return rec.File ?? "";
+        }
+
+        /// <summary>
+        /// 目录里唯一一份「字节数 = size」的 vpk，返回绝对路径；没有或不止一份返回空串。
+        /// 一个字节不差才算，同大小两份以上宁可不认 —— 认错比不认更麻烦（会删错文件、重下错包）。
+        /// </summary>
+        private static string BySize(string dir, long size)
+        {
+            if (dir.Length == 0 || size <= 0) return "";
+            try
+            {
+                List<string> list;
+                lock (gate)
+                {
+                    if (sizeMap == null || !string.Equals(dir, sizeDir, StringComparison.OrdinalIgnoreCase) || (DateTime.UtcNow - sizeAt).TotalSeconds > 5)
+                    {
+                        Dictionary<long, List<string>> m = new Dictionary<long, List<string>>();
+                        foreach (string cand in Directory.GetFiles(dir, "*.vpk"))
+                        {
+                            long len = -1;
+                            try { len = new FileInfo(cand).Length; } catch { continue; }
+                            if (len <= 0) continue;
+                            List<string> got;
+                            if (!m.TryGetValue(len, out got)) { got = new List<string>(); m[len] = got; }
+                            got.Add(cand);
+                        }
+                        sizeMap = m;
+                        sizeDir = dir;
+                        sizeAt = DateTime.UtcNow;
+                    }
+                    if (!sizeMap.TryGetValue(size, out list)) return "";
+                }
+                return list != null && list.Count == 1 ? list[0] : "";
+            }
+            catch { return ""; }
         }
 
         /// <summary>改名后的记录校准：名字不一样才写，同一进程内每条最多写一次。</summary>

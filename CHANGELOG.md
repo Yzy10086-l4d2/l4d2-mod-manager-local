@@ -1,4 +1,16 @@
-﻿ 更新日志
+ 更新日志
+
+## v0.7.9（2026-12-07）修：四类「点了没反应 / 下完不认」的根子
+
+- **下载完不自动归类**：从工坊点完下载、顺手关掉窗口，回来还是「未归类」。根因是收尾那句 `owner.RefreshAfterImport(name)` 写在 `Ui(delegate{...})` 里，而 `Ui()` 头一句就是「窗口没了就 return」—— 436 MB 要下 80 秒，人早把窗关了，重扫 / 归类 / 自动启用全没做。现改为与 `WorkshopDownloads.Finish` 同层，走主窗口的 `SafeBeginInvoke`（这个入口的注释本来就写着「子窗口一关就没人做了」）。
+- **死按钮与空转分支**：`Ui.ComponentBox(name)` 的方法体是 `if (name == null) return null; return null;`，永远返回空 ——「缺增强包时自动取消勾选」和「包补齐后恢复勾选」两条路一直在空转，日志却照写「已自动取消对应勾选」。改成 `ComponentGroup`（按 `Catalog.Groups` 找，先比组名、再比显示名、再比部件名）+ `SetComponentChecked`（真改 `checkedKeys`，并返回到底改没改），`ShowPackStatus` 这才真的取消 / 恢复，并按需 `SyncPicks()`。
+- 顺手清了三处「点了没反馈」：`Dup.UpdateButtons()` 是只有一句注释的空方法（连两处调用一起删）；`MyBranch.Accept()` 没选分支时静默 return，现在提示「先在下面选一个分支，再点确定」；`DownloadsPage` 在文件完整时点主按钮只改状态栏一行，现在按钮本身就是「检查完整性」，点完有回执。
+- **缺件时点「重新下载」没反应**：`VerifyIntact()` 在缺件时 `FileOf()` 返回空路径，`DeleteBroken("")` 因「没有文件路径」直接 false，于是走失败分支写「先把游戏关掉再点一次」并 `return 2`；点击处理 `if (VerifyIntact() != 1) return;` 当场收工 —— 重下从来没开始。而且它内部已经启动过一次下载，外层又下一次。三处改掉：路径为空也进清理队列、点击处理只调 `VerifyIntact()`、`Url` 为空的老记录给明确提示（去工坊重新点一次）。
+- **只改了文件名就认不出来（这版的重点）**：下载记录拿文件名当钥匙。`BestFile()` 原有四级兜底 —— 记录里的绝对路径 → 记录目录 + 文件名 → 按工坊 ID 在库里找 → 按旧主名模糊找，四级在「英文名改成中文名」时全落空（`Dead Center UNCUT` 与 `死亡中心圣诞版` 一个字都不重合），于是永久判缺件、点重下真去下一份 457 MB。
+  - 新增第④级**按字节数认**：整个 addons 目录里同大小只有一份才认，两份以上宁可不认（认错会删错文件、重下错包）；命中就把真实文件名写回 `workshop-idmap`，下次按名字直接命中。
+  - 查表带 5 秒缓存，列表里几十条缺件同时问一遍也只 `stat` 一次目录。
+  - 真机样本：工坊 `3851243217`，记录名 `Dead Center UNCUT.vpk`，磁盘 `死亡中心圣诞版.vpk`，同为 457,291,573 字节，41 个 vpk 里同大小唯一 → 认上并自动对齐记录，不再标红。
+- 自检：`build.bat` 0 错 0 警告（50 个源文件）；十组（treeself / layoutself / recogself / addonself / dupself / safeself / workshopself / launchself / gallerself / imgself）全 exit=0。
 
 ## v0.7.8（2026-12-07）改：下载页封面缓存从「只增不删」改成限量 + 缩尺寸
 

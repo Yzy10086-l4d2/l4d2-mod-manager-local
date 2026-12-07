@@ -422,12 +422,11 @@ namespace Installer
                 // 只还原「当初是程序取消的」，用户手动取消的不动。
                 if (autoUnchecked.Count > 0)
                 {
+                    int back = 0;
                     foreach (string name in autoUnchecked)
-                    {
-                        CheckBox c = ComponentBox(name);
-                        if (c != null) c.Checked = true;
-                    }
-                    Core.Log("INFO", "组件包已补齐，恢复勾选：" + string.Join("、", new List<string>(autoUnchecked).ToArray()));
+                        if (SetComponentChecked(name, true)) back++;
+                    if (back > 0) SyncPicks();
+                    Core.Log("INFO", "组件包已补齐，恢复勾选 " + back + " 套：" + string.Join("、", new List<string>(autoUnchecked).ToArray()));
                     autoUnchecked.Clear();
                 }
                 packMiss = null;
@@ -443,9 +442,10 @@ namespace Installer
                 int cut = l.IndexOf("缺", StringComparison.Ordinal);
                 if (cut < 0) continue;
                 string name = l.Substring(0, cut).Trim();
-                CheckBox c = ComponentBox(name);
-                if (c != null && c.Checked) { c.Checked = false; autoUnchecked.Add(name); }
+                // 真的把勾去掉：只把名字记进 autoUnchecked 等于没做，用户照样点「开始装」，换来一片 FAIL
+                if (SetComponentChecked(name, false)) autoUnchecked.Add(name);
             }
+            if (autoUnchecked.Count > 0) SyncPicks();
 
             List<string> miss = new List<string>();
             foreach (string l in packs)
@@ -454,7 +454,7 @@ namespace Installer
             }
             packMiss = miss;
             SetPackIdleStatus();
-            Core.Log("INFO", "增强包未附带：" + string.Join("、", miss.ToArray()) + "，已自动取消对应勾选");
+            Core.Log("INFO", "增强包未附带：" + string.Join("、", miss.ToArray()) + "，已自动取消 " + autoUnchecked.Count + " 套的勾选");
         }
 
         /// <summary>缺了哪些增强包（状态栏文案要用）。</summary>
@@ -530,11 +530,41 @@ namespace Installer
             lblStatus.ForeColor = Theme.Ink2;
         }
 
-        /// <summary>组件名 → 左栏对应的勾选框。</summary>
-        private CheckBox ComponentBox(string name)
+        /// <summary>
+        /// 组件名（包清单里那个前缀，如 L4N / Skeeto）→ 库里对应的那一套。
+        /// 先认整组名，再认部件名：清单拿的是包名，界面上的名字未必一样。
+        /// </summary>
+        private ModGroup ComponentGroup(string name)
         {
-            if (name == null) return null;
+            if (string.IsNullOrEmpty(name)) return null;
+            foreach (ModGroup g in Catalog.Groups)
+            {
+                if (g == null) continue;
+                if (string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)) return g;
+                if (string.Equals(g.Show, name, StringComparison.OrdinalIgnoreCase)) return g;
+                foreach (ModItem p in g.Parts)
+                    if (p != null && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) return g;
+            }
             return null;
+        }
+
+        /// <summary>
+        /// 把某一套的勾设成 on。返回 true = 真改了（库里没这套、或本来就是这个状态，都返回 false）。
+        /// 2026-12-07：原来这里是恒返回 null 的空壳，日志写着「已取消勾选」，实际一个都没动。
+        /// </summary>
+        private bool SetComponentChecked(string name, bool on)
+        {
+            ModGroup g = ComponentGroup(name);
+            if (g == null) return false;
+            if (on)
+            {
+                if (CountChecked(g) > 0) return false;
+                CheckGroupDefault(g);
+                return true;
+            }
+            if (CountChecked(g) == 0) return false;
+            UncheckGroup(g);
+            return true;
         }
 
         /// <summary>

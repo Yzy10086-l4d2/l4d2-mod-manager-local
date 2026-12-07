@@ -212,9 +212,10 @@ namespace Installer
             // 完整时不重下，只报校验结果；缺件/坏包才真去重新下载（文案由 UpdateButtons 跟着状态换）
             btnAgain.Click += delegate
             {
-                // 0 = 完整（什么都不做）；1 = 坏文件已删干净（接着重下）；2 = 删不掉（别下，否则又留一份）
-                if (VerifyIntact() != 1) return;
-                Redownload(false);
+                // 0 = 完整（只报一句）；1 = 缺的/坏的已清干净，而且已经在重下；2 = 删不掉（不下，否则又留一份）
+                // 2026-12-07：这里以前还会再 Redownload 一次，刚起就被「这条正在下载中，先别重复点」挡回去；
+                // 只坏了配套那次，还会把完好的主体跟着重下一遍。
+                VerifyIntact();
             };
             btnPause.Text = Lang.S("暂停"); btnPause.Soft = true; btnPause.Click += delegate { PauseOrResume(); };
             btnCancel.Text = Lang.S("取消下载"); btnCancel.Soft = true; btnCancel.Click += delegate { CancelTask(); };
@@ -1408,6 +1409,14 @@ namespace Installer
             {
                 WsDownload one = targets[i];
                 string file = FileOf(one);
+                // 文件根本没落地（记录里没路径、磁盘上也找不到）：没有东西可删，直接排进重下队列。
+                // 2026-12-07 用户报：缺件时点「重新下载」只弹一句「删不掉：没有文件路径」，根本不下载。
+                if (string.IsNullOrEmpty(file))
+                {
+                    badItems.Add(one);
+                    badNames.Add(one.Title.Length > 0 ? one.Title : one.Id);
+                    continue;
+                }
                 string why = "";
                 bool ok = false;
                 try { ok = WsState.IsIntact(file, out why); } catch { ok = false; }
@@ -1439,7 +1448,7 @@ namespace Installer
             }
             string badText = "";
             for (int i = 0; i < badNames.Count; i++) badText += (i > 0 ? "、" : "") + badNames[i];
-            lblStatus.Text = Lang.S("校验没通过：") + badText + Lang.S("，坏文件已删除，正在重新下载…");
+            lblStatus.Text = Lang.S("校验没通过：") + badText + Lang.S("，已清理，正在重新下载…");
             for (int i = 0; i < badItems.Count; i++) Redownload(badItems[i], false);
             return 1;
         }
@@ -1450,7 +1459,12 @@ namespace Installer
 
         private void Redownload(WsDownload d, bool askOverwrite)
         {
-            if (d == null || d.Url.Length == 0) return;
+            if (d == null) return;
+            if (d.Url.Length == 0)
+            {
+                lblStatus.Text = Lang.S("这条没记下下载直链（老记录），回创意工坊重新点一次下载。");
+                return;
+            }
             // 已经在下的时候再点「重新下载」：原来会拿掉记录另起线程，两个线程写同一个文件。
             if (WorkshopDownloads.Running(d.Id))
             {
