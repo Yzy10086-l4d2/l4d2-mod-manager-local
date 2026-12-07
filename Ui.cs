@@ -763,7 +763,6 @@ namespace Installer
             lblCtx.TextAlign = ContentAlignment.MiddleLeft;
             ctxBar.Controls.Add(lblCtx);
 
-            Label l8 = new Label(); l8.Text = Lang.S("方案"); l8.Visible = false; l8.SetBounds(12, 34, 34, 20); Theme.Dress(l8); gm.Controls.Add(l8);
 
             btnScheme = new FlatButton(); btnScheme.Soft = true;
             btnScheme.Text = Lang.S("当前选择") + " ▾";
@@ -979,7 +978,7 @@ namespace Installer
             bar = new ProgressBar(); bar.SetBounds(Theme.M, CH - BottomBarH + 12, 360, 12); bar.Visible = false; Controls.Add(bar);
             btnCancel = new FlatButton();
             btnCancel.Text = Lang.S("停止剩余");
-            btnCancel.SetBounds(Theme.M + 368, CH - BottomBarH + 6, 92, 24);
+            btnCancel.SetBounds(Theme.M + Dpi.S(368), CH - BottomBarH + Dpi.S(6), Dpi.S(92), Dpi.S(24));   // 2026-12-08 补 DPI 换算，不然字比按钮高
             btnCancel.Visible = false;
             btnCancel.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             btnCancel.Click += delegate { RequestStopInstall(); };
@@ -4653,6 +4652,7 @@ namespace Installer
             btnInstall.Left = Dpi.S(installX);
             btnInstall.Top = Dpi.S(12);
             btnInstall.Width = Dpi.S(installW);
+            btnInstall.Height = Theme.H;      // 高度跟着 DPI 走：以前只在创建时定一次，缩放自检里会量到没换过的高度
             lblStatus.Width = Dpi.S(W - 2 * Theme.M - 258);   // 右边留 4px 给「N 个 MOD · X GB」，别让两段字压在一起
             if (lblNotice != null) { lblNotice.Left = Dpi.S(W - Theme.M - 240); lblNotice.Top = lblStatus.Top; }
             // 重复嫌疑提示 → 卡片第二行右端（方案/搜索上顶栏后，这行右半边正好空着）
@@ -4665,6 +4665,11 @@ namespace Installer
                 bar.Left = Dpi.S(preLeft);
                 bar.Width = Dpi.S(barW);
                 btnCancel.Left = Dpi.S(preLeft + barW + 8);
+                // 高度也在这里按 DPI 定：这几个控件的 Bounds 只在创建时写过一次，
+                // 高 DPI 下按钮还是 24px，字比框高，字被切（2026-12-08）。
+                bar.Height = Dpi.S(12);
+                btnCancel.Height = Dpi.S(24);
+                if (lblPre != null) lblPre.Height = Dpi.S(40);
                 if (lblPre != null)
                 {
                     lblPre.Left = Dpi.S(preLeft);
@@ -4767,6 +4772,45 @@ namespace Installer
 
         private static bool recWallChecked;      // 推荐墙的自检只跑一次（LayoutSelfTest 会按几种宽度各跑一遍）
 
+        private int textFitSeen;    // 这轮检查过多少个带文字的控件（自检日志用，证明没白跑）
+        /// <summary>单行文字框能不能装下自己的字号：装不下就是上下截字，高 DPI 下最容易犯。</summary>
+        private int CheckTextFits(Control root, string tag, float factor)
+        {
+            int bad = 0;
+            if (root == null) return 0;
+            foreach (Control c in root.Controls)
+            {
+                // 自检时窗体还没 Show 过，Visible 全是 false，按 Visible 过滤等于什么都不查；
+                // 改成「高度为 0 的跳过」—— 高度 0 是刻意的收起，不可能是截字。
+                // 高度 0＝刻意收起；跑到父控件外面的（例如撤掉底栏后残留在窗口外的那排）本来也看不见，
+                // 这两种都不算截字。都不能 continue，要继续往下走，别把子控件漏掉。
+                Rectangle pArea = c.Parent != null ? c.Parent.ClientRectangle : Screen.PrimaryScreen.WorkingArea;
+                bool checkMe = c.Height > 0 && pArea.IntersectsWith(c.Bounds);
+                string txt = null;
+                Font f = null;
+                Label lb = c as Label;
+                Button bt = c as Button;
+                if (lb != null && !string.IsNullOrEmpty(lb.Text)) { txt = lb.Text; f = lb.Font; }
+                else if (bt != null && !string.IsNullOrEmpty(bt.Text)) { txt = bt.Text; f = bt.Font; }
+                if (checkMe && txt != null && f != null)
+                {
+                    textFitSeen++;
+                    // 字体按 factor 放大后的像素高；控件高必须盖得住它
+                    int needH = (int)Math.Ceiling(f.Height * factor);
+                    if (c.Height + 1 < needH)
+                    {
+                        bad++;
+                        string s = txt.Replace("\r", " ").Replace("\n", " ");
+                        if (s.Length > 14) s = s.Substring(0, 14) + "…";
+                        Core.Log("FAIL", tag + "单行文字框装不下字「" + s + "」高 " + c.Height
+                            + "px < 字高 " + needH + "px"
+                            + "（位置 " + c.Left + "," + c.Top + " 可见 " + c.Visible + " 父 " + pArea.Width + "x" + pArea.Height + "）");
+                    }
+                }
+                bad += CheckTextFits(c, tag, factor);
+            }
+            return bad;
+        }
         internal int LayoutSelfTest(float factor, int designW, int designH)
         {
             int bad = 0;
@@ -4793,6 +4837,13 @@ namespace Installer
 
                 string tag = "LAYOUT " + (int)Math.Round(factor * 100) + "%：";
                 int m = Dpi.S(Theme.M);
+                // 2026-12-08 高 DPI 适配：坐标写死、字号却被系统放大的地方，单行文字框装不下字，
+                // 上下各截掉半行（用户 12-08 反馈的「文字挤压」就是这一类）。
+                // 自检机的系统 DPI 不变（字体实际像素不变），所以按 factor 估算「该有多大」。
+                textFitSeen = 0;
+                int badBeforeFit = bad;
+                bad += CheckTextFits(this, tag, factor);
+                Core.Log("INFO", tag + "文字框检查 " + textFitSeen + " 个，截字 " + (bad - badBeforeFit) + " 处");
 
                 // 底部右侧三连从右往左排：位置必须严格递减，最左的不能压进左边距，最右的不能出窗
                 // 方案 B（2026-11-19）：主操作上顶栏，底部只剩一行状态。

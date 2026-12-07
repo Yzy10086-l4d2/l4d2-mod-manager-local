@@ -460,6 +460,14 @@ namespace Installer
             treeView = new CatTree(this);
             treeView.SetBounds(0, 0, Math.Max(200, viewHost.ClientSize.Width), Math.Max(120, viewHost.ClientSize.Height));
             viewHost.Controls.Add(treeView);
+            // 2026-12-08：树只在创建时量了一次尺寸，之后窗口变大 / 高 DPI 换算下来更高，
+            // 它自己完全不知道 —— 右栏一直按「创建那一刻的高度」排版，高 DPI 下等于把 940 设计高
+            // 压成 600 用：候选列表被压短、「这个位置只有 N 个 MOD」的空状态直接放不下（用户 12-08 反馈）。
+            viewHost.Resize += delegate
+            {
+                if (treeView == null || treeView.IsDisposed) return;
+                treeView.SetBounds(0, 0, Math.Max(200, viewHost.ClientSize.Width), Math.Max(120, viewHost.ClientSize.Height));
+            };
         }
 
         /// <summary>勾选变了：树的勾、套装计数、底部已选数一起对齐（不重建，滚动位置不动）。</summary>

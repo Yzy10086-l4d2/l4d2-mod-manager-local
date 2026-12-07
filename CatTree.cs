@@ -4453,15 +4453,15 @@ namespace Installer
                 if (detailW < Dpi.S(260)) detailW = 0;
             }
             curDetailW = detailW;
-            int candW = rightW - (detailW > 0 ? detailW + Theme.G : 0);
+            int candW = rightW - (detailW > 0 ? detailW + Dpi.S(Theme.G) : 0);
             int pad = Dpi.S(12);      // 列内边距：列表行里的缩略图从 4+8=12 起，标题也对到 12 才是一条直线
-            int actH = Theme.H;
-            int by = H - actH - Theme.S;                   // 底部动作行的顶边
-            int top = 42;                                  // 头部并成一行后，列表跟着上移
+            int actH = Theme.H;                       // Theme.H 自己已经带 DPI 换算，别再包一层
+            int by = H - actH - Dpi.S(Theme.S);                   // 底部动作行的顶边
+            int top = Dpi.S(42);                                  // 头部并成一行后，列表跟着上移
             // 两列时封面条夹在标题与表头之间；三列时它整块搬去右侧详情栏
             int peekH = Dpi.S(100);
-            int peekTop = 60;
-            if (detailW == 0) top = peekTop + peekH + Theme.S;
+            int peekTop = Dpi.S(60);
+            if (detailW == 0) top = peekTop + peekH + Dpi.S(Theme.S);
             // 候选与推荐铺到脚注上方；底部只留一条状态说明，不再让内容盖住它。
             int bottom = by - Dpi.S(4);                       // 底部脚注单独占一行，候选和推荐都不压它
             const int headH = 0;      // 契约 v1：候选区不要表头，靠行内两行字说清哪列是什么
@@ -4479,16 +4479,16 @@ namespace Installer
             {
                 // 扩展栏定宽，但最多占右半的三分之一：窗口再宽也不让它抢候选的地盘
                 exW = Math.Min(Dpi.S(Theme.ExtraW), candW / 3);
-                mainW = candW - exW - Theme.G;
-                exX = x + mainW + Theme.G;
+                mainW = candW - exW - Dpi.S(Theme.G);
+                exX = x + mainW + Dpi.S(Theme.G);
             }
 
             // 头部两行并一行：标题在左、当前在同一行右侧，开关贴这一行右端（少一行、没有空洞）
-            if (lblTitle != null) lblTitle.SetBounds(mainX + pad, 10, Dpi.S(96), 22);
-            if (lblCur != null) lblCur.SetBounds(mainX + pad + Dpi.S(102), 13, Math.Max(60, mainW - 2 * pad - 102 - 118), 18);
+            if (lblTitle != null) lblTitle.SetBounds(mainX + pad, Dpi.S(10), Dpi.S(96), Dpi.S(22));
+            if (lblCur != null) lblCur.SetBounds(mainX + pad + Dpi.S(102), Dpi.S(13), Math.Max(Dpi.S(60), mainW - 2 * pad - Dpi.S(102) - Dpi.S(118)), Dpi.S(18));
             if (chkMulti != null)
             {
-                chkMulti.SetBounds(mainX + Math.Max(Dpi.S(60), mainW - Dpi.S(136)), 9, Dpi.S(130), Dpi.S(22));
+                chkMulti.SetBounds(mainX + Math.Max(Dpi.S(60), mainW - Dpi.S(136)), Dpi.S(9), Dpi.S(130), Dpi.S(22));
                 chkMulti.BringToFront();
             }
 
@@ -4496,7 +4496,7 @@ namespace Installer
             {
                 if (detailW > 0)
                 {
-                    int dx = x + candW + Theme.G;
+                    int dx = x + candW + Dpi.S(Theme.G);
                     // 预览图从卡片内边距起步，右侧和窗口边留同样的 12；底部留 32px 给「打开文件位置 / 在工坊查看」
                     int actH3 = Dpi.S(32), gap3 = Dpi.S(8), in3 = Dpi.S(12);
                     int dW = Math.Max(Dpi.S(220), detailW - 2 * in3);
@@ -4539,11 +4539,11 @@ namespace Installer
 
             if (headMain != null)
             {
-                headMain.SetBounds(mainX + 4, top, mainW - 8, headH);
+                headMain.SetBounds(mainX + Dpi.S(4), top, mainW - Dpi.S(8), headH);
                 headMain.Visible = false;      // 表头取消，列表直接顶上来
             }
-            int listH = Math.Max(40, bottom - top - headH);
-            if (lv != null) lv.SetBounds(mainX + 4, top + headH, mainW - 8, listH);
+            int listH = Math.Max(Dpi.S(40), bottom - top - headH);
+            if (lv != null) lv.SetBounds(mainX + Dpi.S(4), top + headH, mainW - Dpi.S(8), listH);
 
             if (lvExtra != null)
             {
@@ -4552,21 +4552,21 @@ namespace Installer
                     // 并排：两栏表头对齐在同一水平线上，只剩标题行在右侧重复一次。
                     // 可见性也在这里定：走到这一支说明 Items 里确实有扩展，
                     // 不能指望 FillDetail 一定把 Visible 打开（空位那一轮会把它关掉）。
-                    if (lblExtraTitle != null) lblExtraTitle.SetBounds(exX + pad, 34, Math.Max(60, exW - 2 * pad), 18);
+                    if (lblExtraTitle != null) lblExtraTitle.SetBounds(exX + pad, Dpi.S(34), Math.Max(Dpi.S(60), exW - 2 * pad), Dpi.S(18));
                     lvExtra.Visible = true;
-                    if (headExtra != null) { headExtra.SetBounds(exX + 4, top, exW - 8, headH); headExtra.Visible = false; }
-                    lvExtra.SetBounds(exX + 4, top + headH, exW - 8, listH);
+                    if (headExtra != null) { headExtra.SetBounds(exX + Dpi.S(4), top, exW - Dpi.S(8), headH); headExtra.Visible = false; }
+                    lvExtra.SetBounds(exX + Dpi.S(4), top + headH, exW - Dpi.S(8), listH);
                 }
                 else
                 {
                     // 窄窗（抽屉展开 / 小屏）：退回上下堆叠。候选先按内容收高，剩下的才给扩展；
                     // 这个位置没有扩展时，候选照旧占满，只在底部留一行灰字说明。
                     int rows = lv == null ? 0 : lv.Items.Count;
-                    int want = rows * Dpi.S(Theme.RowH) + headH + Theme.S;
+                    int want = rows * Dpi.S(Theme.RowH) + headH + Dpi.S(Theme.S);
                     int gap = headH;
                     int mainH = hasEx
-                        ? Math.Max(110, Math.Min(want, Math.Max(110, (bottom - top - gap) * 62 / 100)))
-                        : Math.Max(110, bottom - top - gap);
+                        ? Math.Max(Dpi.S(110), Math.Min(want, Math.Max(Dpi.S(110), (bottom - top - gap) * 62 / 100)))
+                        : Math.Max(Dpi.S(110), bottom - top - gap);
                     if (lv != null) lv.SetBounds(mainX + 4, top + headH, mainW - 8, Math.Max(40, mainH - headH));
                     int exTop = top + mainH + gap;
                     if (lblExtraTitle != null)
@@ -4719,10 +4719,10 @@ namespace Installer
             }
 
             // 右下角从右往左排：「指定位置…」只在未归类页。脚注按实际占用让位。
-            int edge = x + rightW - 8;
+            int edge = x + rightW - Dpi.S(8);
             int used = 0;
             if (lblFoot != null)
-                lblFoot.SetBounds(x + pad, by + (actH - 18) / 2, Math.Max(60, candW - 2 * pad - used), 18);
+                lblFoot.SetBounds(x + pad, by + (actH - Dpi.S(18)) / 2, Math.Max(Dpi.S(60), candW - 2 * pad - used), Dpi.S(18));
             LayoutCols();
         }
 
@@ -5696,10 +5696,10 @@ namespace Installer
                         bool catSel = r.Slot != null && string.Equals(r.Slot.Key, owner.SelectedKey, StringComparison.Ordinal);
                         if (catSel) g.FillRectangle(selBg, 0, y, W, RowH);
                         else if (i == hov) g.FillRectangle(hovBg, 0, y, W, RowH);
-                        DrawTri(g, 10, y + RowH / 2, open);
+                        DrawTri(g, Dpi.S(10), y + RowH / 2, open);
                         // 2026-11-27：大类图标 18 → 20px，字往右让 2px，别贴着图标
-                        Glyph.Draw(g, Glyph.ForCat(r.Cat), new Rectangle(18, y + (RowH - 20) / 2, 20, 20), Theme.Ink2);
-                        TextRenderer.DrawText(g, Lang.S(r.Cat), Theme.UIBold, new Rectangle(44, y, W - 108, RowH), Theme.Ink,
+                        Glyph.Draw(g, Glyph.ForCat(r.Cat), new Rectangle(Dpi.S(18), y + (RowH - Dpi.S(20)) / 2, Dpi.S(20), Dpi.S(20)), Theme.Ink2);
+                        TextRenderer.DrawText(g, Lang.S(r.Cat), Theme.UIBold, new Rectangle(Dpi.S(44), y, W - Dpi.S(108), RowH), Theme.Ink,
                             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                         // 计数按整个大类算，不受折叠影响 —— 收起来只是看不见行，
                         // 「已装/共」不该跟着变。先看已装，再看这一级总共多少位置。
@@ -5723,7 +5723,7 @@ namespace Installer
                             : pileOnly && n > 0
                                 ? Lang.F("{0}/{1}", pileOn, pileAll)
                                 : Lang.F("{0}/{1}", on, n);
-                        TextRenderer.DrawText(g, num, Theme.UISmall, new Rectangle(W - 70, y, 58, RowH), Theme.Ink3,
+                        TextRenderer.DrawText(g, num, Theme.UISmall, new Rectangle(W - Dpi.S(70), y, Dpi.S(58), RowH), Theme.Ink3,
                             TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                         continue;
                     }
@@ -5735,15 +5735,15 @@ namespace Installer
                         bool subSel = merged && string.Equals(r.Slot.Key, owner.SelectedKey, StringComparison.Ordinal);
                         if (subSel) g.FillRectangle(selBg, 0, y, W, RowH);
                         else if (i == hov) g.FillRectangle(hovBg, 0, y, W, RowH);
-                        if (subSel) using (SolidBrush b = new SolidBrush(Theme.Mark)) g.FillRectangle(b, 0, y + 3, 2, RowH - 6);
+                        if (subSel) using (SolidBrush b = new SolidBrush(Theme.Mark)) g.FillRectangle(b, 0, y + Dpi.S(3), Dpi.S(2), RowH - Dpi.S(6));
                         if (!merged)
                         {
-                            g.DrawLine(branch, 17, y, 17, y + RowH);
-                            g.DrawLine(branch, 17, y + RowH / 2, 26, y + RowH / 2);
-                            DrawTri(g, 32, y + RowH / 2, open);
+                            g.DrawLine(branch, Dpi.S(17), y, Dpi.S(17), y + RowH);
+                            g.DrawLine(branch, Dpi.S(17), y + RowH / 2, Dpi.S(26), y + RowH / 2);
+                            DrawTri(g, Dpi.S(32), y + RowH / 2, open);
                         }
-                        Glyph.Draw(g, Glyph.ForSub(r.Sub, r.Cat), new Rectangle(40, y + (RowH - 20) / 2, 20, 20), Theme.Ink2);
-                        TextRenderer.DrawText(g, Lang.S(r.Sub), Theme.UIBold, new Rectangle(64, y, W - 128, RowH), Theme.Ink2,
+                        Glyph.Draw(g, Glyph.ForSub(r.Sub, r.Cat), new Rectangle(Dpi.S(40), y + (RowH - Dpi.S(20)) / 2, Dpi.S(20), Dpi.S(20)), Theme.Ink2);
+                        TextRenderer.DrawText(g, Lang.S(r.Sub), Theme.UIBold, new Rectangle(Dpi.S(64), y, W - Dpi.S(128), RowH), Theme.Ink2,
                             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
                             | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                         int k = 0, on = 0;
@@ -5759,17 +5759,17 @@ namespace Installer
                                        : mcnt > 1 ? (Core.Cfg.MultiSlots.Contains(ms.Key) ? Theme.Info : Theme.Warn)
                                        : mcnt == 1 ? Theme.Ok
                                        : Theme.TreeBranch;
-                            using (SolidBrush b = new SolidBrush(mdot)) g.FillEllipse(b, W - 54, y + RowH / 2 - 3, 6, 6);
-                            TextRenderer.DrawText(g, ms.Items.Count.ToString(), Theme.UISmall, new Rectangle(W - 42, y, 32, RowH), Theme.Ink3,
+                            using (SolidBrush b = new SolidBrush(mdot)) g.FillEllipse(b, W - Dpi.S(54), y + RowH / 2 - Dpi.S(3), Dpi.S(6), Dpi.S(6));
+                            TextRenderer.DrawText(g, ms.Items.Count.ToString(), Theme.UISmall, new Rectangle(W - Dpi.S(42), y, Dpi.S(32), RowH), Theme.Ink3,
                                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                         }
                         else
                         {
                             string num = Lang.F("{0}/{1}", on, k);
-                            TextRenderer.DrawText(g, num, Theme.UISmall, new Rectangle(W - 70, y, 58, RowH), Theme.Ink3,
+                            TextRenderer.DrawText(g, num, Theme.UISmall, new Rectangle(W - Dpi.S(70), y, Dpi.S(58), RowH), Theme.Ink3,
                                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                             // 往下连一小段，免得和位置行的竖线断开
-                            if (open && k > 0) g.DrawLine(branch, 39, y + RowH / 2, 39, y + RowH);
+                            if (open && k > 0) g.DrawLine(branch, Dpi.S(39), y + RowH / 2, Dpi.S(39), y + RowH);
                         }
                         continue;
                     }
@@ -5781,9 +5781,9 @@ namespace Installer
                     if (s.Key == "#mine+new")
                     {
                         if (i == hov) g.FillRectangle(hovBg, 0, y, W, RowH);
-                        g.DrawLine(branch, 39, y, 39, y + RowH / 2);
-                        g.DrawLine(branch, 39, y + RowH / 2, 48, y + RowH / 2);
-                        TextRenderer.DrawText(g, s.Name, Theme.UI, new Rectangle(54, y, W - 66, RowH), Theme.Ink3,
+                        g.DrawLine(branch, Dpi.S(39), y, Dpi.S(39), y + RowH / 2);
+                        g.DrawLine(branch, Dpi.S(39), y + RowH / 2, Dpi.S(48), y + RowH / 2);
+                        TextRenderer.DrawText(g, s.Name, Theme.UI, new Rectangle(Dpi.S(54), y, W - Dpi.S(66), RowH), Theme.Ink3,
                             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
                             | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                         continue;
@@ -5792,18 +5792,18 @@ namespace Installer
                     bool sel = s.Key == owner.SelectedKey;
                     if (sel) g.FillRectangle(selBg, 0, y, W, RowH);
                     else if (i == hov) g.FillRectangle(hovBg, 0, y, W, RowH);
-                    if (sel) using (SolidBrush b = new SolidBrush(Theme.Mark)) g.FillRectangle(b, 0, y + 3, 2, RowH - 6);
+                    if (sel) using (SolidBrush b = new SolidBrush(Theme.Mark)) g.FillRectangle(b, 0, y + Dpi.S(3), Dpi.S(2), RowH - Dpi.S(6));
 
                     // 分支线：竖线 + 一根横线（位置层缩进到小分类下面）
                     bool nextSame = (i + 1 < view.Count) && !view[i + 1].IsCat && !view[i + 1].IsSub
                                     && view[i + 1].Cat == r.Cat && view[i + 1].Sub == r.Sub;
-                    int bx = 39;
+                    int bx = Dpi.S(39);
                     // 子分支按层级往右缩进：父子关系一眼看得出来，不用点开猜
-                    if (CatTree.IsBranchSlot(s)) bx += MyBranch.Depth(s.Name) * 12;
+                    if (CatTree.IsBranchSlot(s)) bx += MyBranch.Depth(s.Name) * Dpi.S(12);
                     // 第四级子位置（Tank → 石头）：再缩进一格，和普通位置分开
                     if (r.IsChild) bx += Dpi.S(18);
                     g.DrawLine(branch, bx, y, bx, y + (nextSame ? RowH : RowH / 2 + 1));
-                    g.DrawLine(branch, bx, y + RowH / 2, bx + 9, y + RowH / 2);
+                    g.DrawLine(branch, bx, y + RowH / 2, bx + Dpi.S(9), y + RowH / 2);
 
                     // 状态点：绿=选了本体，橙=叠了好几件本体，蓝=只有扩展（音效/只改第一人称模型），灰=空
                     // 「一堆」（地图 / 我的分支）里勾好几个是正常事，别用橙色报警
@@ -5814,10 +5814,10 @@ namespace Installer
                               : cnt > 1 ? (multiSlot ? Theme.Info : Theme.Warn)
                               : cnt == 1 ? Theme.Ok
                               : Theme.TreeBranch;
-                    using (SolidBrush b = new SolidBrush(dot)) g.FillEllipse(b, bx + 17, y + RowH / 2 - 3, 6, 6);
+                    using (SolidBrush b = new SolidBrush(dot)) g.FillEllipse(b, bx + Dpi.S(17), y + RowH / 2 - Dpi.S(3), Dpi.S(6), Dpi.S(6));
 
-                    int nx = bx + 30;
-                    int nameW = Math.Max(60, W - nx - 56);   // 契约 v1：树只留位置名 + 计数，不再列当前 MOD
+                    int nx = bx + Dpi.S(30);
+                    int nameW = Math.Max(Dpi.S(60), W - nx - Dpi.S(56));   // 契约 v1：树只留位置名 + 计数，不再列当前 MOD
                     // 位置名一律用方案表里的名字，不随 MOD 内容变。
                     // 以前「位置名 == 小分类名 且里面装了 MOD」会改显示成「未分型号」，
                     // 结果同一个位置空着叫「手枪」、装了包叫「未分型号」—— 系统自带的树名不该这么被改（用户 2026-11-21 反馈）。
@@ -5839,7 +5839,7 @@ namespace Installer
                             if (string.Compare(mg.Flag, "upd", StringComparison.Ordinal) == 0) mk = "↑";
                         }
                         if (mk.Length > 0)
-                            TextRenderer.DrawText(g, mk, Theme.UISmall, new Rectangle(W - 98, y, 16, RowH),
+                            TextRenderer.DrawText(g, mk, Theme.UISmall, new Rectangle(W - Dpi.S(98), y, Dpi.S(16), RowH),
                                 mk == "⚠" ? Theme.Accent : Theme.Warn,
                                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                     }
@@ -5853,15 +5853,15 @@ namespace Installer
                     if (plus.Length > 0)
                     {
                         Size sz = TextRenderer.MeasureText(g, plus, Theme.UISmall,
-                            new Size(80, RowH), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                            new Size(Dpi.S(80), RowH), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
                         pw = sz.Width;
                         TextRenderer.DrawText(g, plus, Theme.UISmall,
-                            new Rectangle(W - 8 - pw, y, pw + 2, RowH), Theme.Info,
+                            new Rectangle(W - Dpi.S(8) - pw, y, pw + Dpi.S(2), RowH), Theme.Info,
                             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding
                             | TextFormatFlags.NoPrefix);
                     }
                     TextRenderer.DrawText(g, s.Items.Count.ToString(), Theme.UISmall,
-                        new Rectangle(W - 42 - pw, y, 32, RowH), Theme.Ink3,
+                        new Rectangle(W - Dpi.S(42) - pw, y, Dpi.S(32), RowH), Theme.Ink3,
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
                 }
@@ -6055,12 +6055,12 @@ namespace Installer
             {
                 if (open)
                 {
-                    Point[] p = { new Point(cx - 4, cy - 2), new Point(cx + 4, cy - 2), new Point(cx, cy + 3) };
+                    Point[] p = { new Point(cx - Dpi.S(4), cy - Dpi.S(2)), new Point(cx + Dpi.S(4), cy - Dpi.S(2)), new Point(cx, cy + Dpi.S(3)) };
                     g.FillPolygon(b, p);
                 }
                 else
                 {
-                    Point[] p = { new Point(cx - 2, cy - 4), new Point(cx - 2, cy + 4), new Point(cx + 3, cy) };
+                    Point[] p = { new Point(cx - Dpi.S(2), cy - Dpi.S(4)), new Point(cx - Dpi.S(2), cy + Dpi.S(4)), new Point(cx + Dpi.S(3), cy) };
                     g.FillPolygon(b, p);
                 }
             }
@@ -6586,7 +6586,7 @@ namespace Installer
                 // 一动阈值就被判成拖动，结果点了没反应 —— 用户实测「点不开」。
                 if (r.IsCat && r.Slot != null)
                 {
-                    if (e.X < 26) owner.SetFolded(r.Cat, !owner.IsFolded(r.Cat));
+                    if (e.X < Dpi.S(26)) owner.SetFolded(r.Cat, !owner.IsFolded(r.Cat));
                     else owner.SelectSlot(r.Slot.Key);
                     return;
                 }

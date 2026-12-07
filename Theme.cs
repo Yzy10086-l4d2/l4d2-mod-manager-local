@@ -806,7 +806,10 @@ namespace Installer
         public const int M = 16;
         public const int G = 12;
         public const int S = 8;
-        public const int H = 32;   // 普通控件高（桌面端最小可点目标，也是列表行高）
+        // 2026-12-08：控件高改成随 DPI 换算。以前是 const 32，高 DPI 下按钮还是 32px，
+        // 而字号被系统放大到 24px 上下，字在按钮里上下被切（用户 12-08 反馈的「文字挤压」）。
+        // 做成属性而不是字段：Theme 可能比 Dpi.Init 更早被碰到，字段会永远读到 Factor=1。
+        public static int H { get { return Dpi.S(32); } }   // 普通控件高（桌面端最小可点目标，也是列表行高）
   // 主操作高
         public const int R = 6;    // 控件圆角
         public const int RowH = 30;      // 列表行高：与控件高同一档
