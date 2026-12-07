@@ -273,7 +273,7 @@ namespace Installer
             Controls.Add(foot);
 
             btnGet = new FlatButton();
-            btnGet.SetBounds(S(16), ClientSize.Height - S(64), S(150), S(Theme.H));
+            btnGet.SetBounds(S(16), ClientSize.Height - S(64), S(150), Theme.H);
             btnGet.Primary = true;      // 2026-12-02：四颗同重量的按钮里，只有这颗是主操作，得看得出来
             btnGet.Text = "下载勾选的";
             btnGet.Click += delegate { DownloadChecked(); };
@@ -281,12 +281,12 @@ namespace Installer
 
             // 原来两颗（全选没装的 / 清空勾选）合成一颗切换：没全勾就「全选」，已经全勾就「取消全选」。
             btnToggle = new FlatButton();
-            btnToggle.SetBounds(S(176), ClientSize.Height - S(64), S(150), S(Theme.H));
+            btnToggle.SetBounds(S(176), ClientSize.Height - S(64), S(150), Theme.H);
             btnToggle.Click += delegate { ToggleAll(); };
             Controls.Add(btnToggle);
 
             btnCheck = new FlatButton();
-            btnCheck.SetBounds(S(336), ClientSize.Height - S(64), S(120), S(Theme.H));
+            btnCheck.SetBounds(S(336), ClientSize.Height - S(64), S(120), Theme.H);
             btnCheck.Text = "检查更新";
             btnCheck.Click += delegate { CheckUpdates(); };
             Controls.Add(btnCheck);

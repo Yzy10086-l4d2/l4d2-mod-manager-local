@@ -466,10 +466,10 @@ namespace Installer
             f.FormBorderStyle = FormBorderStyle.None;
             CaptionButton close = new CaptionButton();
             close.Button = CaptionButton.Kind.Close;
-            close.SetBounds(f.ClientSize.Width - 44, 0, 44, 30);
+            close.SetBounds(f.ClientSize.Width - Dpi.S(44), 0, Dpi.S(44), Dpi.S(30));
             close.Click += delegate { f.Close(); };
             f.Controls.Add(close);
-            f.Resize += delegate { close.Left = f.ClientSize.Width - 44; };   // 可缩放窗口跟着右边缘走
+            f.Resize += delegate { close.Left = f.ClientSize.Width - Dpi.S(44); };   // 可缩放窗口跟着右边缘走
             f.MouseDown += delegate(object s, MouseEventArgs e)
             {
                 if (e.Button == MouseButtons.Left && e.Y < Dpi.S(44)) Native.DragMove(f.Handle);
@@ -490,7 +490,7 @@ namespace Installer
             {
                 CaptionButton max = new CaptionButton();
                 max.Button = CaptionButton.Kind.Max;
-                max.SetBounds(f.ClientSize.Width - 88, 0, 44, 30);
+                max.SetBounds(f.ClientSize.Width - Dpi.S(88), 0, Dpi.S(44), Dpi.S(30));
                 max.Click += delegate
                 {
                     f.WindowState = f.WindowState == FormWindowState.Maximized
@@ -498,7 +498,7 @@ namespace Installer
                 };
                 f.Controls.Add(max);
                 max.BringToFront();
-                f.Resize += delegate { max.Left = f.ClientSize.Width - 88; };
+                f.Resize += delegate { max.Left = f.ClientSize.Width - Dpi.S(88); };
             }
             if (!withTitle) return close;
             Label t = new Label();
@@ -803,25 +803,25 @@ namespace Installer
 
         // 栅格：16 外边距 / 12 栏间距 / 8 行内步长。
         // 全窗只认这几个数，不再各处现算 18/22/26 这类一次性间距。
-        public const int M = 16;
-        public const int G = 12;
-        public const int S = 8;
+        public static int M { get { return Dpi.S(16); } }
+        public static int G { get { return Dpi.S(12); } }
+        public static int S { get { return Dpi.S(8); } }
         // 2026-12-08：控件高改成随 DPI 换算。以前是 const 32，高 DPI 下按钮还是 32px，
         // 而字号被系统放大到 24px 上下，字在按钮里上下被切（用户 12-08 反馈的「文字挤压」）。
         // 做成属性而不是字段：Theme 可能比 Dpi.Init 更早被碰到，字段会永远读到 Factor=1。
         public static int H { get { return Dpi.S(32); } }   // 普通控件高（桌面端最小可点目标，也是列表行高）
   // 主操作高
-        public const int R = 6;    // 控件圆角
-        public const int RowH = 30;      // 列表行高：与控件高同一档
-        public const int ExtraW = 340;   // 方案树右半「可叠加的扩展」栏定宽
-        public const int SideMin = 900;  // 右半够这个宽才并排，否则退回上下堆叠
+        public static int R { get { return Dpi.S(6); } }    // 控件圆角
+        public static int RowH { get { return Dpi.S(30); } }      // 列表行高：与控件高同一档
+        public static int ExtraW { get { return Dpi.S(340); } }   // 方案树右半「可叠加的扩展」栏定宽
+        public static int SideMin { get { return Dpi.S(900); } }  // 右半够这个宽才并排，否则退回上下堆叠
 
         // 参照 iOS 26（Liquid Glass）的「分组列表」：卡片圆角 + 组标题在卡片外 + 内缩分隔线。
         // 触控端的 44pt 点击目标在桌面上按 26–32px 收敛；留白仍按 8 的倍数走。
         // 2026-12-02 UI 审计：卡片圆角原先只有设置页走这个 0，下载页写 8、画廊写 10、
         // 总览写 7/8/9 —— 五处各画各的。现在统一到一档 8，所有「内容卡」只认它。
-        public const int CardR = 8;     // 卡片圆角
-        public const int CardPad = 16;   // 卡片内边距
+        public static int CardR { get { return Dpi.S(8); } }     // 卡片圆角
+        public static int CardPad { get { return Dpi.S(16); } }   // 卡片内边距
         public static Color CardEdge { get { return pal.CardEdge; } }
 
         /// <summary>卡片顶部的 1px 高光：深色下让卡片"有厚度"，浅色下几乎看不见（白卡不需要高光）。</summary>
@@ -1440,10 +1440,10 @@ namespace Installer
             Graphics g = e.Graphics;
             g.Clear(Theme.Surface);
             using (Pen pen = new Pen(Theme.LineSoft))
-                g.DrawLine(pen, 0, 22, Width, 22);
+                g.DrawLine(pen, 0, Dpi.S(22), Width, Dpi.S(22));
             using (SolidBrush mark = new SolidBrush(Theme.Mark))
-                g.FillRectangle(mark, 0, 6, 3, 10);
-            TextRenderer.DrawText(g, caption, Theme.UIBold, new Rectangle(10, 0, Math.Max(0, Width - 10), 22), Theme.Ink,
+                g.FillRectangle(mark, 0, Dpi.S(6), Dpi.S(3), Dpi.S(10));
+            TextRenderer.DrawText(g, caption, Theme.UIBold, new Rectangle(Dpi.S(10), 0, Math.Max(0, Width - Dpi.S(10)), Dpi.S(22)), Theme.Ink,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         }
     }
@@ -1465,7 +1465,7 @@ namespace Installer
         }
 
         /// <summary>在卡片坐标 y 处加一条内缩分隔线。</summary>
-        public void Separate(int y) { seps.Add(y); Invalidate(); }
+        public void Separate(int y) { seps.Add(Dpi.S(y)); Invalidate(); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -1479,12 +1479,12 @@ namespace Installer
             // 再压一层黑只会让边缘发脏。
             if (Theme.CardShadow.A > 0)
             {
-                using (GraphicsPath sp = Theme.Round(new Rectangle(0, 2, Width - 1, Height - 1), Dpi.S(Theme.CardR)))
+                using (GraphicsPath sp = Theme.Round(new Rectangle(0, 2, Width - 1, Height - 1), Theme.CardR))
                 using (Pen sh = new Pen(Theme.CardShadow, 2f))
                     g.DrawPath(sh, sp);
             }
 
-            using (GraphicsPath p = Theme.Round(r, Dpi.S(Theme.CardR)))
+            using (GraphicsPath p = Theme.Round(r, Theme.CardR))
             {
                 using (SolidBrush b = new SolidBrush(Theme.Surface)) g.FillPath(b, p);
                 using (Pen pen = new Pen(Theme.CardEdge)) g.DrawPath(pen, p);
@@ -1681,7 +1681,7 @@ namespace Installer
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-            Size = new Size(44, 26);
+            Size = new Size(Dpi.S(44), Dpi.S(26));
             Cursor = Cursors.Hand;
             TabStop = true;
             anim = new Timer();

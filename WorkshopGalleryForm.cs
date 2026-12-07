@@ -222,12 +222,12 @@ namespace Installer
             // 进详情页亮 ←（只退一级，见 SyncCaption）。详情页底部原来那颗「← 返回」删掉。
             capBack = new CaptionButton();
             capBack.Button = CaptionButton.Kind.Back;
-            capBack.SetBounds(ClientSize.Width - 44, 0, 44, 30);
+            capBack.SetBounds(ClientSize.Width - S(44), 0, S(44), S(30));
             capBack.AccessibleName = Lang.S("返回上一级");
             capBack.Visible = false;
             capBack.Click += delegate { ShowGallery(); };
             Controls.Add(capBack);
-            Resize += delegate { if (capBack != null) capBack.Left = ClientSize.Width - 44; };
+            Resize += delegate { if (capBack != null) capBack.Left = ClientSize.Width - S(44); };
             Icon = Theme.WindowIcon("shop");            // 任务栏单独一个图标，跟下载管理区分开
 
             // ---- 顶部：找 ----
@@ -3419,7 +3419,7 @@ namespace Installer
             Controls.Add(lb);
 
             tglAll.Caption = Lang.S("全选");
-            tglAll.SetBounds(S(16), ClientSize.Height - S(52), S(150), S(Theme.H));
+            tglAll.SetBounds(S(16), ClientSize.Height - S(52), S(150), Theme.H);
             tglAll.Checked = true;
             tglAll.CheckedChanged += delegate
             {
@@ -3429,12 +3429,12 @@ namespace Installer
 
             go.Text = Lang.S("开始更新");
             go.Primary = true;
-            go.SetBounds(ClientSize.Width - S(224), ClientSize.Height - S(52), S(112), S(Theme.H));
+            go.SetBounds(ClientSize.Width - S(224), ClientSize.Height - S(52), S(112), Theme.H);
             go.Click += delegate { Accept(); };
             Controls.Add(go);
 
             no.Text = Lang.S("取消");
-            no.SetBounds(ClientSize.Width - S(104), ClientSize.Height - S(52), S(92), S(Theme.H));
+            no.SetBounds(ClientSize.Width - S(104), ClientSize.Height - S(52), S(92), Theme.H);
             no.DialogResult = DialogResult.Cancel;
             Controls.Add(no);
             CancelButton = no;
@@ -3462,9 +3462,9 @@ namespace Installer
             int m = S(16), by = H - S(52);
             hint.SetBounds(m, S(42), Math.Max(S(120), W - 2 * m - S(44)), S(20));
             lb.SetBounds(m, S(68), Math.Max(S(200), W - 2 * m), Math.Max(S(120), H - S(132)));
-            tglAll.SetBounds(m, by, S(150), S(Theme.H));
-            no.SetBounds(W - m - S(92), by, S(92), S(Theme.H));
-            go.SetBounds(W - m - S(112) - S(12) - S(112), by, S(112), S(Theme.H));
+            tglAll.SetBounds(m, by, S(150), Theme.H);
+            no.SetBounds(W - m - S(92), by, S(92), Theme.H);
+            go.SetBounds(W - m - S(112) - S(12) - S(112), by, S(112), Theme.H);
         }
 
         private void Accept()

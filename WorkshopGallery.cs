@@ -295,7 +295,7 @@ namespace Installer
         public void Relayout()
         {
             int w = Math.Max(Dpi.S(200), Width);
-            gap = Dpi.S(Theme.G);
+            gap = Theme.G;
             // 12-05：不再由「最小卡宽」反推列数（190 时 1475 的窗口挤出 5 列、每张只有 220 宽）。
             // 桌面 3~4 列最优、5 列是上限，所以按宽度直接定：
             //   ≥1560 → 5 列（卡宽 300 上下）；≥1120 → 4 列（1475 默认窗口 = 4 列、卡宽 350、一屏 4x3=12 张）；
@@ -683,7 +683,7 @@ namespace Installer
             if (r.Bottom < top || r.Top > top + viewH) return;
 
             bool hot = hover == -2;
-            using (GraphicsPath p = Theme.Round(r, Dpi.S(Theme.CardR)))
+            using (GraphicsPath p = Theme.Round(r, Theme.CardR))
             {
                 using (SolidBrush b = new SolidBrush(hot ? Theme.SurfaceAlt : Theme.Surface)) g.FillPath(b, p);
                 using (Pen pen = new Pen(hot ? Theme.Accent : Theme.CardEdge))
@@ -771,7 +771,7 @@ namespace Installer
             }
 
             // 边框现场画（悬停高亮是易变状态，不进缓存）
-            using (GraphicsPath p = Theme.Round(r, Dpi.S(Theme.CardR)))
+            using (GraphicsPath p = Theme.Round(r, Theme.CardR))
             using (Pen pen = new Pen(Color.FromArgb(Math.Min(255, alpha + 40), hot ? Theme.Accent : Theme.CardEdge)))
                 g.DrawPath(pen, p);
         }
@@ -823,7 +823,7 @@ namespace Installer
         /// <summary>把一张卡画到 (0,0) 起点的 w×h 画布上（供缓存与预览共用）。边框不在这里画。</summary>
         private void PaintCard(Graphics g, WsItem it, int w, int h)
         {
-            using (GraphicsPath p = Theme.Round(new Rectangle(0, 0, w, h), Dpi.S(Theme.CardR)))
+            using (GraphicsPath p = Theme.Round(new Rectangle(0, 0, w, h), Theme.CardR))
             using (SolidBrush b = new SolidBrush(Theme.Surface))
                 g.FillPath(b, p);
 

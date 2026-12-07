@@ -619,7 +619,7 @@ namespace Installer
                 if (top0 + hh > 0 && top0 < h)
                 {
                     Rectangle cr = new Rectangle(S(8), top0, Math.Max(S(80), w - S(16)), hh);
-                    using (GraphicsPath p = Round(cr, S(Theme.CardR)))
+                    using (GraphicsPath p = Round(cr, Theme.CardR))
                     using (SolidBrush fb = new SolidBrush(Theme.Surface))
                     using (Pen pen = new Pen(Theme.Line))
                     {

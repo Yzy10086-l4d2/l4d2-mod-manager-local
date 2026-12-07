@@ -59,6 +59,9 @@ namespace Installer
             }
         }
 
+        /// <summary>设计像素换算：100% 下原样返回，高 DPI 下按缩放比放大。</summary>
+        private static int S(int v) { return Dpi.S(v); }
+
         public SettingsForm(MainForm owner)
         {
             long tOpen = Environment.TickCount;
@@ -85,7 +88,7 @@ namespace Installer
             DoubleBuffered = true;
 
             content = new Panel();
-            content.SetBounds(0, 48, ClientSize.Width, Math.Max(120, ClientSize.Height - 128));
+            content.SetBounds(0, S(48), ClientSize.Width, Math.Max(S(120), ClientSize.Height - S(128)));
             content.BackColor = Theme.Bg;
             content.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             Controls.Add(content);
@@ -94,7 +97,7 @@ namespace Installer
             // 改成四页，一页一屏、各管一摊，翻页代替滚动。
             segTab = new Segmented();
             segTab.Items = new string[] { Lang.S("常规"), Lang.S("目录与来源"), Lang.S("诊断与更新"), Lang.S("关于") };
-            segTab.SetBounds(20, 2, Math.Max(240, content.Width - 40), 34);
+            segTab.SetBounds(S(20), S(2), Math.Max(S(240), content.Width - S(40)), S(34));
             segTab.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             segTab.SelectedIndexChanged += delegate { ShowPage(segTab.SelectedIndex); };
             content.Controls.Add(segTab);
@@ -103,7 +106,7 @@ namespace Installer
             for (int i = 0; i < pages.Length; i++)
             {
                 Panel pg = new Panel();
-                pg.SetBounds(0, 44, content.Width, Math.Max(80, content.Height - 44));
+                pg.SetBounds(0, S(44), content.Width, Math.Max(S(80), content.Height - S(44)));
                 pg.AutoScroll = true;
                 pg.BackColor = Theme.Bg;
                 pg.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
@@ -115,7 +118,7 @@ namespace Installer
 
             Label title = new Label();
             title.Text = Lang.S("设置");
-            title.SetBounds(20, 16, 300, 32);
+            title.SetBounds(S(20), S(16), S(300), S(32));
             title.Font = Theme.H1;
             title.ForeColor = Theme.Ink;
             title.BackColor = Color.Transparent;
@@ -124,7 +127,7 @@ namespace Installer
             // 无边框后要自己补三件事：关闭键、拖动、投影
             CaptionButton capClose = new CaptionButton();
             capClose.Button = CaptionButton.Kind.Close;
-            capClose.SetBounds(ClientSize.Width - 44, 0, 44, 30);
+            capClose.SetBounds(ClientSize.Width - S(44), 0, S(44), S(30));
             capClose.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             Controls.Add(capClose);
             capClose.BringToFront();
@@ -168,7 +171,7 @@ namespace Installer
             }
             if (needBottom > 0)
             {
-                int fitH = Math.Max(480, Math.Min(ClientSize.Height, 48 + 44 + needBottom + 12 + 80));
+                int fitH = Math.Max(Dpi.S(480), Math.Min(ClientSize.Height, Dpi.S(48) + Dpi.S(44) + needBottom + Dpi.S(12) + Dpi.S(80)));
                 if (fitH != ClientSize.Height) ClientSize = new Size(ClientSize.Width, fitH);
             }
 
@@ -256,7 +259,7 @@ namespace Installer
         {
             Panel host = pages[curPage];
             Card card = new Card();
-            card.SetBounds(20, top + 18, ClientSize.Width - 40, height);
+            card.SetBounds(Dpi.S(20), Dpi.S(top + 18), ClientSize.Width - Dpi.S(40), Dpi.S(height));
             host.Controls.Add(card);
             return card;
         }
@@ -278,7 +281,7 @@ namespace Installer
         {
             Label l = new Label();
             l.Text = text;
-            l.SetBounds(x, y, w, 18);
+            l.SetBounds(Dpi.S(x), Dpi.S(y), Dpi.S(w), Dpi.S(18));
             l.Font = Theme.RowTitle;
             l.ForeColor = Theme.Ink;
             Theme.Dress(l);
@@ -291,7 +294,7 @@ namespace Installer
         {
             Label l = new Label();
             l.Text = text;
-            l.SetBounds(x, y, w, h);
+            l.SetBounds(Dpi.S(x), Dpi.S(y), Dpi.S(w), Dpi.S(h));
             l.Font = Theme.UISmall;
             l.ForeColor = Theme.Ink3;
             l.BackColor = Color.Transparent;
@@ -305,7 +308,7 @@ namespace Installer
             FlatButton b = new FlatButton();
             b.Text = Lang.S(text);        // 小按钮都从这里出，文案统一过一遍语言层
             b.Soft = true;
-            b.SetBounds(x, y, w, h);
+            b.SetBounds(Dpi.S(x), Dpi.S(y), Dpi.S(w), Dpi.S(h));
             parent.Controls.Add(b);
             return b;
         }
@@ -320,7 +323,7 @@ namespace Installer
             RowNote(s, Lang.S("关掉按钮与状态切换的过渡，低配机器更轻快"), 16, 28, 320);
 
             tglMotion = new Toggle();
-            tglMotion.SetBounds(520, 16, 44, 28);
+            tglMotion.SetBounds(S(520), S(16), S(44), S(28));
             tglMotion.Checked = Core.Cfg.ReduceMotion;
             s.Controls.Add(tglMotion);
 
@@ -335,7 +338,7 @@ namespace Installer
 
             segSkin = new Segmented();
             segSkin.Items = new string[] { Lang.S("石墨"), Lang.S("蓝黑"), Lang.S("暖黑") };
-            segSkin.SetBounds(332, 76, 232, 32);
+            segSkin.SetBounds(S(332), S(76), S(232), S(32));
             segSkin.SelectedIndex = (int)Theme.Mode;
             segSkin.SelectedIndexChanged += delegate
             {
@@ -362,7 +365,7 @@ namespace Installer
 
             segLang = new Segmented();
             segLang.Items = new string[] { "中文", "English" };
-            segLang.SetBounds(332, 128, 232, 32);
+            segLang.SetBounds(S(332), S(128), S(232), S(32));
             segLang.SelectedIndex = Lang.IsEn ? 1 : 0;
             segLang.SelectedIndexChanged += delegate
             {
@@ -384,7 +387,7 @@ namespace Installer
 
             segName = new Segmented();
             segName.Items = new string[] { Lang.S("文件名"), Lang.S("标题") };
-            segName.SetBounds(332, 184, 232, 32);
+            segName.SetBounds(S(332), S(184), S(232), S(32));
             segName.SelectedIndex = Core.Cfg.NameByTitle ? 1 : 0;
             segName.SelectedIndexChanged += delegate
             {
@@ -412,7 +415,7 @@ namespace Installer
             RowTitle(s, Lang.S("游戏根目录"), 16, 8, 200);
 
             cboGame = new ComboBox();
-            cboGame.SetBounds(16, 32, 348, 28);
+            cboGame.SetBounds(S(16), S(32), S(348), S(28));
             cboGame.DropDownStyle = ComboBoxStyle.DropDown;
             Theme.Dress(cboGame);
             cboGame.Text = Core.Cfg.GameRoot;
@@ -428,7 +431,7 @@ namespace Installer
             s.Separate(64);
 
             lblGameState = new Label();
-            lblGameState.SetBounds(16, 72, 548, 16);
+            lblGameState.SetBounds(S(16), S(72), S(548), S(16));
             lblGameState.Font = Theme.UISmall;
             lblGameState.AutoEllipsis = true;
             s.Controls.Add(lblGameState);
@@ -440,7 +443,7 @@ namespace Installer
             chkAutoSync = new Toggle();
             chkAutoSync.Caption = Lang.S("启动时按 addonlist 自动回填勾选");
             int syncW = Dpi.S(44 + 8) + TextRenderer.MeasureText(chkAutoSync.Caption, Theme.UISmall).Width;
-            chkAutoSync.SetBounds(16, 112, syncW, 24);
+            chkAutoSync.SetBounds(S(16), S(112), syncW, S(24));
             chkAutoSync.Checked = Core.Cfg.AutoSync;
             chkAutoSync.CheckedChanged += delegate { Core.Cfg.AutoSync = chkAutoSync.Checked; Core.SaveConfig(); };
             s.Controls.Add(chkAutoSync);
@@ -463,14 +466,14 @@ namespace Installer
             // 2026-12-02：原生 CheckBox 在深色下是系统蓝勾 + 浅色方框，和全站开关两套语言。
             // 上面已经有「Steam 创意工坊」这个标题，勾选框那句「启用」是重复的，直接换成开关。
             chkSteam = new Toggle();
-            chkSteam.SetBounds(16, 30, 44, 24);
+            chkSteam.SetBounds(S(16), S(30), S(44), S(24));
             chkSteam.Checked = Core.Cfg.SteamEnabled;
             s.Controls.Add(chkSteam);
 
             RowNote(s, Lang.S("全站搜索必须填 key；不填只能按 ID / 合集导入"), 16, 56, 268, 40);
 
             txtApiKey = new TextBox();
-            txtApiKey.SetBounds(16, 104, 168, 26);
+            txtApiKey.SetBounds(S(16), S(104), S(168), S(26));
             txtApiKey.BorderStyle = BorderStyle.FixedSingle;
             txtApiKey.Font = Theme.UI;
             txtApiKey.Text = Core.Cfg.WsApiKey ?? "";
@@ -483,7 +486,7 @@ namespace Installer
             help.Click += delegate { ShowApiKeyHelp(); };
 
             lblKeyState = new Label();
-            lblKeyState.SetBounds(16, 138, 268, 18);
+            lblKeyState.SetBounds(S(16), S(138), S(268), S(18));
             lblKeyState.Font = Theme.UISmall;
             lblKeyState.ForeColor = Theme.Ink3;
             lblKeyState.AutoEllipsis = true;
@@ -493,7 +496,7 @@ namespace Installer
             // 右：GameBanana
             RowTitle(s, Lang.S("GameBanana"), 292, 8, 250);
             chkGb = new Toggle();
-            chkGb.SetBounds(292, 30, 44, 24);
+            chkGb.SetBounds(S(292), S(30), S(44), S(24));
             chkGb.Checked = Sources.IsEnabled("gb");
             s.Controls.Add(chkGb);
 
@@ -542,7 +545,7 @@ namespace Installer
             Card s = AddGroup(0, 162);
 
             lblCfg = new Label();
-            lblCfg.SetBounds(16, 8, 548, 16);
+            lblCfg.SetBounds(S(16), S(8), S(548), S(16));
             lblCfg.Font = Theme.UISmall;
             lblCfg.ForeColor = Theme.Ink2;
             lblCfg.AutoEllipsis = true;
@@ -550,7 +553,7 @@ namespace Installer
             s.Controls.Add(lblCfg);
 
             lblLog = new Label();
-            lblLog.SetBounds(16, 28, 548, 16);
+            lblLog.SetBounds(S(16), S(28), S(548), S(16));
             lblLog.Font = Theme.UISmall;
             lblLog.ForeColor = Theme.Ink2;
             lblLog.AutoEllipsis = true;
@@ -560,7 +563,7 @@ namespace Installer
             // 这一行是「让它可见」：程序写的东西平时藏在 %APPDATA% 里，谁也不翻。
             // 把文件数和占用摆出来，再写清几天前的会自动清掉。
             lblLogUse = new Label();
-            lblLogUse.SetBounds(16, 48, 548, 16);
+            lblLogUse.SetBounds(S(16), S(48), S(548), S(16));
             lblLogUse.Font = Theme.UISmall;
             lblLogUse.ForeColor = Theme.Ink3;
             lblLogUse.AutoEllipsis = true;
@@ -751,7 +754,7 @@ namespace Installer
                 Button copy = new Button();
                 copy.Text = Lang.S("复制");
                 copy.Dock = DockStyle.Bottom;
-                copy.Height = 34;
+                copy.Height = Dpi.S(34);
                 copy.Click += delegate
                 {
                     try { Clipboard.SetText(body); } catch { }
@@ -820,7 +823,7 @@ namespace Installer
             RowTitle(s, Lang.S("作者"), 16, 8, 200);
 
             picAuthor = new PictureBox();
-            picAuthor.SetBounds(16, 32, 48, 48);
+            picAuthor.SetBounds(S(16), S(32), S(48), S(48));
             picAuthor.SizeMode = PictureBoxSizeMode.Zoom;
             picAuthor.BackColor = Theme.SurfaceAlt;
             picAuthor.Cursor = Cursors.Hand;
@@ -829,7 +832,7 @@ namespace Installer
 
             lblAuthorName = new Label();
             lblAuthorName.Text = "金毛脆脆鲨Dio";        // 兜底名：头像接口不通时也不留一块空
-            lblAuthorName.SetBounds(76, 34, 300, 20);
+            lblAuthorName.SetBounds(S(76), S(34), S(300), S(20));
             lblAuthorName.Font = Theme.UIBold;
             lblAuthorName.ForeColor = Theme.Ink;
             lblAuthorName.BackColor = Color.Transparent;
@@ -839,7 +842,7 @@ namespace Installer
 
             lblAuthorNote = new Label();
             lblAuthorNote.Text = Lang.S("点头像或昵称打开 B 站主页");
-            lblAuthorNote.SetBounds(76, 55, 320, 16);
+            lblAuthorNote.SetBounds(S(76), S(55), S(320), S(16));
             lblAuthorNote.Font = Theme.UISmall;
             lblAuthorNote.ForeColor = Theme.Ink3;
             lblAuthorNote.BackColor = Color.Transparent;
@@ -847,7 +850,7 @@ namespace Installer
 
             lblAuthorLink = new Label();
             lblAuthorLink.Text = "space.bilibili.com/301514985";
-            lblAuthorLink.SetBounds(76, 73, 360, 16);
+            lblAuthorLink.SetBounds(S(76), S(73), S(360), S(16));
             lblAuthorLink.Font = Theme.UISmall;
             lblAuthorLink.ForeColor = Theme.Accent;
             lblAuthorLink.BackColor = Color.Transparent;
@@ -861,7 +864,7 @@ namespace Installer
 
             lblRepoLink = new Label();
             lblRepoLink.Text = "github.com/Yzy10086-l4d2/l4d2-mod-manager-local";
-            lblRepoLink.SetBounds(16, 132, 520, 16);
+            lblRepoLink.SetBounds(S(16), S(132), S(520), S(16));
             lblRepoLink.Font = Theme.UISmall;
             lblRepoLink.ForeColor = Theme.Accent;
             lblRepoLink.BackColor = Color.Transparent;
@@ -876,7 +879,7 @@ namespace Installer
 
             lblQq = new Label();
             lblQq.Text = QqGroup;
-            lblQq.SetBounds(16, 182, 520, 18);
+            lblQq.SetBounds(S(16), S(182), S(520), S(18));
             lblQq.Font = Theme.UISmall;
             lblQq.ForeColor = Theme.Accent;
             lblQq.BackColor = Color.Transparent;
@@ -1004,11 +1007,11 @@ namespace Installer
         {
             if (footer != null)
             {
-                int fh = Math.Min(80, Math.Max(0, ClientSize.Height));
+                int fh = Math.Min(Dpi.S(80), Math.Max(0, ClientSize.Height));
                 footer.SetBounds(0, ClientSize.Height - fh, ClientSize.Width, fh);
             }
             if (content != null)
-                content.SetBounds(0, 48, ClientSize.Width, Math.Max(120, ClientSize.Height - 128));
+                content.SetBounds(0, S(48), ClientSize.Width, Math.Max(S(120), ClientSize.Height - S(128)));
         }
 
         protected override void OnClientSizeChanged(EventArgs e)
@@ -1020,20 +1023,20 @@ namespace Installer
         private void BuildFooter()
         {
             footer = new Panel();
-            footer.SetBounds(0, ClientSize.Height - 80, ClientSize.Width, 80);
+            footer.SetBounds(0, ClientSize.Height - S(80), ClientSize.Width, S(80));
             footer.BackColor = Theme.Bg;
             footer.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             Controls.Add(footer);
 
             Panel rule = new Panel();
-            rule.SetBounds(20, 0, ClientSize.Width - 40, 1);
+            rule.SetBounds(S(20), 0, ClientSize.Width - S(40), 1);
             rule.BackColor = Theme.Line;
             rule.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
             footer.Controls.Add(rule);
 
             Label note = new Label();
             note.Text = Lang.S("保存后立即生效，不改已经装进游戏的文件。");
-            note.SetBounds(20, 14, Math.Max(120, ClientSize.Width - 260), 20);
+            note.SetBounds(S(20), S(14), Math.Max(S(120), ClientSize.Width - S(260)), S(20));
             note.Font = Theme.UISmall;
             note.ForeColor = Theme.Ink3;
             note.BackColor = Color.Transparent;
@@ -1043,14 +1046,14 @@ namespace Installer
             FlatButton cancel = new FlatButton();
             cancel.Text = Lang.S("取消");
             cancel.Plain = true;
-            cancel.SetBounds(ClientSize.Width - 212, 34, 88, 32);
+            cancel.SetBounds(ClientSize.Width - S(212), S(34), S(88), S(32));
             cancel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             cancel.DialogResult = DialogResult.Cancel;
             footer.Controls.Add(cancel);
 
             btnSave = new FlatButton();
             btnSave.Text = Lang.S("保存设置");
-            btnSave.SetBounds(ClientSize.Width - 116, 34, 96, 32);
+            btnSave.SetBounds(ClientSize.Width - S(116), S(34), S(96), S(32));
             btnSave.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnSave.Primary = true;
             btnSave.DialogResult = DialogResult.OK;
@@ -1198,7 +1201,7 @@ namespace Installer
             Card s = AddGroup(172, 104);
 
             lblUpd = new Label();
-            lblUpd.SetBounds(16, 8, 548, 16);
+            lblUpd.SetBounds(S(16), S(8), S(548), S(16));
             lblUpd.Font = Theme.UISmall;
             lblUpd.ForeColor = Theme.Ink2;
             lblUpd.AutoEllipsis = true;
@@ -1215,7 +1218,7 @@ namespace Installer
             chkUpd = new Toggle();
             chkUpd.Caption = Lang.S("启动时检查更新（只查，不自动装）");
             int updW = Dpi.S(44 + 8) + TextRenderer.MeasureText(chkUpd.Caption, Theme.UISmall).Width;
-            chkUpd.SetBounds(16, 66, updW, 24);
+            chkUpd.SetBounds(S(16), S(66), updW, S(24));
             chkUpd.Checked = Core.Cfg.UpdateCheck;
             chkUpd.CheckedChanged += delegate { Core.Cfg.UpdateCheck = chkUpd.Checked; Core.SaveConfig(); };
             s.Controls.Add(chkUpd);
@@ -1586,6 +1589,9 @@ namespace Installer
         /// <summary>向导里填的 key（已去首尾空格）。调用方负责把它塞回设置窗口。</summary>
         internal string Key { get { return txtKey == null ? "" : txtKey.Text.Trim(); } }
 
+        /// <summary>设计像素换算：100% 下原样返回，高 DPI 下按缩放比放大。</summary>
+        private static int S(int v) { return Dpi.S(v); }
+
         public KeyGuideForm(string current)
         {
             Theme.UseDpi(this);
@@ -1603,31 +1609,31 @@ namespace Installer
             KeyPreview = true;
 
             lblTitle = new Label();
-            lblTitle.SetBounds(Pad, 24, W - Pad * 2 - 44, 32);   // 右边让出关闭键的位置
+            lblTitle.SetBounds(S(Pad), S(24), S(W - Pad * 2 - 44), S(32));   // 右边让出关闭键的位置
             lblTitle.Font = Theme.H1;
             Theme.Dress(lblTitle);
             lblTitle.ForeColor = Theme.Ink;
             Controls.Add(lblTitle);
 
             lblStep = new Label();
-            lblStep.SetBounds(Pad, 60, 300, 16);
+            lblStep.SetBounds(S(Pad), S(60), S(300), S(16));
             lblStep.Font = Theme.UISmall;
             Theme.Dress(lblStep);
             lblStep.ForeColor = Theme.Ink3;
             Controls.Add(lblStep);
 
             // 进度：5 小段。走过的填 Accent，没走的填 Line —— 一眼知道还差几步。
-            int segW = (W - Pad * 2 - (Steps - 1) * 6) / Steps;
+            int segW = S((W - Pad * 2 - (Steps - 1) * 6) / Steps);
             for (int i = 0; i < Steps; i++)
             {
                 bar[i] = new Panel();
-                bar[i].SetBounds(Pad + i * (segW + 6), 82, segW, 4);
+                bar[i].SetBounds(S(Pad) + i * (segW + S(6)), S(82), segW, S(4));
                 bar[i].BackColor = Theme.Line;
                 Controls.Add(bar[i]);
             }
 
             lblHint = new Label();
-            lblHint.SetBounds(Pad, 104, W - Pad * 2, 200);
+            lblHint.SetBounds(S(Pad), S(104), S(W - Pad * 2), S(200));
             lblHint.Font = Theme.UI;
             Theme.Dress(lblHint);
             lblHint.ForeColor = Theme.Ink2;
@@ -1637,13 +1643,13 @@ namespace Installer
             btnOpen = new FlatButton();
             btnOpen.Text = Lang.S("打开申请页");
             btnOpen.Soft = true;
-            btnOpen.SetBounds(Pad, 312, 132, Theme.H);
+            btnOpen.SetBounds(S(Pad), S(312), S(132), Theme.H);
             btnOpen.Click += delegate { OpenPage(); };
             Controls.Add(btnOpen);
 
             // 第 4 步：粘 key + 实测
             txtKey = new TextBox();
-            txtKey.SetBounds(Pad, 312, 300, 26);
+            txtKey.SetBounds(S(Pad), S(312), S(300), S(26));
             txtKey.BorderStyle = BorderStyle.FixedSingle;
             txtKey.Font = Theme.UI;
             txtKey.Text = current == null ? "" : current;
@@ -1653,12 +1659,12 @@ namespace Installer
             btnTest = new FlatButton();
             btnTest.Text = Lang.S("测试一下");
             btnTest.Soft = true;
-            btnTest.SetBounds(Pad + 312, 312, 100, 26);
+            btnTest.SetBounds(S(Pad + 312), S(312), S(100), S(26));
             btnTest.Click += delegate { RunTest(); };
             Controls.Add(btnTest);
 
             lblResult = new Label();
-            lblResult.SetBounds(Pad, 348, W - Pad * 2, 44);
+            lblResult.SetBounds(S(Pad), S(348), S(W - Pad * 2), S(44));
             lblResult.Font = Theme.UISmall;
             Theme.Dress(lblResult);
             lblResult.ForeColor = Theme.Ink3;
@@ -1666,14 +1672,14 @@ namespace Installer
 
             btnBack = new FlatButton();
             btnBack.Text = Lang.S("上一步");
-            btnBack.SetBounds(Pad, 464, 84, Theme.H);
+            btnBack.SetBounds(S(Pad), S(464), S(84), Theme.H);
             btnBack.Click += delegate { if (step > 0) ShowStep(step - 1); };
             Controls.Add(btnBack);
 
             btnNext = new FlatButton();
             btnNext.Text = Lang.S("下一步");
             btnNext.Primary = true;
-            btnNext.SetBounds(W - Pad - 112, 464, 112, Theme.H);
+            btnNext.SetBounds(S(W - Pad - 112), S(464), S(112), Theme.H);
             btnNext.Click += delegate { Next(); };
             Controls.Add(btnNext);
 

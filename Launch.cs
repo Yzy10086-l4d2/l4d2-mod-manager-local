@@ -233,7 +233,7 @@ namespace Installer
             if (lv.Items.Count > 0) lv.Items[0].Selected = true;
 
             btnReset = new FlatButton();
-            btnReset.SetBounds(S(14), S(540), S(118), S(Theme.H));
+            btnReset.SetBounds(S(14), S(540), S(118), Theme.H);
             btnReset.Text = Lang.S("恢复推荐勾选");
             btnReset.Click += delegate { ResetChecks(); };
             Controls.Add(btnReset);
@@ -281,7 +281,7 @@ namespace Installer
             Controls.Add(txtCombo);
 
             btnCopy = new FlatButton();
-            btnCopy.SetBounds(S(722), S(574), S(164), S(Theme.H));
+            btnCopy.SetBounds(S(722), S(574), S(164), Theme.H);
             btnCopy.Text = Lang.S("一键复制组合");
             btnCopy.Click += delegate { CopyCombo(); };
             Controls.Add(btnCopy);
@@ -319,7 +319,7 @@ namespace Installer
 
             lblHint.SetBounds(m, S(12), Math.Max(S(120), W - 2 * m - S(44)), S(20));
             lv.SetBounds(m, bodyTop, leftW, bodyH - S(44));
-            btnReset.SetBounds(m, bodyBottom - S(32), S(132), S(Theme.H));
+            btnReset.SetBounds(m, bodyBottom - S(32), S(132), Theme.H);
             right.SetBounds(rightX, bodyTop, rightW, bodyH);
 
             int pad = S(16), innerW = Math.Max(S(120), rightW - 2 * pad);
@@ -331,7 +331,7 @@ namespace Installer
 
             int copyW = S(164);
             txtCombo.SetBounds(m, H - S(50), Math.Max(S(160), W - 2 * m - copyW - S(12)), S(28));
-            btnCopy.SetBounds(W - m - copyW, H - S(52), copyW, S(Theme.H));
+            btnCopy.SetBounds(W - m - copyW, H - S(52), copyW, Theme.H);
         }
 
         private static int VerdictIndex(string verdict)

@@ -4327,11 +4327,11 @@ namespace Installer
             // —— 以前套了两层，125% 以上标题会被放大一倍，直接压到「方案 ▾」上。
             int right = lastSchemeLeft > 0 ? lastSchemeLeft - Dpi.S(14) : lastFindX - Dpi.S(16);
             int badge = Dpi.S(32);
-            int textX = Dpi.S(Theme.M) + badge + Dpi.S(10);
+            int textX = Theme.M + badge + Dpi.S(10);
             // 保底 120 会把标题顶到「方案 ▾」上（1120 实测压字）：宽度按实际可用算，
             // 不够就把第二行收掉 —— 标题省略一半，比两行都被切成片好读。
             int w = Math.Max(0, right - textX);
-            if (lblBrandMark != null) lblBrandMark.SetBounds(Dpi.S(Theme.M), Dpi.S(12), badge, badge);
+            if (lblBrandMark != null) lblBrandMark.SetBounds(Theme.M, Dpi.S(12), badge, badge);
             lblBrand.SetBounds(textX, Dpi.S(8), w, Dpi.S(20));
             lblBrandSub.SetBounds(textX, Dpi.S(29), w, Dpi.S(16));
             lblBrand.Visible = w >= Dpi.S(64);
@@ -4582,7 +4582,7 @@ namespace Installer
                 int searchRight = Dpi.S(basesX) - Dpi.S(14);
                 int brandMin = Dpi.S(W < 1240 ? 0 : (W < 1360 ? 110 : 190));
                 int brandW = brandMin;
-                int textX = Dpi.S(Theme.M) + Dpi.S(32) + Dpi.S(10);
+                int textX = Theme.M + Dpi.S(32) + Dpi.S(10);
                 int schemeLeft = textX + brandW + schemeGap;
                 int searchW2 = searchRight - clearW2 - Dpi.S(6) - (schemeLeft + schemeW2 + schemeGap);
                 if (searchW2 < searchMin)
@@ -4836,7 +4836,7 @@ namespace Installer
                 ApplyResponsive();
 
                 string tag = "LAYOUT " + (int)Math.Round(factor * 100) + "%：";
-                int m = Dpi.S(Theme.M);
+                int m = Theme.M;
                 // 2026-12-08 高 DPI 适配：坐标写死、字号却被系统放大的地方，单行文字框装不下字，
                 // 上下各截掉半行（用户 12-08 反馈的「文字挤压」就是这一类）。
                 // 自检机的系统 DPI 不变（字体实际像素不变），所以按 factor 估算「该有多大」。

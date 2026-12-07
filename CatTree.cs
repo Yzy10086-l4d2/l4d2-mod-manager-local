@@ -4453,15 +4453,15 @@ namespace Installer
                 if (detailW < Dpi.S(260)) detailW = 0;
             }
             curDetailW = detailW;
-            int candW = rightW - (detailW > 0 ? detailW + Dpi.S(Theme.G) : 0);
+            int candW = rightW - (detailW > 0 ? detailW + Theme.G : 0);
             int pad = Dpi.S(12);      // 列内边距：列表行里的缩略图从 4+8=12 起，标题也对到 12 才是一条直线
             int actH = Theme.H;                       // Theme.H 自己已经带 DPI 换算，别再包一层
-            int by = H - actH - Dpi.S(Theme.S);                   // 底部动作行的顶边
+            int by = H - actH - Theme.S;                   // 底部动作行的顶边
             int top = Dpi.S(42);                                  // 头部并成一行后，列表跟着上移
             // 两列时封面条夹在标题与表头之间；三列时它整块搬去右侧详情栏
             int peekH = Dpi.S(100);
             int peekTop = Dpi.S(60);
-            if (detailW == 0) top = peekTop + peekH + Dpi.S(Theme.S);
+            if (detailW == 0) top = peekTop + peekH + Theme.S;
             // 候选与推荐铺到脚注上方；底部只留一条状态说明，不再让内容盖住它。
             int bottom = by - Dpi.S(4);                       // 底部脚注单独占一行，候选和推荐都不压它
             const int headH = 0;      // 契约 v1：候选区不要表头，靠行内两行字说清哪列是什么
@@ -4472,15 +4472,15 @@ namespace Installer
             // 判据用条目数而不是 Visible：Visible 是本方法自己在改的，拿它当输入会互相打架
             // （上一次隐藏了 → 这次走窄窗分支 → 又把隐藏的那块摆出来 → 下一轮变成可见）。
             bool hasEx = lvExtra != null && lvExtra.Items.Count > 0;
-            bool side = hasEx && candW >= Dpi.S(Theme.SideMin);
+            bool side = hasEx && candW >= Theme.SideMin;
             int mainX = x, mainW = candW;
             int exX = 0, exW = 0;
             if (side)
             {
                 // 扩展栏定宽，但最多占右半的三分之一：窗口再宽也不让它抢候选的地盘
-                exW = Math.Min(Dpi.S(Theme.ExtraW), candW / 3);
-                mainW = candW - exW - Dpi.S(Theme.G);
-                exX = x + mainW + Dpi.S(Theme.G);
+                exW = Math.Min(Theme.ExtraW, candW / 3);
+                mainW = candW - exW - Theme.G;
+                exX = x + mainW + Theme.G;
             }
 
             // 头部两行并一行：标题在左、当前在同一行右侧，开关贴这一行右端（少一行、没有空洞）
@@ -4496,7 +4496,7 @@ namespace Installer
             {
                 if (detailW > 0)
                 {
-                    int dx = x + candW + Dpi.S(Theme.G);
+                    int dx = x + candW + Theme.G;
                     // 预览图从卡片内边距起步，右侧和窗口边留同样的 12；底部留 32px 给「打开文件位置 / 在工坊查看」
                     int actH3 = Dpi.S(32), gap3 = Dpi.S(8), in3 = Dpi.S(12);
                     int dW = Math.Max(Dpi.S(220), detailW - 2 * in3);
@@ -4562,7 +4562,7 @@ namespace Installer
                     // 窄窗（抽屉展开 / 小屏）：退回上下堆叠。候选先按内容收高，剩下的才给扩展；
                     // 这个位置没有扩展时，候选照旧占满，只在底部留一行灰字说明。
                     int rows = lv == null ? 0 : lv.Items.Count;
-                    int want = rows * Dpi.S(Theme.RowH) + headH + Dpi.S(Theme.S);
+                    int want = rows * Theme.RowH + headH + Theme.S;
                     int gap = headH;
                     int mainH = hasEx
                         ? Math.Max(Dpi.S(110), Math.Min(want, Math.Max(Dpi.S(110), (bottom - top - gap) * 62 / 100)))
@@ -5373,7 +5373,7 @@ namespace Installer
     /// </summary>
     internal sealed class ScrollHost : Panel
     {
-        private static readonly int BarW = Dpi.S(10);
+        private static int BarW { get { return Dpi.S(10); } }
         private Control body;
         private int offset;
         private bool dragging, hoverBar;
@@ -5547,7 +5547,7 @@ namespace Installer
         // 行高跟着 DPI 走：树是自绘的，控件被放大而这里还是 28 的话，
         // 字体按 point 变大、行距不变，几行文字就叠在一起了。
         // 100% 缩放下 Dpi.S 原样返回设计值，行高与列表行、按钮行同为 32。
-        private static readonly int RowH = Dpi.S(Theme.RowH);
+        private static int RowH { get { return Theme.RowH; } }
         private readonly CatTree owner;
         private readonly List<TreeRow> rows = new List<TreeRow>();
         private int hover = -1;
@@ -6130,7 +6130,7 @@ namespace Installer
             ScrollHost host = Parent as ScrollHost;
             if (host == null || !host.CanScroll) return;
             int lines = Math.Max(1, Math.Abs(delta) / 120) * 3;
-            host.ScrollTo(host.Offset - Math.Sign(delta) * Dpi.S(Theme.RowH) * lines);
+            host.ScrollTo(host.Offset - Math.Sign(delta) * Theme.RowH * lines);
         }
 
         private void ExtDragEnd()
@@ -7213,7 +7213,7 @@ namespace Installer
                 if (t != null && CatTree.IsBranchSlot(t)) { to = i; break; }
             }
             if (from < 0 || to < 0) { Core.Log("WARN", "DRAG 旁边没有别的分支行，画不出落点"); return; }
-            body.TestDragVisual(s.Name, to, 3, new Point(120, to * Dpi.S(Theme.RowH) + Dpi.S(20)));
+            body.TestDragVisual(s.Name, to, 3, new Point(120, to * Theme.RowH + Dpi.S(20)));
             Core.Log("INFO", "DRAG 预览：「" + s.Name + "」拖到第 " + to + " 行（成为子分支）");
         }
 
@@ -7232,7 +7232,7 @@ namespace Installer
                 else if (string.Equals(c, ontoCat, StringComparison.Ordinal)) to = i;
             }
             if (from < 0 || to < 0) { Core.Log("WARN", "DRAGCAT 没找到大类: " + catName + " / " + ontoCat); return; }
-            treeView.Body.TestCatDragVisual(catName, to, 2, new Point(120, to * Dpi.S(Theme.RowH) + Dpi.S(20)));
+            treeView.Body.TestCatDragVisual(catName, to, 2, new Point(120, to * Theme.RowH + Dpi.S(20)));
             Core.Log("INFO", "DRAGCAT 预览：「" + catName + "」拖到「" + ontoCat + "」后面");
         }
 
@@ -7348,7 +7348,7 @@ namespace Installer
             SlotTree body = treeView.Body;
             // 行高跟着 DPI 走（和 SlotTree.RowH 同一个值）；这里原来写死 28，
             // 高缩放下算出来的屏幕坐标会落在相邻行上，自动化拖动就拖错东西了。
-            int rh = Math.Max(16, Dpi.S(Theme.RowH));
+            int rh = Math.Max(16, Theme.RowH);
             Point start = body.PointToScreen(new Point(40, from * rh + Dpi.S(18)));
             Point end = body.PointToScreen(new Point(40, to * rh + (isCat ? Dpi.S(28) : Dpi.S(18))));
             Native.POINT cp;

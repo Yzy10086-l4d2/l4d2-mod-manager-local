@@ -209,6 +209,9 @@ namespace Installer
             get { return Core.SelfTesting; }
         }
 
+        /// <summary>设计像素换算：100% 下原样返回，高 DPI 下按缩放比放大。</summary>
+        static int S(int v) { return Dpi.S(v); }
+
         public GuideForm(MainForm owner)
         {
             this.owner = owner;
@@ -227,30 +230,30 @@ namespace Installer
             KeyPreview = true;
 
             lblTitle = new Label();
-            lblTitle.SetBounds(Pad, 22, W - Pad * 2 - 44, 30);
+            lblTitle.SetBounds(S(Pad), S(22), S(W - Pad * 2 - 44), S(30));
             lblTitle.Font = Theme.H1;
             Theme.Dress(lblTitle);
             lblTitle.ForeColor = Theme.Ink;
             Controls.Add(lblTitle);
 
             lblStep = new Label();
-            lblStep.SetBounds(Pad, 54, 420, 16);
+            lblStep.SetBounds(S(Pad), S(54), S(420), S(16));
             lblStep.Font = Theme.UISmall;
             Theme.Dress(lblStep);
             lblStep.ForeColor = Theme.Ink3;
             Controls.Add(lblStep);
 
-            int segW = (W - Pad * 2 - (Steps - 1) * 6) / Steps;
+            int segW = S((W - Pad * 2 - (Steps - 1) * 6) / Steps);
             for (int i = 0; i < Steps; i++)
             {
                 bar[i] = new Panel();
-                bar[i].SetBounds(Pad + i * (segW + 6), 76, segW, 4);
+                bar[i].SetBounds(S(Pad) + i * (segW + S(6)), S(76), segW, S(4));
                 bar[i].BackColor = Theme.Line;
                 Controls.Add(bar[i]);
             }
 
             shot = new Panel();
-            shot.SetBounds(Pad, 96, 356, 352);
+            shot.SetBounds(S(Pad), S(96), S(356), S(352));
             shot.BackColor = Theme.Surface;
             shot.Paint += delegate(object s, PaintEventArgs e) { DrawShot(e.Graphics); };
             shot.MouseMove += ShotMove;
@@ -258,13 +261,13 @@ namespace Installer
             Controls.Add(shot);
 
             txt = new Panel();
-            txt.SetBounds(408, 96, W - 408 - Pad, 236);
+            txt.SetBounds(S(408), S(96), S(W - 408 - Pad), S(236));
             txt.BackColor = Theme.Bg;
             txt.Paint += delegate(object s, PaintEventArgs e) { DrawParas(e.Graphics); };
             Controls.Add(txt);
 
             lblState = new Label();
-            lblState.SetBounds(408, 378, W - 408 - Pad, 70);
+            lblState.SetBounds(S(408), S(378), S(W - 408 - Pad), S(70));
             lblState.Font = Theme.UISmall;
             Theme.Dress(lblState);
             lblState.ForeColor = Theme.Ink3;
@@ -272,7 +275,7 @@ namespace Installer
 
             btnAct = new FlatButton();
             btnAct.Primary = true;
-            btnAct.SetBounds(408, 340, 150, 32);
+            btnAct.SetBounds(S(408), S(340), S(150), S(32));
             btnAct.Visible = false;
             btnAct.Click += delegate { ActClicked(); };
             Controls.Add(btnAct);
@@ -280,7 +283,7 @@ namespace Installer
 
 
             lblKeyState = new Label();
-            lblKeyState.SetBounds(408, 412, W - 408 - Pad, 52);
+            lblKeyState.SetBounds(S(408), S(412), S(W - 408 - Pad), S(52));
             lblKeyState.Font = Theme.UISmall;
             Theme.Dress(lblKeyState);
             lblKeyState.AutoSize = false;
@@ -293,19 +296,19 @@ namespace Installer
 
             btnSkip = new FlatButton();
             btnSkip.Plain = true;
-            btnSkip.SetBounds(Pad, 498, 260, 32);
+            btnSkip.SetBounds(S(Pad), S(498), S(260), S(32));
             btnSkip.Click += delegate { OnSkip(); };
             Controls.Add(btnSkip);
 
             btnBack = new FlatButton();
             btnBack.Text = Lang.S("上一步");
-            btnBack.SetBounds(W - Pad - 84 - 10 - 112, 498, 84, 32);
+            btnBack.SetBounds(S(W - Pad - 84 - 10 - 112), S(498), S(84), S(32));
             btnBack.Click += delegate { if (step > 0) Goto(step - 1); };
             Controls.Add(btnBack);
 
             btnNext = new FlatButton();
             btnNext.Primary = true;
-            btnNext.SetBounds(W - Pad - 112, 498, 112, 32);
+            btnNext.SetBounds(S(W - Pad - 112), S(498), S(112), S(32));
             btnNext.Click += delegate { Next(); };
             Controls.Add(btnNext);
 
@@ -702,49 +705,49 @@ namespace Installer
         /// <summary>第 1 屏：Steam 订阅 → 本工具 → addons，下面一条「等检查 vs 直接读」。</summary>
         void DrawAddonsShot(Graphics g, Rectangle all)
         {
-            int bw = 88, bh = 54, y = 96;
-            int x1 = 24, x2 = (all.Width - bw) / 2, x3 = all.Width - 24 - bw;
+            int bw = S(88), bh = S(54), y = S(96);
+            int x1 = S(24), x2 = (all.Width - bw) / 2, x3 = all.Width - S(24) - bw;
             string[] caps = new string[] { Lang.S("Steam 订阅"), Lang.S("本工具"), Lang.S("addons") };
 
-            RR(g, new Rectangle(x1, y, bw, bh), 7, Theme.SurfaceAlt, Theme.CardEdge);
-            Txt(g, caps[0], Theme.UISmall, Theme.Ink2, x1 + 8, y + 20);
+            RR(g, new Rectangle(x1, y, bw, bh), S(7), Theme.SurfaceAlt, Theme.CardEdge);
+            Txt(g, caps[0], Theme.UISmall, Theme.Ink2, x1 + S(8), y + S(20));
 
-            RR(g, new Rectangle(x2, y, bw, bh), 7, Color.FromArgb(56, 31, 25), Theme.Accent);
-            Txt(g, caps[1], Theme.UISmall, Theme.Ink, x2 + 14, y + 20);
+            RR(g, new Rectangle(x2, y, bw, bh), S(7), Color.FromArgb(56, 31, 25), Theme.Accent);
+            Txt(g, caps[1], Theme.UISmall, Theme.Ink, x2 + S(14), y + S(20));
 
-            RR(g, new Rectangle(x3, y, bw, bh), 7, Theme.SurfaceAlt, Theme.CardEdge);
-            Txt(g, caps[2], Theme.UISmall, Theme.Ink2, x3 + 14, y + 20);
+            RR(g, new Rectangle(x3, y, bw, bh), S(7), Theme.SurfaceAlt, Theme.CardEdge);
+            Txt(g, caps[2], Theme.UISmall, Theme.Ink2, x3 + S(14), y + S(20));
 
-            Arrow(g, x1 + bw + 4, y + bh / 2, x2 - 6, y + bh / 2, Theme.Ink3);
-            Arrow(g, x2 + bw + 4, y + bh / 2, x3 - 6, y + bh / 2, Theme.Ink3);
+            Arrow(g, x1 + bw + S(4), y + bh / 2, x2 - S(6), y + bh / 2, Theme.Ink3);
+            Arrow(g, x2 + bw + S(4), y + bh / 2, x3 - S(6), y + bh / 2, Theme.Ink3);
 
             // 两条对比条：左边框是「等核对」，右边是「直接读」，谁慢谁快一眼看得出来。
             // 原来这里还有两行图注，跟对比条说的是同一件事，删掉了。
-            Txt(g, Lang.S("等核对"), Theme.UISmall, Theme.Ink3, 24, 216);
-            RR(g, new Rectangle(76, 216, 190, 10), 5, Color.FromArgb(230, 60, 60, 70), Color.Empty);
-            Txt(g, Lang.S("30 秒＋"), Theme.UISmall, Theme.Warn, 276, 212);
+            Txt(g, Lang.S("等核对"), Theme.UISmall, Theme.Ink3, S(24), S(216));
+            RR(g, new Rectangle(S(76), S(216), S(190), S(10)), S(5), Color.FromArgb(230, 60, 60, 70), Color.Empty);
+            Txt(g, Lang.S("30 秒＋"), Theme.UISmall, Theme.Warn, S(276), S(212));
 
-            Txt(g, Lang.S("直接读"), Theme.UISmall, Theme.Ink3, 24, 250);
-            RR(g, new Rectangle(76, 250, 62, 10), 5, Theme.Ok, Color.Empty);
-            Txt(g, Lang.S("2 秒"), Theme.UISmall, Theme.Ok, 146, 246);
+            Txt(g, Lang.S("直接读"), Theme.UISmall, Theme.Ink3, S(24), S(250));
+            RR(g, new Rectangle(S(76), S(250), S(62), S(10)), S(5), Theme.Ok, Color.Empty);
+            Txt(g, Lang.S("2 秒"), Theme.UISmall, Theme.Ok, S(146), S(246));
         }
 
         /// <summary>第 2 屏：两个文件夹 + 箭头 + 文件名变化，附「取消订阅」提醒。</summary>
         void DrawMoveShot(Graphics g, Rectangle all)
         {
-            int fw = 132, fh = 112;
-            int y = 120;
-            RR(g, new Rectangle(20, y, fw, fh), 7, Theme.SurfaceAlt, Theme.CardEdge);
-            Txt(g, "workshop", Theme.UISmall, Theme.Ink2, 30, y + 14);
-            Txt(g, Lang.S("550\\数字ID"), Theme.UISmall, Theme.Ink3, 30, y + 40);
-            Txt(g, Lang.S("数字ID.vpk"), Theme.UISmall, Theme.Ink3, 30, y + 66);
+            int fw = S(132), fh = S(112);
+            int y = S(120);
+            RR(g, new Rectangle(S(20), y, fw, fh), S(7), Theme.SurfaceAlt, Theme.CardEdge);
+            Txt(g, "workshop", Theme.UISmall, Theme.Ink2, S(30), y + S(14));
+            Txt(g, Lang.S("550\\数字ID"), Theme.UISmall, Theme.Ink3, S(30), y + S(40));
+            Txt(g, Lang.S("数字ID.vpk"), Theme.UISmall, Theme.Ink3, S(30), y + S(66));
 
-            RR(g, new Rectangle(all.Width - 20 - fw, y, fw, fh), 7, Color.FromArgb(30, 44, 36), Theme.OkEdge);
-            Txt(g, "addons", Theme.UISmall, Theme.Ink2, all.Width - 20 - fw + 10, y + 14);
-            Txt(g, Lang.S("枪店测试图.vpk"), Theme.UISmall, Theme.Ok, all.Width - 20 - fw + 10, y + 40);
-            Txt(g, Lang.S("（按 MOD 名）"), Theme.UISmall, Theme.Ink3, all.Width - 20 - fw + 10, y + 66);
+            RR(g, new Rectangle(all.Width - S(20) - fw, y, fw, fh), S(7), Color.FromArgb(30, 44, 36), Theme.OkEdge);
+            Txt(g, "addons", Theme.UISmall, Theme.Ink2, all.Width - S(20) - fw + S(10), y + S(14));
+            Txt(g, Lang.S("枪店测试图.vpk"), Theme.UISmall, Theme.Ok, all.Width - S(20) - fw + S(10), y + S(40));
+            Txt(g, Lang.S("（按 MOD 名）"), Theme.UISmall, Theme.Ink3, all.Width - S(20) - fw + S(10), y + S(66));
 
-            Arrow(g, 20 + fw + 6, y + fh / 2, all.Width - 20 - fw - 8, y + fh / 2, Theme.Accent);
+            Arrow(g, S(20) + fw + S(6), y + fh / 2, all.Width - S(20) - fw - S(8), y + fh / 2, Theme.Accent);
 
 
         }
@@ -756,53 +759,53 @@ namespace Installer
         /// </summary>
         void DrawKeyShot(Graphics g, Rectangle all)
         {
-            int cx = all.Width / 2, cy = 74;
+            int cx = all.Width / 2, cy = S(74);
             using (Pen p = new Pen(Theme.Accent, 3))
             {
-                g.DrawEllipse(p, cx - 26, cy - 26, 52, 52);
-                g.DrawLine(p, cx + 18, cy + 18, cx + 52, cy + 52);
-                g.DrawLine(p, cx + 40, cy + 40, cx + 52, cy + 28);
+                g.DrawEllipse(p, cx - S(26), cy - S(26), S(52), S(52));
+                g.DrawLine(p, cx + S(18), cy + S(18), cx + S(52), cy + S(52));
+                g.DrawLine(p, cx + S(40), cy + S(40), cx + S(52), cy + S(28));
             }
-            Txt(g, "Steam API key", Theme.UIBold, Theme.Ink, cx - 46, cy + 66);
+            Txt(g, "Steam API key", Theme.UIBold, Theme.Ink, cx - S(46), cy + S(66));
 
-            Txt(g, Lang.S("有 key"), Theme.UISmall, Theme.Ink3, 24, 190);
-            RR(g, new Rectangle(82, 190, 56, 10), 5, Theme.Ok, Color.Empty);
-            Txt(g, Lang.S("1 秒内"), Theme.UISmall, Theme.Ok, 150, 186);
+            Txt(g, Lang.S("有 key"), Theme.UISmall, Theme.Ink3, S(24), S(190));
+            RR(g, new Rectangle(S(82), S(190), S(56), S(10)), S(5), Theme.Ok, Color.Empty);
+            Txt(g, Lang.S("1 秒内"), Theme.UISmall, Theme.Ok, S(150), S(186));
 
-            Txt(g, Lang.S("没 key"), Theme.UISmall, Theme.Ink3, 24, 220);
-            RR(g, new Rectangle(82, 220, 182, 10), 5, Theme.Warn, Color.Empty);
-            Txt(g, Lang.S("十几秒"), Theme.UISmall, Theme.Warn, 276, 216);
+            Txt(g, Lang.S("没 key"), Theme.UISmall, Theme.Ink3, S(24), S(220));
+            RR(g, new Rectangle(S(82), S(220), S(182), S(10)), S(5), Theme.Warn, Color.Empty);
+            Txt(g, Lang.S("十几秒"), Theme.UISmall, Theme.Warn, S(276), S(216));
         }
 
         /// <summary>第 4 屏：两张真实封面（联网取，取不到画占位）。</summary>
         void DrawTestShot(Graphics g, Rectangle all)
         {
-            int cw = (all.Width - 24 - 24 - 16) / 2;
-            int ch = 150, y = 62;
-            Rectangle r1 = new Rectangle(24, y, cw, ch);
-            Rectangle r2 = new Rectangle(24 + cw + 16, y, cw, ch);
+            int cw = (all.Width - S(24) - S(24) - S(16)) / 2;
+            int ch = S(150), y = S(62);
+            Rectangle r1 = new Rectangle(S(24), y, cw, ch);
+            Rectangle r2 = new Rectangle(S(24) + cw + S(16), y, cw, ch);
 
             DrawCover(g, r1, coverA, "A", hotA);
             DrawCover(g, r2, coverB, "B", hotB);
 
-            Txt(g, Fit(g, string.IsNullOrEmpty(coverNameA) ? "Whitaker's Gun Range" : coverNameA, Theme.UISmall, cw - 4),
-                Theme.UISmall, Theme.Ink, 24, y + ch + 10);
+            Txt(g, Fit(g, string.IsNullOrEmpty(coverNameA) ? "Whitaker's Gun Range" : coverNameA, Theme.UISmall, cw - S(4)),
+                Theme.UISmall, Theme.Ink, S(24), y + ch + S(10));
             Txt(g, coverSizeA > 0 ? Core.Human(coverSizeA) : Lang.S("枪店 · 测枪械 / 测刷怪"),
-                Theme.UISmall, Theme.Ink3, 24, y + ch + 30);
+                Theme.UISmall, Theme.Ink3, S(24), y + ch + S(30));
 
-            Txt(g, Fit(g, string.IsNullOrEmpty(coverNameB) ? "TUMTaRA" : coverNameB, Theme.UISmall, cw - 4),
-                Theme.UISmall, Theme.Ink, 24 + cw + 16, y + ch + 10);
+            Txt(g, Fit(g, string.IsNullOrEmpty(coverNameB) ? "TUMTaRA" : coverNameB, Theme.UISmall, cw - S(4)),
+                Theme.UISmall, Theme.Ink, S(24) + cw + S(16), y + ch + S(10));
             Txt(g, coverSizeB > 0 ? Core.Human(coverSizeB) : Lang.S("综合测试区 · 全武器 / 刷怪"),
-                Theme.UISmall, Theme.Ink3, 24 + cw + 16, y + ch + 30);
+                Theme.UISmall, Theme.Ink3, S(24) + cw + S(16), y + ch + S(30));
 
             // 只有一圈边框不够：卡下面挂一颗实心按钮，一眼看出「点了会去下载」。
-            DrawTestBtn(g, new Rectangle(24, y + ch + 52, cw, 28), hotA);
-            DrawTestBtn(g, new Rectangle(24 + cw + 16, y + ch + 52, cw, 28), hotB);
+            DrawTestBtn(g, new Rectangle(S(24), y + ch + S(52), cw, S(28)), hotA);
+            DrawTestBtn(g, new Rectangle(S(24) + cw + S(16), y + ch + S(52), cw, S(28)), hotB);
         }
 
         void DrawTestBtn(Graphics g, Rectangle r, bool hot)
         {
-            RR(g, r, 6, hot ? Theme.AccentHover : Theme.Accent, Color.Empty);
+            RR(g, r, S(6), hot ? Theme.AccentHover : Theme.Accent, Color.Empty);
             string s = Lang.S("去工坊下载");
             SizeF sz = g.MeasureString(s, Theme.UI);
             Txt(g, s, Theme.UI, Color.White,
@@ -816,7 +819,7 @@ namespace Installer
             // 鼠标移上去换成红色 2px —— 点不点得动，看边框就知道。
             Color fill = hot ? Color.FromArgb(50, 42, 48) : Color.FromArgb(38, 42, 49);
             Color edge = hot ? Theme.Accent : Color.FromArgb(64, 160, 168, 180);
-            RR(g, r, 8, fill, edge, hot ? 2 : 1);
+            RR(g, r, S(8), fill, edge, hot ? 2 : 1);
             if (img != null)
             {
                 try
@@ -1163,9 +1166,9 @@ namespace Installer
         /// </summary>
         Rectangle TestCard(int which)
         {
-            int cw = (shot.ClientSize.Width - 24 - 24 - 16) / 2;
-            int x = which == 0 ? 24 : 24 + cw + 16;
-            return new Rectangle(x, 58, cw, 240);
+            int cw = (shot.ClientSize.Width - S(24) - S(24) - S(16)) / 2;
+            int x = which == 0 ? S(24) : S(24) + cw + S(16);
+            return new Rectangle(x, S(58), cw, S(240));
         }
 
         void ShotMove(object s, MouseEventArgs e)
