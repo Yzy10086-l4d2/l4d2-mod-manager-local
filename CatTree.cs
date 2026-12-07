@@ -1048,6 +1048,8 @@ namespace Installer
         private Panel recPanel;
         private Label recTitle;
         private RecGrid recGrid;                               // 自绘卡片墙：带边框、悬停高亮、没有滚动条
+        private int recDetailToken;                     // 划过换条目后，在途的大图作废
+        private Image recBigPic;                        // 详情栏当前那张大图（我们自己管释放）
         private int recGen;                                    // 换位置后，在途的旧结果作废
         private string recKey = "";
         private int recPage;                                   // 上一批推荐用的页码（换一换要避开它）
@@ -1363,7 +1365,8 @@ namespace Installer
             recPanel.Controls.Add(recTitle);
 
             recGrid = new RecGrid();
-            // 2026-12-08 用户定：推荐卡不做悬停（鼠标划过就换右侧详情会打断拖动与浏览）；要看点一下开工坊窗口
+            recGrid.HoverItem += delegate(WsItem it) { ShowRecDetail(it); };
+            // 2026-12-08 用户定：推荐卡要悬停，但**不等待**——划到哪张就立刻换右侧详情，不要 220ms 的停稳门
             recGrid.Pick += delegate(WsItem it) { OpenRecPick(it); };
             recGrid.Retry += delegate { RefreshRecommend(); };
             recGrid.CopyDiag += delegate { CopyWorkshopDiag(); };
@@ -5004,6 +5007,46 @@ namespace Installer
             recGrid.ShowSkeleton();
         }
 
+        /// <summary>
+        /// 鼠标划到一张推荐上：右侧详情栏按「已选 MOD」同一套排版显示它（封面/标题/订阅数/简介）。
+        /// 这里是**即时**的（用户 2026-12-08：要悬停，但不要等停稳）。
+        /// </summary>
+        private void ShowRecDetail(WsItem it)
+        {
+            if (peek == null || it == null) return;
+            Image pic = null;
+            try { pic = recGrid.PicOf(it); } catch { }
+            int dtok = ++recDetailToken;
+            string meta = it.Subs > 0
+                ? Lang.F("订阅 {0} · 浏览 {1}", WsText.Compact(it.Subs), WsText.Compact(it.Views))
+                : Lang.F("浏览 {0}", WsText.Compact(it.Views));
+            if (recGrid.DownloadedIds.Contains(it.Id)) meta += Lang.S("　·　已下载");
+            string desc = WsText.Clean(it.Desc ?? "");
+            if (desc.Length > 700) desc = desc.Substring(0, 700) + "…";
+            peek.ShowImage(it.Title ?? "", meta, Lang.S("来源：") + Workshop.SourceLabel(it), pic, "", desc);
+
+            // 卡片图只有 104×58，塞进详情栏必然糊；后台按详情尺寸再取一张大的换上去
+            string url = it.Preview, id = it.Id, title = it.Title ?? "";
+            if (string.IsNullOrEmpty(url)) return;
+            int w = Math.Max(320, Dpi.S(560)), h = w * 9 / 16;
+            System.Threading.Tasks.Task.Run(delegate
+            {
+                Image big = null;
+                try { big = WsThumb.LoadCover(url, id, w, h); } catch { }
+                if (big == null) return;
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (dtok != recDetailToken) { try { big.Dispose(); } catch { } return; }
+                        if (recBigPic != null) { try { recBigPic.Dispose(); } catch { } }
+                        recBigPic = big;
+                        peek.ShowImage(title, meta, Lang.S("来源：") + Workshop.SourceLabel(it), big, "", desc);
+                    });
+                }
+                catch { try { big.Dispose(); } catch { } }
+            });
+        }
         /// <summary>把搜到的东西交给卡片墙：能放几个就画几个（没有滚动条）。</summary>
         private void FillRecUi(string q, List<WsItem> items, List<Image> pics)
         {
@@ -7797,7 +7840,7 @@ namespace Installer
 
     /// <summary>
     /// 工坊推荐的卡片墙：自绘（细边框 + 悬停高亮），**不放滚动条** —— 一屏能放几个就放几个。
-    /// 单击 → Pick（单开一个工坊窗口看）；2026-12-08 用户定：不做悬停换详情。
+    /// 悬停 → HoverItem（立刻换右侧详情，不等停稳）；单击 → Pick（单开一个工坊窗口看）。
     /// </summary>
     internal sealed class RecGrid : Control
     {
@@ -7814,6 +7857,7 @@ namespace Installer
         private DateTime fadeTimerStart = DateTime.Now;
 
         public event Action<WsItem> Pick;
+        public event Action<WsItem> HoverItem;         // 划到哪张立刻回调（不设停稳门）
         public event Action Retry;                 // 失败态那张卡片：点一下就重搜
         public event Action CopyDiag;              // 卡片右下角「复制诊断」：用户粘给我们看
 
@@ -8178,6 +8222,7 @@ namespace Installer
             {
                 hover = i;
                 Invalidate();                 // 提亮跟手：只表示"手指现在在哪"
+                if (i >= 0 && HoverItem != null) HoverItem(items[i]);   // 不等待：立刻换右侧详情
             }
         }
 
