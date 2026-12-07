@@ -1925,6 +1925,15 @@ namespace Installer
             foreach (string k in src)
                 if (k != null && k.Length > 0 && !keys.Contains(k)) keys.Add(k);
         }
+        /// <summary>按条目 Key 找回 ModItem（#ws# / #game# / #arc# / 相对路径都能对上）。</summary>
+        internal ModItem ItemOfKey(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            foreach (ModItem m in Core.ModList)
+                if (m != null && string.Equals(m.Key, key, StringComparison.OrdinalIgnoreCase)) return m;
+            return null;
+        }
+
         internal ModGroup GroupOfFile(string fileName)
         {
             if (string.IsNullOrEmpty(fileName)) return null;

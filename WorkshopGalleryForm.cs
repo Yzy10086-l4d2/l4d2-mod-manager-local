@@ -2202,6 +2202,14 @@ namespace Installer
         }
 
         /// <summary>心跳：给每一格扣时间，到点换下一帧（帧归 WsAnim 所有，界面只借用，不 Dispose）。</summary>
+        /// <summary>探针：大图现在播到第几帧（没挂动画返回 -1）。</summary>
+        private int HeroAnimIdx()
+        {
+            for (int i = 0; i < anims.Count; i++)
+                if (anims[i].Pb == picHero) return anims[i].Idx;
+            return -1;
+        }
+
         private void StepAnims()
         {
             // 自绘滚动条要跟着文本框走：40ms 看一眼，只有详情页露着才算
@@ -3694,7 +3702,7 @@ namespace Installer
                     + " descTop=" + descBox.Top
                     + " cmt=" + cmts.Count + "/" + cmtTotal + " cmtVis=" + cmtBox.Visible + " cmtH=" + cmtBox.Height + " more=" + btnCmtMore.Visible
                     + " coll=" + colls.Count + " dpics=" + descPicUrls.Count + " descH=" + descBox.Height + " picH=" + (descPics.Visible ? descPics.Height : 0)
-                    + " anims=" + anims.Count + " anim0=" + (anims.Count > 0 ? anims[0].Idx.ToString() : "-") + " flow=" + (descFlow.Visible ? flowBlocks.Count.ToString() : "0");
+                    + " anims=" + anims.Count + " anim0=" + (anims.Count > 0 ? anims[0].Idx.ToString() : "-") + " heroAnim=" + heroAnim + " heroIdx=" + HeroAnimIdx() + " heroSize=" + picHero.Width + "x" + picHero.Height + " flow=" + (descFlow.Visible ? flowBlocks.Count.ToString() : "0");
             }
             catch (Exception ex) { return "ERR " + ex.Message; }
         }

@@ -32,6 +32,13 @@ namespace Installer
         private readonly HashSet<string> cacheTried = new HashSet<string>(StringComparer.Ordinal);
         private readonly object gate = new object();   // imgs / pending / queue 共用：跨线程读写必须同一把锁
         private int hover = -1;
+        // 悬停才播：卡片默认只画第一帧（省内存），鼠标停到哪张就解哪张的动图帧，
+        // 40ms 换一帧只重画那一格。离开卡片立刻释放，不对整墙解帧。
+        private WsAnim hAnim;
+        private int hFrame;
+        private int hLeft;
+        private int hAnimToken;
+        private readonly System.Windows.Forms.Timer hTick = new System.Windows.Forms.Timer();
         // 卡片位图缓存：每张卡渲染一次成位图，滚动/重绘时只贴图。
         // 没有它，每次滚一格要把可见的十几张卡全部现场重画（圆角路径 + 图片裁切 + 两段
         // WordBreak 文字排版），这就是滚动发卡/卡顿的主因。
@@ -130,6 +137,8 @@ namespace Installer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             BackColor = Theme.Bg;
             enterTimer.Interval = 16;                       // 60fps，动画更顺
+            hTick.Interval = 40;
+            hTick.Tick += delegate { StepHoverAnim(); };
             enterTimer.Tick += delegate
             {
                 Invalidate();
@@ -146,6 +155,7 @@ namespace Installer
         {
             items = list == null ? new List<WsItem>() : list;
             hover = -1;
+            StopHoverAnim();
             nearRow = -1;
             skeletonFit = false;
             SkeletonCount = 0;
@@ -480,6 +490,67 @@ namespace Installer
             return new Rectangle(gap, y, Math.Max(0, Width - gap * 2), Dpi.S(48));
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) StopHoverAnim();
+            base.Dispose(disposing);
+        }
+
+        /// <summary>悬停卡换到别的卡：先把上一张的帧袋收掉，别攒内存。</summary>
+        private void StopHoverAnim()
+        {
+            hAnimToken++;
+            if (hTick.Enabled) hTick.Stop();
+            if (hAnim != null) { hAnim.Dispose(); hAnim = null; }
+        }
+
+        /// <summary>鼠标停在哪张就解哪张的动图；解不出多帧就什么也不做（静态图照旧）。</summary>
+        private void StartHoverAnim(int i)
+        {
+            StopHoverAnim();
+            if (i < 0 || i >= items.Count) return;
+            WsItem it = items[i];
+            if (it == null || string.IsNullOrEmpty(it.Preview)) return;
+            string url = it.Preview;
+            string id = it.Id;
+            int token = hAnimToken;
+            Thread t = new Thread(delegate()
+            {
+                WsAnim a = null;
+                try { a = WsThumb.LoadAnimMain(url, id, Dpi.S(320), Dpi.S(200)); }
+                catch { }
+                if (a == null) return;
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate()
+                    {
+                        if (token != hAnimToken || hover < 0) { a.Dispose(); return; }
+                        if (!a.IsAnim) { a.Dispose(); return; }
+                        hAnim = a;
+                        hFrame = 0;
+                        hLeft = a.Delay(0);
+                        if (!hTick.Enabled) hTick.Start();
+                        if (hover >= 0) Invalidate(CardRect(hover));
+                    });
+                }
+                catch { a.Dispose(); }
+            });
+            t.IsBackground = true;
+            t.Priority = ThreadPriority.BelowNormal;
+            t.Start();
+        }
+
+        /// <summary>心跳：只重画当前悬停的那一格。</summary>
+        private void StepHoverAnim()
+        {
+            if (hover < 0 || hAnim == null || hAnim.Frames.Count < 2) { if (hTick.Enabled) hTick.Stop(); return; }
+            hLeft -= hTick.Interval;
+            if (hLeft > 0) return;
+            hFrame = (hFrame + 1) % hAnim.Frames.Count;
+            hLeft = hAnim.Delay(hFrame);
+            if (hover >= 0) Invalidate(CardRect(hover));
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
@@ -488,6 +559,7 @@ namespace Installer
             if (hit != hover)
             {
                 hover = hit;
+                if (hit >= 0) StartHoverAnim(hit); else StopHoverAnim();
                 Cursor = (hit >= 0 || overFooter) ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
@@ -496,7 +568,7 @@ namespace Installer
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (hover != -1) { hover = -1; Invalidate(); }
+            if (hover != -1) { hover = -1; StopHoverAnim(); Invalidate(); }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -742,6 +814,46 @@ namespace Installer
             dy = (int)(8 * (1 - ee));
         }
 
+        /// <summary>
+        /// 悬停动图盖在缓存位图上：缓存里那张是第一帧，这里只补图区 + 星星，
+        /// 标题/订阅数仍用缓存（不用每 40ms 重排一遍文字）。
+        /// </summary>
+        private void PaintHoverFrame(Graphics g, Rectangle r, WsItem it)
+        {
+            if (hAnim == null || hAnim.Frames.Count < 2) return;
+            if (hFrame < 0 || hFrame >= hAnim.Frames.Count) hFrame = 0;
+            Image fr = hAnim.Frames[hFrame];
+            if (fr == null) return;
+            int areaH = Math.Max(1, r.Height - (cardH - imgH));
+            Rectangle ir = new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, areaH);
+            using (SolidBrush bg = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(bg, ir);
+            double k = Math.Min((double)ir.Width / fr.Width, (double)ir.Height / fr.Height);
+            int iw = Math.Max(1, (int)(fr.Width * k)), ih = Math.Max(1, (int)(fr.Height * k));
+            Rectangle dst = new Rectangle(ir.X + (ir.Width - iw) / 2, ir.Y + (ir.Height - ih) / 2, iw, ih);
+            Region old = g.Clip;
+            using (Region rgn = new Region(ir))
+            using (GraphicsPath cp = Theme.Round(new Rectangle(r.X, r.Y, r.Width, r.Height), Theme.CardR))
+            {
+                rgn.Intersect(cp);
+                g.SetClip(rgn, CombineMode.Replace);
+                try { g.DrawImage(fr, dst); }
+                catch { }
+            }
+            g.Clip = old;
+            // 星星压在图上：缓存里那份被盖住了，这里补回来
+            if (it.Stars > 0)
+            {
+                string st5 = Theme.Stars(it.Stars);
+                Size sz5 = TextRenderer.MeasureText(st5, Theme.UIBold);
+                Rectangle sr5 = new Rectangle(ir.X + Dpi.S(6), ir.Bottom - sz5.Height - Dpi.S(6), sz5.Width + Dpi.S(8), sz5.Height);
+                using (GraphicsPath sp5 = Theme.Round(sr5, Dpi.S(4)))
+                using (SolidBrush sb5 = new SolidBrush(Color.FromArgb(180, 10, 12, 16)))
+                    g.FillPath(sb5, sp5);
+                TextRenderer.DrawText(g, st5, Theme.UIBold, sr5, Theme.Gold,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+        }
+
         private void DrawCard(Graphics g, int i, Rectangle r) { DrawCard(g, i, r, 255); }
 
         private void DrawCard(Graphics g, int i, Rectangle r, int alpha)
@@ -771,6 +883,7 @@ namespace Installer
                 }
             }
 
+            if (hot && alpha >= 200 && hAnim != null) PaintHoverFrame(g, r, it);
             // 边框现场画（悬停高亮是易变状态，不进缓存）
             using (GraphicsPath p = Theme.Round(r, Theme.CardR))
             using (Pen pen = new Pen(Color.FromArgb(Math.Min(255, alpha + 40), hot ? Theme.Accent : Theme.CardEdge)))

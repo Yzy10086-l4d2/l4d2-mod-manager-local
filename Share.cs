@@ -532,29 +532,49 @@ namespace Installer
             {
                 foreach (string key in keys)
                 {
+                    if (key == null || key.Length == 0) continue;
                     string id = "";
-                    string nm = Path.GetFileNameWithoutExtension(key);
-                    try
+                    string nm = "";
+                    string probe = key;
+                    ModItem mi = null;
+                    try { mi = ui.ItemOfKey(key); } catch { }
+                    if (mi != null)
                     {
-                        ModGroup g = ui.GroupOfFile(key);
-                        if (g != null)
+                        nm = Path.GetFileNameWithoutExtension(mi.Name);
+                        if (!string.IsNullOrEmpty(mi.WorkshopId)) id = mi.WorkshopId;
+                    }
+                    // #ws#<工坊 id> 的 Key 本来就直接带着 id —— 以前只认 GroupOfFile，工坊条目全被当成「本地包」
+                    if (id.Length == 0 && key.StartsWith("#ws#", StringComparison.OrdinalIgnoreCase)) id = key.Substring(4);
+                    if (probe.StartsWith("#game#", StringComparison.OrdinalIgnoreCase)) probe = probe.Substring(6);
+                    else if (probe.StartsWith("#arc#", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int cut = probe.LastIndexOf('#');
+                        if (cut >= 0 && cut + 1 < probe.Length) probe = probe.Substring(cut + 1);
+                    }
+                    if (id.Length == 0)
+                    {
+                        try
                         {
-                            foreach (ModItem p in g.Parts)
+                            ModGroup g = ui.GroupOfFile(probe);
+                            if (g != null)
                             {
-                                if (p == null || string.IsNullOrEmpty(p.WorkshopId)) continue;
-                                id = p.WorkshopId;
-                                break;
+                                foreach (ModItem p in g.Parts)
+                                {
+                                    if (p == null || string.IsNullOrEmpty(p.WorkshopId)) continue;
+                                    id = p.WorkshopId;
+                                    break;
+                                }
                             }
                         }
+                        catch { }
                     }
-                    catch { }
+                    if (nm.Length == 0) nm = Path.GetFileNameWithoutExtension(probe);
                     ShareRef r = new ShareRef();
                     if (id.Length > 0) { r.Id = id; wi++; }
                     else { r.Name = nm.Length > 0 ? nm : key; localNames.Add(r.Name); }
                     refs.Add(r);
                 }
-            }
-            string code = refs.Count > 0 ? ShareCode.Encode(refs) : "";
+            }            string code = refs.Count > 0 ? ShareCode.Encode(refs) : "";
             txtCode.Text = code;
             lblMake.Text = refs.Count == 0
                 ? "当前没有可分享的东西：先在主界面勾一套 MOD，或在顶部选一套方案。"
