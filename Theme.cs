@@ -791,6 +791,8 @@ namespace Installer
                 // 2026-12-02 审计：只有表头换了皮，竖滚动条还是系统白 —— 1120 宽下候选列表一溢出，
                 // 右边就挂一条亮白长条，还压住「开/关」药丸。
                 Native.DarkScroll(root.Handle, true);
+                // 顺序不能反：DarkScroll 会把 Explorer 主题挂回来，列分隔线跟着回来，紧跟着换成 ItemsView
+                Native.DarkList(root.Handle, true);
             }
             for (int i = 0; i < root.Controls.Count; i++) DeepNative(root.Controls[i]);
         }
@@ -1932,6 +1934,9 @@ namespace Installer
         }
 
         [DllImport("user32.dll")]
+        private static extern bool RedrawWindow(IntPtr hWnd, IntPtr rect, IntPtr rgn, uint flags);
+
+        [DllImport("user32.dll")]
         private static extern bool ShowScrollBar(IntPtr hWnd, int bar, bool show);
 
         // 端到端拖动自检用：从 OS 层注入真实鼠标输入，验证真手拖动同一条路径
@@ -2033,11 +2038,15 @@ namespace Installer
             try
             {
                 if (ux == IntPtr.Zero) { uxTried = true; ux = LoadLibrary("uxtheme.dll"); }
-                // 不给列表挂 Explorer 主题：深色下它会沿每列画一条 (64,66,70) 的竖线（贯穿整个列表高度，
-                // 网格线样式、ItemsView 主题都去不掉）。不挂主题就没有那几条线，底色/字色本来就是我们自己设的。
+                // Explorer 那套会沿每列画一条 (64,66,70) 的竖线，贯穿整个列表高度；ItemsView 不带列分隔线，表头用的也是它。
                 AllowDark(hwnd, dark);
-                SetWindowTheme(hwnd, "", "");
+                // 2026-12-08 实测：这台机器上「完全不挂主题」摘不掉列分隔线（列表自己照画），换 ItemsView 才干净。
+                // 表头本来就用 ItemsView，列表跟着它；深浅底色/字色仍是我们的。
+                SetWindowTheme(hwnd, dark ? "DarkMode_ItemsView" : "Explorer", "");
                 SendMessage(hwnd, WM_THEMECHANGED, IntPtr.Zero, IntPtr.Zero);
+                // 换主题只会重画「有行的那块」，最后一行下面的空档还是旧主题留下的像素（那几条竖线就赖在那儿）。
+                // 整块强刷一次，空档才会按新主题重画。
+                RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, 0x0085);   // 0x0085 = INVALIDATE|ERASE|ALLCHILDREN
             }
             catch { }
         }

@@ -1469,6 +1469,10 @@ namespace Installer
             v.ForeColor = Theme.Ink;
             v.Font = Theme.UI;
             v.HeaderStyle = ColumnHeaderStyle.None;   // 原生表头在深色下永远是一块白，改由 ColHead 自绘
+            // 2026-12-08 竖线：列表挂 Explorer 那套主题就会沿每列画一条竖线，行外那一截没东西盖，露出来像几道缝。
+            // 换 ItemsView 这套才干净（表头本来也是它）。句柄重建后主题会回到默认的 Explorer，所以建句柄时补一次；
+            // 排版那趟 LayoutCols 再补一次（DarkScroll 会把 Explorer 挂回来，得紧跟其后）。
+            v.HandleCreated += delegate { Native.DarkList(v.Handle, true); };
             v.ShowItemToolTips = false;      // 关掉系统自带的：再开就是「系统气泡 + 我们自己的气泡」两个一起弹
             // 系统的行提示在这台机器上不稳（延迟长、换行不刷新），改用 ItemMouseHover 自己弹：
             // 这个事件是控件专门为「鼠标停在一行上」发的，不依赖 MouseMove 是否被上层吃掉。
@@ -5185,6 +5189,9 @@ namespace Installer
             if (lv != null && lv.IsHandleCreated) Native.HideHScroll(lv.Handle);
             // 竖滚动条也换深色：只在 Theme.DressForm 那趟给表头换了皮，列表的竖条还是系统白
             if (lv != null && lv.IsHandleCreated) Native.DarkScroll(lv.Handle, true);
+            // 竖线：DarkScroll 会把 Explorer 主题挂回来（列分隔线跟着回来），紧接着换成不带分隔线的 ItemsView
+            if (lv != null && lv.IsHandleCreated) Native.DarkList(lv.Handle, true);
+            // 首屏之后那趟补刷放在 NewCandList 的 Paint 钩子里：那时控件自己的主题句柄才定得下来。
             if (lvExtra != null && lvExtra.IsHandleCreated) Native.HideHScroll(lvExtra.Handle);
             if (headMain != null) headMain.Invalidate();
             if (headExtra != null) headExtra.Invalidate();
