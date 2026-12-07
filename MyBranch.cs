@@ -27,9 +27,16 @@ namespace Installer
         private static readonly Dictionary<string, string> parentOf =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>12-07 起写在配置目录：桌面只留一个 exe，换电脑也不会把分支落下。</summary>
         public static string FileOf()
         {
-            return string.IsNullOrEmpty(Core.PkgDir) ? "" : Path.Combine(Core.PkgDir, "我的分支.ini");
+            return string.IsNullOrEmpty(Core.CfgDir) ? "" : Path.Combine(Core.CfgDir, "我的分支.ini");
+        }
+
+        /// <summary>旧位置（0.6.92 及以前）：exe 旁边。只用来搬一次家，搬完不再读写它。</summary>
+        private static string FileOfLegacy
+        {
+            get { return string.IsNullOrEmpty(Core.PkgDir) ? "" : Path.Combine(Core.PkgDir, "我的分支.ini"); }
         }
 
         public static void Ensure() { if (!loaded) Load(); }
@@ -44,6 +51,16 @@ namespace Installer
             try
             {
                 string f = FileOf();
+                if (f.Length > 0 && !File.Exists(f))
+                {
+                    // 老版本把分支存在 exe 旁边：搬进配置目录，搬完删旧的。
+                    string old = FileOfLegacy;
+                    if (old.Length > 0 && !string.Equals(old, f, StringComparison.OrdinalIgnoreCase) && File.Exists(old))
+                    {
+                        try { File.Move(old, f); Core.Log("OK", "我的分支.ini：已搬到配置目录（旧文件已删）"); }
+                        catch { }
+                    }
+                }
                 if (File.Exists(f))
                     foreach (string raw in File.ReadAllLines(f, Encoding.UTF8))
                     {

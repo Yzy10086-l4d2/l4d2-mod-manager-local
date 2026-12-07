@@ -1,7 +1,7 @@
-_bak-*/
+﻿_bak-*/
 .graphflow/
 *.exe
-*.bak
+*.bak*
 *.orig
 *.tmp
 Thumbs.db

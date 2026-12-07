@@ -123,6 +123,7 @@ namespace Installer
         /// </summary>
         public static string PkgRoot;
         public static string CfgPath;
+        private static readonly object _cfgGate = new object();   // SaveConfig 串行化
         public static string LogDir;
         public static string CfgDir;
         public static string LogFile;
@@ -248,6 +249,17 @@ namespace Installer
                 if (!File.Exists(CfgPath) && File.Exists(oldLocal))
                 {
                     try { File.Copy(oldLocal, CfgPath, true); Log("INFO", "配置已搬到 " + CfgPath); }
+                    catch { }
+                }
+                // 分类 / 分支 / 折叠：0.6.92 及以前写在 exe 旁边，桌上一堆。统一进配置目录，
+                // 搬过去就把旧的删掉 —— 桌面只该剩一个 exe。
+                foreach (string name in new string[] { "方案树分类.ini", "我的分支.ini", "方案树折叠.ini" })
+                {
+                    string o = Path.Combine(PkgDir, name);
+                    string f2 = Path.Combine(CfgDir, name);
+                    if (!File.Exists(o) || File.Exists(f2)) continue;
+                    if (string.Equals(Path.GetFullPath(o), Path.GetFullPath(f2), StringComparison.OrdinalIgnoreCase)) continue;
+                    try { File.Move(o, f2); Log("OK", name + "：已搬到配置目录（旧文件已删）"); }
                     catch { }
                 }
                 string legacy = Path.Combine(PkgDir, "装机台.配置.ini");
@@ -463,7 +475,7 @@ namespace Installer
         private static void PruneLogs()
         {
             int n = DeleteOld(LogDir, "log-*.txt", DateTime.Now.AddDays(-7), 200);
-            n += DeleteOld(LogDir, "*.png", DateTime.Now.AddDays(-7), 200);
+            n += DeleteOld(LogDir, "guide-*.png", DateTime.Now.AddDays(-7), 200);   // 只清自己的引导截图，记录目录指到盘根时不会误删别人的 png
             if (n > 0) Log("INFO", "清掉 7 天前的日志/截图 " + n + " 个");
         }
 
@@ -708,6 +720,11 @@ namespace Installer
         public static void SaveConfig()
         {
             if (SelfTesting) return;      // 自检不留痕
+
+            // 12-07：现在后台线程也会写配置（引导页测完直接落 API key），
+            // 和界面线程同时进来会抢同一个 .tmp，谁先删谁就让另一个读写失败。加一把锁。
+            lock (_cfgGate)
+            {
             try
             {
                 StringBuilder sb = new StringBuilder();
@@ -743,6 +760,7 @@ namespace Installer
                 WriteAllTextAtomic(CfgPath, sb.ToString(), new UTF8Encoding(true));
             }
             catch (Exception ex) { Log("WARN", "配置写不进去: " + ex.Message); }
+            }
         }
 
         /// <summary>启动时套用配置里的主库；盘符暂时不在就回退到程序所在盘，不把配置抹掉。</summary>
@@ -779,12 +797,29 @@ namespace Installer
             return "";
         }
 
+        /// <summary>是不是「X:\」这种盘根：记录目录绝不能落在盘根，那儿全是用户别的东西。</summary>
+        private static bool IsDriveRoot(string p)
+        {
+            try
+            {
+                string full = Path.GetFullPath(p);
+                string root = Path.GetPathRoot(full);
+                return root != null && string.Equals(full.TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
         /// <summary>定记录目录：配置里指定优先；建不出来（盘不在、只读）就退回默认，不能因此打不开程序。</summary>
         private static string ResolveDataDir(string want)
         {
             string def = Path.Combine(CfgDir, "_本地版记录");
             string p = (want ?? "").Trim().TrimEnd('\\');
             if (p.Length == 0 || string.Equals(p, def, StringComparison.OrdinalIgnoreCase)) return EnsureLogDir(def);
+            if (IsDriveRoot(p))
+            {
+                _dataDirBroken = p;
+                return EnsureLogDir(def);
+            }
             try
             {
                 if (!Directory.Exists(p)) Directory.CreateDirectory(p);
@@ -808,6 +843,11 @@ namespace Installer
             string def = Path.Combine(CfgDir, "_本地版记录");
             string p = (path ?? "").Trim().TrimEnd('\\');
             if (p.Length == 0) p = def;
+            if (IsDriveRoot(p))
+            {
+                msg = "别把记录目录设到盘根（" + p + "）：那里面全是你别的东西，程序不该往里写。\r\n请选一个子文件夹，比如 " + def;
+                return false;
+            }
             if (string.Equals(p, LogDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             {
                 Cfg.DataDir = string.Equals(p, def, StringComparison.OrdinalIgnoreCase) ? "" : p;
@@ -853,7 +893,31 @@ namespace Installer
             return true;
         }
 
+        /// <summary>
+        /// 只搬程序自己的东西：这一层的日志/截图/自检/标记 + thumbs 缓存 + 装机快照/还原备份。
+        /// 以前是整棵树递归复制 —— 记录目录一旦被指到盘根（S:\ 这种装了几百万个游戏文件的盘），
+        /// 点「恢复默认位置」就会试着把整块盘复制进 C 盘，复制完还问一句「旧的删掉？」，点错就是删盘。
+        /// </summary>
         private static void CopyTree(string from, string to, ref int files, ref long bytes, ref int skipped)
+        {
+            if (!Directory.Exists(to)) Directory.CreateDirectory(to);
+            foreach (string f in OwnFiles(from))
+            {
+                string d = Path.Combine(to, Path.GetFileName(f));
+                if (File.Exists(d)) { skipped++; continue; }
+                try { File.Copy(f, d, false); files++; bytes += new FileInfo(d).Length; }
+                catch { skipped++; }
+            }
+            foreach (string sub in new string[] { "thumbs", "装机快照", "还原备份" })
+            {
+                string src = Path.Combine(from, sub);
+                if (!Directory.Exists(src)) continue;
+                CopyAll(src, Path.Combine(to, sub), ref files, ref bytes, ref skipped);
+            }
+        }
+
+        /// <summary>这几个子目录整棵是程序自己的（缩略图、装机快照、还原备份），照原样搬。</summary>
+        private static void CopyAll(string from, string to, ref int files, ref long bytes, ref int skipped)
         {
             if (!Directory.Exists(to)) Directory.CreateDirectory(to);
             foreach (string f in Directory.GetFiles(from))
@@ -864,7 +928,39 @@ namespace Installer
                 catch { skipped++; }
             }
             foreach (string sub in Directory.GetDirectories(from))
-                CopyTree(sub, Path.Combine(to, Path.GetFileName(sub)), ref files, ref bytes, ref skipped);
+                CopyAll(sub, Path.Combine(to, Path.GetFileName(sub)), ref files, ref bytes, ref skipped);
+        }
+
+        /// <summary>程序自己写在记录目录这一层的文件：日志、引导截图、自检结果、标记、记账。别人的文件不在其中。</summary>
+        internal static List<string> OwnFiles(string dir)
+        {
+            List<string> list = new List<string>();
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir))
+                {
+                    string low = Path.GetFileName(f).ToLowerInvariant();
+                    if (low.StartsWith("log-") || low.StartsWith("guide-") || low.StartsWith("selftest")
+                        || low.EndsWith(".part") || low == "guide-seen.txt" || low == "最近一次.ini")
+                        list.Add(f);
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        /// <summary>只清程序自己写的东西：日志/截图/标记 + thumbs + 装机快照/还原备份；目录本身和别人的文件一个都不碰。</summary>
+        internal static int DeleteOwnData(string dir)
+        {
+            int n = 0;
+            foreach (string f in OwnFiles(dir)) { try { File.Delete(f); n++; } catch { } }
+            foreach (string sub in new string[] { "thumbs", "装机快照", "还原备份" })
+            {
+                string d = Path.Combine(dir, sub);
+                if (!Directory.Exists(d)) continue;
+                try { Directory.Delete(d, true); n++; } catch { }
+            }
+            return n;
         }
         // ---------------- 找游戏 ----------------
         // 本地模式：游戏目录 addons 直接当库用，删除放行、装机只翻开关

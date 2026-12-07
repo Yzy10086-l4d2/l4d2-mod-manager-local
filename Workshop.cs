@@ -161,6 +161,7 @@ namespace Installer
                 // 启动体检：三条线路各测一次，选最快的那条，之后所有 Steam 请求先走它。
                 // 以前每条请求都按「直连→代理→DNS」硬走，线路死了每次白等 7.5 秒，推荐区自然「点几下才出来」。
                 ProbeRoutes();
+                ProbeFronts();
             });
         }
 
@@ -193,45 +194,231 @@ namespace Installer
         // 不写死一个：各省运营商封的域名不一样，第一次用到时挨个探一遍，谁能通就用谁并记住，之后不再重复探。
         static readonly string[] FrontDomains = new string[]
         {
-            "steamuserimages-a.akamaihd.net",
+            // 12-07 扩充并重排：本机实测 steamusercontent-a 2.1 秒、cdn 4.7 秒、steamuserimages 与 images 各 10 秒超时。
+            // 顺序只作「没有任何健康数据时的兜底」，真正选谁由 FrontFor() 按实测分数决定。
             "steamusercontent-a.akamaihd.net",
+            "cdn.steamusercontent.com",
             "steamcdn-a.akamaihd.net",
-            "cloud-3.steamusercontent.com"
+            "steamuserimages-a.akamaihd.net",
+            "cloud-3.steamusercontent.com",
+            "images.steamusercontent.com"
         };
-        static string frontChosen;
+
+        // ---- 12-07：前置域名健康表。以前 frontChosen 是全局单例，选中一个就锁死到进程结束；
+        // 一旦那个域名对某类资源（图 / HTML / API）不通，整类请求全跟着遭殃。现在按用途分开选、失败计数、自动冷却。
+        sealed class FrontStat
+        {
+            public int Ok;
+            public int Fail;
+            public long MsSum;
+            public int MsN;
+            public DateTime CoolUntil = DateTime.MinValue;
+            public string LastErr;
+            public int Score { get { return Ok * 10 - Fail * 15 - (MsN > 0 ? (int)(MsSum / MsN) / 500 : 0); } }
+        }
+
+        static readonly Dictionary<string, FrontStat> frontStats = new Dictionary<string, FrontStat>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, string> frontByKind = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>按用途挑前置域名：先看这个用途上次成功的；否则按健康分选；全在冷却里就选最早解冻的那只。</summary>
+        internal static string FrontFor(string kind)
+        {
+            string k = kind == null ? "" : kind;
+            string best = null;
+            int bestScore = int.MinValue;
+            DateTime bestCool = DateTime.MaxValue;
+            lock (gate)
+            {
+                string hit;
+                if (k.Length > 0 && frontByKind.TryGetValue(k, out hit) && !string.IsNullOrEmpty(hit))
+                {
+                    FrontStat hs;
+                    if (!frontStats.TryGetValue(hit, out hs) || DateTime.Now >= hs.CoolUntil) return hit;
+                }
+                foreach (string f in FrontDomains)
+                {
+                    FrontStat s;
+                    frontStats.TryGetValue(f, out s);
+                    if (s != null && DateTime.Now < s.CoolUntil)
+                    {
+                        if (s.CoolUntil < bestCool) { bestCool = s.CoolUntil; best = f; }
+                        continue;
+                    }
+                    int sc = s == null ? 0 : s.Score;
+                    if (sc > bestScore) { bestScore = sc; best = f; }
+                }
+            }
+            return best == null ? FrontDomains[0] : best;
+        }
+
+        /// <summary>前置域名候选的快照（给自检和设置页枚举用，外部不能改内部数组）。</summary>
+        internal static string[] FrontList { get { return (string[])FrontDomains.Clone(); } }
+
+        /// <summary>记一次前置域名的结果：成功清零，连续两次失败冷却 5 分钟。</summary>
+        internal static void FrontResult(string front, string kind, bool ok, int ms, string err)
+        {
+            if (string.IsNullOrEmpty(front)) return;
+            lock (gate)
+            {
+                FrontStat s;
+                if (!frontStats.TryGetValue(front, out s)) { s = new FrontStat(); frontStats[front] = s; }
+                if (ok)
+                {
+                    s.Ok++;
+                    s.Fail = 0;
+                    s.MsSum += Math.Max(1, ms);
+                    s.MsN++;
+                    s.CoolUntil = DateTime.MinValue;
+                    s.LastErr = null;
+                    if (!string.IsNullOrEmpty(kind)) frontByKind[kind] = front;
+                }
+                else
+                {
+                    s.Fail++;
+                    s.LastErr = err;
+                    if (s.Fail >= 2) s.CoolUntil = DateTime.Now.AddMinutes(5);
+                    if (!string.IsNullOrEmpty(kind))
+                    {
+                        string hit;
+                        if (frontByKind.TryGetValue(kind, out hit) && string.Equals(hit, front, StringComparison.OrdinalIgnoreCase))
+                            frontByKind.Remove(kind);
+                    }
+                }
+            }
+        }
+
+        // ---- 12-07：下载侧记分。下载走的是 Akamai 边缘那批域名（UgcMirrors），跟网页/接口不是同一批人，
+        // 但「谁刚慢过就别再排第一」这件事一样。冷却 3 分钟，比网页短 —— 下载量大，别把好域名冻太久。
+        sealed class DlSeen
+        {
+            public int Ok;
+            public int Fail;
+            public long AvgMs;
+            public DateTime BadUntil = DateTime.MinValue;
+        }
+
+        static readonly Dictionary<string, DlSeen> dlSeen = new Dictionary<string, DlSeen>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>下载赛马结果回写：成功记一次耗时，失败记一次；连续两次失败冷却 3 分钟。</summary>
+        internal static void NoteDl(string host, bool ok, long ms)
+        {
+            if (string.IsNullOrEmpty(host)) return;
+            lock (dlSeen)
+            {
+                DlSeen s;
+                if (!dlSeen.TryGetValue(host, out s)) { s = new DlSeen(); dlSeen[host] = s; }
+                if (ok)
+                {
+                    s.Ok++;
+                    s.Fail = 0;
+                    s.AvgMs = s.AvgMs <= 0 ? ms : (s.AvgMs * 2 + ms) / 3;
+                    s.BadUntil = DateTime.MinValue;
+                }
+                else
+                {
+                    s.Fail++;
+                    if (s.Fail >= 2) s.BadUntil = DateTime.Now.AddMinutes(3);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 按下载记分重排一批域名：冷却中的沉到最后，其余按「成功多、耗时长」扣分排序，没记录的保持原位置。
+        /// 只调顺序、不删域名 —— 全都不通时还得留着原始池子兜底。
+        /// </summary>
+        internal static string[] RankDl(string[] hosts)
+        {
+            if (hosts == null || hosts.Length < 2) return hosts;
+            List<string> list = new List<string>(hosts);
+            Dictionary<string, int> at = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < list.Count; i++) at[list[i]] = i;
+            lock (dlSeen)
+            {
+                list.Sort(delegate(string a, string b)
+                {
+                    int sa = DlScore(a), sb = DlScore(b);
+                    if (sa != sb) return sb.CompareTo(sa);
+                    return at[a].CompareTo(at[b]);
+                });
+            }
+            return list.ToArray();
+        }
+
+        static int DlScore(string host)
+        {
+            DlSeen s;
+            if (!dlSeen.TryGetValue(host, out s)) return 0;
+            if (DateTime.Now < s.BadUntil) return -1000;
+            int sc = s.Ok * 10 - s.Fail * 20;
+            if (sc > 0 && s.AvgMs > 0) sc -= (int)(s.AvgMs / 200);
+            return sc;
+        }
+
+        /// <summary>后台预热：每个前置域名根路径各摸一次（404 也算链路通），建健康表；不阻塞任何请求。</summary>
+        static void ProbeFronts()
+        {
+            System.Threading.Tasks.Parallel.For(0, FrontDomains.Length, delegate(int i)
+            {
+                string f = FrontDomains[i];
+                Stopwatch sw = Stopwatch.StartNew();
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create("https://" + f + "/");
+                    req.Method = "GET";
+                    req.Timeout = 3500;
+                    req.ReadWriteTimeout = 3500;
+                    try { req.Proxy = null; } catch { }
+                    using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { }
+                    sw.Stop();
+                    FrontResult(f, null, true, (int)sw.ElapsedMilliseconds, null);
+                }
+                catch (WebException wex)
+                {
+                    sw.Stop();
+                    if (wex.Response is HttpWebResponse) FrontResult(f, null, true, (int)sw.ElapsedMilliseconds, null);
+                    else FrontResult(f, null, false, (int)sw.ElapsedMilliseconds, wex.Status.ToString());
+                }
+                catch (Exception ex) { FrontResult(f, null, false, 0, ex.Message); }
+            });
+        }
+
+        static readonly System.Threading.SemaphoreSlim imageGate = new System.Threading.SemaphoreSlim(6, 6);
+
+        /// <summary>
+        /// 图片专用取图（12-07）：限 6 并发、单张 6 秒封顶、失败换一个前置域名再试一次。
+        /// 以前 30 张卡片同时发、每张 15 秒，最坏能把首屏拖到 300 秒 —— 用户看到的就是「永远加载不出来」。
+        /// </summary>
+        public static byte[] GetImage(string url, string ua)
+        {
+            if (string.IsNullOrEmpty(url)) return null;
+            try { imageGate.Wait(10000); }
+            catch { return null; }
+            try
+            {
+                byte[] b = GetBytes(url, ua, 6000);
+                if (b != null) return b;
+            }
+            finally { try { imageGate.Release(); } catch { } }
+
+            // 第一次没成：换健康表里的另一个前置域名再来一次（同一路径、Host 头仍是原域名）。
+            string host = HostOf(url);
+            if (host != null && CanFrontHost(host) && !IsAkamaiEdge(host))
+            {
+                string kind = KindOf(host);
+                string fd = FrontFor(kind);
+                try { imageGate.Wait(10000); }
+                catch { return null; }
+                try { return TryGetFronted(url, ua, 7000, fd, kind, null); }
+                finally { try { imageGate.Release(); } catch { } }
+            }
+            return null;
+        }
 
         internal static string FrontDomain
         {
-            get
-            {
-                lock (gate) { if (!string.IsNullOrEmpty(frontChosen)) return frontChosen; }
-                foreach (string f in FrontDomains)
-                {
-                    try
-                    {
-                        HttpWebRequest req = (HttpWebRequest)WebRequest.Create("https://" + f + "/");
-                        req.Method = "GET";
-                        req.Timeout = 6000;      // DNS 解析 6~9 秒，前置域名探测别比解析还短
-                        req.ReadWriteTimeout = 6000;
-                        try { req.Proxy = null; } catch { }
-                        using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { }
-                        lock (gate) { frontChosen = f; }
-                        try { Core.Log("INFO", "工坊：Akamai 前置域名用 " + f); } catch { }
-                        return f;
-                    }
-                    catch (WebException wex)
-                    {
-                        if (wex.Response is HttpWebResponse)
-                        {
-                            lock (gate) { frontChosen = f; }
-                            try { Core.Log("INFO", "工坊：Akamai 前置域名用 " + f); } catch { }
-                            return f;
-                        }
-                    }
-                    catch { }
-                }
-                return FrontDomains[0];
-            }
+            // 12-07：不再在请求线程里挨个探测（4 个域名 × 6 秒最坏 24 秒，一次失败能把整页拖死）。
+            // 直接用健康表算出来的那个；真实数据由后台 ProbeFronts() 预热，失败会被 FrontResult 记冷却。
+            get { return FrontFor(null); }
         }
 
         internal static bool CanFrontHost(string host)
@@ -240,9 +427,30 @@ namespace Installer
             string h = host.ToLowerInvariant();
             // steamcommunity.com 也在 Akamai 边缘上：实测经前置域名 + Host 头能拿到工坊详情页 HTML（200 / 75KB），
             // 所以「配套 MOD」这种只能从网页里刮的信息，没有加速器也能取到。
+            // 12-07：把 steamstatic 与 akamaihd 一并纳入 —— 它们在 Valve 官方文档里本就是同一套 HTTP 体系，
+            // 漏掉 akamaihd 会让落在该域名上的图片被踢出整条阶梯，只能裸等超时。
             return h.EndsWith("steampowered.com", StringComparison.Ordinal)
                 || h.EndsWith("steamusercontent.com", StringComparison.Ordinal)
-                || h.EndsWith("steamcommunity.com", StringComparison.Ordinal);
+                || h.EndsWith("steamcommunity.com", StringComparison.Ordinal)
+                || h.EndsWith("steamstatic.com", StringComparison.Ordinal)
+                || h.EndsWith("akamaihd.net", StringComparison.Ordinal);
+        }
+
+        /// <summary>已经是 Akamai 边缘域名：再拿别的边缘域名当前置没有意义（Host 头会 404），应当直连 + 公共 DNS。</summary>
+        static bool IsAkamaiEdge(string host)
+        {
+            return !string.IsNullOrEmpty(host) && host.ToLowerInvariant().EndsWith("akamaihd.net", StringComparison.Ordinal);
+        }
+
+        /// <summary>把域名归成用途：图片 / 网页 / 接口。健康表按用途分开记，互不牵连。</summary>
+        static string KindOf(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return "cdn";
+            string h = host.ToLowerInvariant();
+            if (h.EndsWith("steamcommunity.com", StringComparison.Ordinal)) return "community";
+            if (h.EndsWith("steampowered.com", StringComparison.Ordinal)) return "api";
+            if (h.EndsWith("akamaihd.net", StringComparison.Ordinal) || h.EndsWith("steamstatic.com", StringComparison.Ordinal)) return "img";
+            return "cdn";
         }
 
         /// <summary>线路自检：走完整路由阶梯（含优选 IP / 系统代理 / Akamai 前置），404 也算链路通（CDN 根路径本就是 404）。</summary>
@@ -345,7 +553,7 @@ namespace Installer
         /// </summary>
         public static byte[] GetBytes(string url, string ua, int timeoutMs)
         {
-            Tune();
+            WsNet.Tune();
             string host = HostOf(url);
             // 离线冷却只管 steamcommunity.com 网页主站：API 与图片 CDN 绝不跟着陪葬
             if (IsOffline && IsCommunityHost(host)) return null;
@@ -471,15 +679,16 @@ namespace Installer
                 {
                     string host = HostOf(url);
                     if (host == null) return null;
-                    // API 与 CDN 的域名 SNI 在国内会被掐，走同集群未阻断的 Akamai 前置域名（SNI Fronting + 原 Host 头）
+                    // API 与 CDN 的域名 SNI 在国内会被掐，走同集群未阻断的 Akamai 前置域名（SNI Fronting + 原 Host 头）。
                     // 前置握手慢，工坊详情页是 75~130KB 的 HTML，实测要 7~10 秒传完：网页给 20 秒，接口给 8 秒。
-                    // （以前一律 6 秒，于是「主站」永远判不通，连带配套 MOD 识别也失效）
-                    if (CanFrontHost(host))
+                    // 12-07：兜底域名（*.akamaihd.net）本身就在边缘上，再前置只会 404 —— 这类直接公共 DNS + 直连。
+                    if (CanFrontHost(host) && !IsAkamaiEdge(host))
                     {
                         int fc = host.EndsWith("steamcommunity.com", StringComparison.OrdinalIgnoreCase)
                             ? Math.Max(cap, 20000)
                             : Math.Max(cap, 8000);
-                        return TryGetFronted(url, ua, fc, FrontDomain, null);
+                        string kind = KindOf(host);
+                        return TryGetFronted(url, ua, fc, FrontFor(kind), kind, null);
                     }
                     if (!ResolveByPublicDns(host)) return null;
                     return TryGet(url, ua, cap, IsPinHost(host), null);
@@ -726,6 +935,13 @@ namespace Installer
         /// <summary>Akamai 域名前置请求：连 frontHost 的 TLS（避开对原域名的 SNI 阻断），HTTP Host 头仍发原域名。</summary>
         internal static byte[] TryGetFronted(string url, string ua, int timeoutMs, string frontHost, IWebProxy proxy)
         {
+            return TryGetFronted(url, ua, timeoutMs, frontHost, null, proxy);
+        }
+
+        /// <summary>同上，多带一个用途标签；成功与失败都写进前置域名健康表，供 FrontFor 下次选人。</summary>
+        internal static byte[] TryGetFronted(string url, string ua, int timeoutMs, string frontHost, string kind, IWebProxy proxy)
+        {
+            Stopwatch sw = Stopwatch.StartNew();
             try
             {
                 Uri u = new Uri(url);
@@ -748,17 +964,23 @@ namespace Installer
                     int n;
                     while ((n = s.Read(buf, 0, buf.Length)) > 0) ms.Write(buf, 0, n);
                     byte[] data = ms.ToArray();
-                    if (data.Length == 0) return null;
+                    sw.Stop();
+                    if (data.Length == 0)
+                    {
+                        FrontResult(frontHost, kind, false, (int)sw.ElapsedMilliseconds, "空响应");
+                        return null;
+                    }
                     lock (gate) { lastWhy = null; }
+                    FrontResult(frontHost, kind, true, (int)sw.ElapsedMilliseconds, null);
                     return data;
                 }
             }
             catch (Exception ex)
             {
+                sw.Stop();
                 NoteFail(ex);
-                // 前置域名这次不通：把选中的那个作废，下次重新探一轮（否则会一直抱着一个坏域名）
-                if (!string.IsNullOrEmpty(frontHost))
-                    lock (gate) { if (string.Equals(frontChosen, frontHost, StringComparison.OrdinalIgnoreCase)) frontChosen = null; }
+                // 12-07：不再在这里清 frontChosen 触发同步重探（一次能把请求线程卡到 24 秒），只记健康表。
+                FrontResult(frontHost, kind, false, (int)sw.ElapsedMilliseconds, ex.Message);
                 return null;
             }
         }
@@ -851,17 +1073,26 @@ namespace Installer
             if (CanFrontHost(host))
             {
                 // 前置域名只探前三个 + 对应 HTTP 80：太多条会把启动时间拖长（并行跑，总时长≈最慢那条）
-                int n = Math.Min(FrontDomains.Length, 3);
+                string[] fdOrder = WsNet.RankDl(FrontDomains);
+                int n = Math.Min(fdOrder.Length, 3);
                 for (int i = 0; i < n; i++)
-                    cands.Add(new DlRoute { Front = FrontDomains[i], Name = "前置 " + FrontDomains[i] });
+                    cands.Add(new DlRoute { Front = fdOrder[i], Name = "前置 " + fdOrder[i] });
                 for (int i = 0; i < n; i++)
-                    cands.Add(new DlRoute { Front = FrontDomains[i], UseHttp = true, Name = "前置80 " + FrontDomains[i] });
+                    cands.Add(new DlRoute { Front = fdOrder[i], UseHttp = true, Name = "前置80 " + fdOrder[i] });
             }
             const long probeLen = 32 * 1024;
             System.Threading.Tasks.Parallel.For(0, cands.Count, delegate(int i)
             {
                 cands[i].Speed = ProbeSpeed(url, ua, host, cands[i], probeLen);
             });
+            // 12-07：这次量的结果回写下载记分表，下次赛马和分片就按它排候选
+            for (int i = 0; i < cands.Count; i++)
+            {
+                DlRoute rc = cands[i];
+                if (rc.Front == null || rc.UseHttp) continue;
+                WsNet.NoteDl(rc.Front, rc.Speed > 0, rc.Speed > 0 ? 32768L * 1000L / rc.Speed : 0);
+            }
+
             cands.RemoveAll(delegate(DlRoute c) { return c.Speed <= 0; });
             cands.Sort(delegate(DlRoute a, DlRoute b) { return b.Speed.CompareTo(a.Speed); });
             if (cands.Count == 0) return null;
@@ -909,14 +1140,14 @@ namespace Installer
         {
             List<DlRoute> rs = null;
             lock (gate) { List<DlRoute> hit; if (raceCache.TryGetValue(host ?? "", out hit)) rs = hit; }
-            if (rs == null || rs.Count == 0) return UgcMirrors;
+            if (rs == null || rs.Count == 0) return WsNet.RankDl(UgcMirrors);
             List<string> fronts = new List<string>();
             foreach (DlRoute r in rs)
             {
                 if (r.Front == null || r.UseHttp) continue;
                 if (fronts.IndexOf(r.Front) < 0) fronts.Add(r.Front);
             }
-            return fronts.Count > 0 ? fronts.ToArray() : UgcMirrors;
+            return fronts.Count > 0 ? fronts.ToArray() : WsNet.RankDl(UgcMirrors);
         }
 
         /// <summary>大文件下载：大于 2MB 的文件默认走 8 路跨节点并发分段下载（速度翻 6~8 倍且自动绕开 SNI 阻断）；小文件或断点续传走单连接阶梯。</summary>
@@ -928,7 +1159,7 @@ namespace Installer
         /// <summary>可中断版：ctl 非空时，界面点「暂停 / 取消」会从读循环里抛 DlAbort 退出，已下字节留在磁盘上。</summary>
         public static long DownloadTo(string url, string ua, int timeoutMs, string partPath, long totalHint, Action<long, long> progress, DlCtl ctl)
         {
-            Tune();
+            WsNet.Tune();
             // 系统默认每站点 2 条连接：调到 40，否则上面 24 条并发会被这里悄悄排队（实测 32 条反而更慢就是这个原因）
             try { if (ServicePointManager.DefaultConnectionLimit < 40) ServicePointManager.DefaultConnectionLimit = 40; } catch { }
             if (ctl != null) ctl.Tick();
@@ -3198,7 +3429,7 @@ namespace Installer
                     byte[] shot = null;
                     if (!string.IsNullOrEmpty(it.Preview))
                     {
-                        try { shot = WsNet.GetBytes(it.Preview, Ua, 15000); } catch { }
+                        try { shot = WsNet.GetImage(FixImageUrl(it.Preview), Ua); } catch { }
                     }
                     int packed = VpkPack.PackDir(src, vpk, shot);
                     if (packed == 0) return "这个包是散文件（模型/材质/语音），但没有能打进 vpk 的游戏资源";
@@ -4247,10 +4478,11 @@ namespace Installer
             added = 0;
             try
             {
-                string dir = Catalog.SubscribedDir(it == null ? null : it.Id);
-                if (dir == null) return null;
-                string[] vpks = Directory.GetFiles(dir, "*.vpk", SearchOption.TopDirectoryOnly);
-                if (vpks.Length == 0) return null;
+                // 订阅可能在 addons\workshop\<id>.vpk（L4D2 实际位置），也可能在
+                // 也兼容 <id>\ 子目录的写法；统一由 SubscribedVpks 找齐。
+                List<string> got = Catalog.SubscribedVpks(it == null ? null : it.Id);
+                if (got.Count == 0) return null;
+                string[] vpks = got.ToArray();
                 int skipped;
                 List<string> errs;
                 string msg = Catalog.ImportTo(vpks, addons, out added, out skipped, out errs);
@@ -4322,10 +4554,12 @@ namespace Installer
         internal static string FixImageUrl(string url)
         {
             if (string.IsNullOrEmpty(url)) return url;
+            // 12-07 修（新电脑工坊页一张图都出不来）：以前把域名改成 *.akamaihd.net，
+            // 而 CanFrontHost 只认 steampowered / steamusercontent / steamcommunity 三种后缀，
+            // akamaihd 不在其中 —— 等于把图从「能走绕墙阶梯」挪到「只能直连」，每张图白等 10 秒超时。
+            // 现在只做同源归一：images.* → cdn.*（同路径同参数），其余交给 WsNet.GetBytes 的阶梯。
             if (url.IndexOf("images.steamusercontent.com", StringComparison.OrdinalIgnoreCase) >= 0)
-                url = url.Replace("images.steamusercontent.com", "steamuserimages-a.akamaihd.net");
-            else if (url.IndexOf("cdn.steamusercontent.com", StringComparison.OrdinalIgnoreCase) >= 0)
-                url = url.Replace("cdn.steamusercontent.com", "steamuserimages-a.akamaihd.net");
+                url = url.Replace("images.steamusercontent.com", "cdn.steamusercontent.com");
             return url;
         }
 
@@ -4361,7 +4595,7 @@ namespace Installer
                 // 以前 15 次下载只有 1 次存到封面，就是因为这里硬走网络、失败还静默 return。
                 byte[] b = WsThumb.RawOf(it.Id);
                 if (b == null && !string.IsNullOrEmpty(it.Preview))
-                    b = WsNet.GetBytes(FixImageUrl(it.Preview), Ua, 15000);
+                    b = WsNet.GetImage(FixImageUrl(it.Preview), Ua);
                 if (b == null || b.Length < 64)
                 {
                     Core.Log("WARN", "工坊：封面没拿到（" + it.Id + "）"
@@ -4464,7 +4698,7 @@ namespace Installer
                     byte[] b = WsThumb.RawOf(m.WorkshopId);
                     string url;
                     if (b == null && prev.TryGetValue(m.WorkshopId, out url))
-                        try { b = WsNet.GetBytes(FixImageUrl(url), Ua, 15000); } catch { }
+                        try { b = WsNet.GetImage(FixImageUrl(url), Ua); } catch { }
                     if (b == null || b.Length < 64) { failed++; continue; }
                     WsThumb.PutRaw(m.WorkshopId, b);
                     bool done = VpkPack.InjectImage(m.FullPath, b) || WriteSidecar(m.FullPath, b);
@@ -4899,6 +5133,160 @@ namespace Installer
                 Core.Log("FAIL", "WS 文件名「" + t + "」得到「" + got + "」，应为「" + want + "」");
             }
             else Core.Log("INFO", "WS 文件名 = " + got);
+        }
+
+        /// </summary>
+        /// <summary>线路矩阵的一格：某一类地址走某条线路的表现。</summary>
+        internal sealed class NetCell
+        {
+            public string Kind;
+            public string Route;      // direct / front <域名>
+            public bool Ok;
+            public int Ms;
+        }
+
+        /// <summary>
+        /// 跑一遍线路矩阵：三类真实地址 ×（直连 + 每个前置域名），逐格给结果，顺带回写健康表。
+        /// 之所以要矩阵而不是「三根线通不通」：真正拖慢的是「通但选了最慢的那个域名」，单条探测看不出来。
+        /// </summary>
+        internal static List<NetCell> MatrixRows()
+        {
+            string[] kinds = new string[] { "community", "api", "cdn" };
+            string[] urls = new string[]
+            {
+                "https://steamcommunity.com/workshop/browse/?appid=550",
+                "https://api.steampowered.com/ISteamWebAPIUtil/GetServerInfo/v1/",
+                "https://cdn.steamusercontent.com/"
+            };
+            WsNet.Tune();
+            List<NetCell> rows = new List<NetCell>();
+            for (int k = 0; k < kinds.Length; k++)
+            {
+                int ms;
+                bool ok = MatrixProbe(urls[k], null, 6000, out ms);
+                rows.Add(new NetCell { Kind = kinds[k], Route = "direct", Ok = ok, Ms = ms });
+                foreach (string fd in WsNet.FrontList)
+                {
+                    ok = MatrixProbe(urls[k], fd, 8000, out ms);
+                    WsNet.FrontResult(fd, kinds[k], ok, ms, ok ? null : "matrix");
+                    rows.Add(new NetCell { Kind = kinds[k], Route = "front " + fd, Ok = ok, Ms = ms });
+                }
+            }
+            return rows;
+        }
+
+        /// <summary>把矩阵排成一张能直接读、能复制给别人的表（设置页和日志共用同一份）。</summary>
+        internal static string MatrixText()
+        {
+            return MatrixText(MatrixRows());
+        }
+
+        /// <summary>同一张表，但用已经量好的结果（自检里避免再探一遍，两分钟的事）。</summary>
+        internal static string MatrixText(List<NetCell> rows)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("线路实测  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + "\r\n");
+            sb.Append("每格都是真发一次请求：有 HTTP 应答（含 404）算通路，只有超时和 TLS 失败才算不通。\r\n\r\n");
+            string[] kinds = new string[] { "community", "api", "cdn" };
+            string[] titles = new string[] { "工坊网页  steamcommunity.com", "工坊接口  api.steampowered.com", "素材内容  cdn.steamusercontent.com" };
+            int dead = 0;
+            for (int k = 0; k < kinds.Length; k++)
+            {
+                sb.Append(titles[k] + "\r\n");
+                sb.Append("  " + "route".PadRight(38) + "result\r\n");
+                int okN = 0, allN = 0; string best = null; int bestMs = int.MaxValue;
+                for (int r = 0; r < rows.Count; r++)
+                {
+                    NetCell c = rows[r];
+                    if (c.Kind != kinds[k]) continue;
+                    allN++;
+                    if (c.Ok)
+                    {
+                        okN++;
+                        if (c.Ms < bestMs) { bestMs = c.Ms; best = c.Route; }
+                    }
+                    sb.Append("  " + c.Route.PadRight(38) + (c.Ok ? "通   " : "不通 ") + c.Ms + "ms\r\n");
+                }
+                if (okN == 0)
+                {
+                    dead++;
+                    sb.Append("  -> 这一类全部不通\r\n\r\n");
+                }
+                else
+                {
+                    sb.Append("  -> 可用 " + okN + "/" + allN + " 条，最快 " + best + "（" + bestMs + "ms）\r\n\r\n");
+                }
+            }
+            sb.Append("系统代理：" + WsNet.SystemProxyDesc() + "\r\n");
+            sb.Append("Steam API key：" + (((Core.Cfg.WsApiKey ?? "").Trim().Length > 0) ? "已填" : "未填") + "\r\n");
+            if (dead > 0)
+                sb.Append("\r\n有 " + dead + " 类线路全部不通。先查两件事：hosts 里有没有把 steam 域名指到 127.0.0.1；DNS 是不是被污染（换 223.5.5.5 再测）。\r\n");
+            return sb.ToString();
+        }
+
+        /// <summary>矩阵自检（--netmatrix）：跑一遍、写日志、回写健康表，返回全不通的类别数。</summary>
+        internal static int NetMatrixTest()
+        {
+            List<NetCell> rows = MatrixRows();
+            string[] kinds = new string[] { "community", "api", "cdn" };
+            int bad = 0;
+            for (int k = 0; k < kinds.Length; k++)
+            {
+                int alive = 0;
+                for (int r = 0; r < rows.Count; r++)
+                {
+                    NetCell c = rows[r];
+                    if (c.Kind != kinds[k]) continue;
+                    Core.Log("INFO", "NETMATRIX " + c.Kind + " | " + c.Route + " " + (c.Ok ? "OK " + c.Ms + "ms" : "FAIL " + c.Ms + "ms"));
+                    if (c.Ok) alive++;
+                }
+                if (alive == 0)
+                {
+                    bad++;
+                    Core.Log("FAIL", "NETMATRIX " + kinds[k] + " 这一类的所有线路全不通");
+                }
+                else Core.Log("INFO", "NETMATRIX " + kinds[k] + " 可用线路 " + alive + " 条，健康表首选 " + WsNet.FrontFor(kinds[k]));
+            }
+            Core.Log("INFO", "NETMATRIX 表\r\n" + MatrixText(rows));
+            return bad;
+        }
+
+        /// <summary>单格探测：有 HTTP 响应（含 404）即算链路通，超时与 TLS 失败才算不通。</summary>
+        static bool MatrixProbe(string url, string front, int timeoutMs, out int ms)
+        {
+            Stopwatch sw = Stopwatch.StartNew();
+            ms = 0;
+            try
+            {
+                Uri u = new Uri(url);
+                string target = url;
+                if (front != null)
+                {
+                    UriBuilder ub = new UriBuilder(u);
+                    ub.Host = front;
+                    target = ub.Uri.AbsoluteUri;
+                }
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(target);
+                if (front != null) req.Host = u.Host;
+                req.Method = "GET";
+                req.UserAgent = Ua;
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                try { req.Proxy = null; } catch { }
+                using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { }
+                sw.Stop(); ms = (int)sw.ElapsedMilliseconds;
+                return true;
+            }
+            catch (WebException wex)
+            {
+                sw.Stop(); ms = (int)sw.ElapsedMilliseconds;
+                return wex.Response is HttpWebResponse;
+            }
+            catch
+            {
+                sw.Stop(); ms = (int)sw.ElapsedMilliseconds;
+                return false;
+            }
         }
 
         /// <summary>

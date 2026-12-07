@@ -50,9 +50,16 @@ namespace Installer
 
         static string PosKey(string cat, string sub) { return (cat ?? "") + "\u0001" + (sub ?? ""); }
 
+        /// <summary>12-07 起写在配置目录：桌面只留一个 exe，换电脑也不会把分类落下。</summary>
         public static string FileOf()
         {
-            return string.IsNullOrEmpty(Core.PkgDir) ? "" : Path.Combine(Core.PkgDir, "方案树分类.ini");
+            return string.IsNullOrEmpty(Core.CfgDir) ? "" : Path.Combine(Core.CfgDir, "方案树分类.ini");
+        }
+
+        /// <summary>旧位置（0.6.92 及以前）：exe 旁边。只用来搬一次家，搬完不再读写它。</summary>
+        private static string FileOfLegacy
+        {
+            get { return string.IsNullOrEmpty(Core.PkgDir) ? "" : Path.Combine(Core.PkgDir, "方案树分类.ini"); }
         }
 
         public static void Ensure() { if (!loaded) Load(); }
@@ -78,6 +85,17 @@ namespace Installer
             try
             {
                 string f = FileOf();
+                if (f.Length > 0 && !File.Exists(f))
+                {
+                    // 老版本把分类存在 exe 旁边：第一次跑到这里搬进配置目录，搬完把旧的删掉。
+                    string old = FileOfLegacy;
+                    if (old.Length > 0 && !string.Equals(old, f, StringComparison.OrdinalIgnoreCase) && File.Exists(old))
+                    {
+                        // 搬完就删旧文件：用户要的是「桌面只剩一个 exe」。Move 同盘原子，跨盘是复制+删。
+                        try { File.Move(old, f); Core.Log("OK", "方案树分类.ini：已搬到配置目录（旧文件已删）"); }
+                        catch { }
+                    }
+                }
                 if (File.Exists(f))
                     foreach (string raw in File.ReadAllLines(f, Encoding.UTF8))
                     {

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -61,6 +61,8 @@ namespace Installer
 
         public SettingsForm(MainForm owner)
         {
+            long tOpen = Environment.TickCount;
+            SuspendLayout();
             this.owner = owner;
 
             Text = Lang.S("设置 · L4D2 MOD 管理工具");
@@ -173,8 +175,17 @@ namespace Installer
             syncing = false;
             UpdateGameState();
 
+            ResumeLayout(false);
+            PerformLayout();
+            Core.Log("INFO", "设置窗口构建完成 " + (Environment.TickCount - tOpen) + " ms");
             Load += delegate { Theme.ApplyChrome(this); };
-            Shown += delegate { Theme.ApplyChrome(this); Theme.DeepNative(this); };
+            Shown += delegate
+            {
+                long tShow = Environment.TickCount;
+                Theme.ApplyChrome(this);
+                Theme.DeepNative(this);
+                Core.Log("INFO", "设置窗口显示(深绘)完成 " + (Environment.TickCount - tShow) + " ms；距点击 " + (Environment.TickCount - tOpen) + " ms");
+            };
         }
 
         /// <summary>自检用：翻到第 i 页（走和鼠标点一样的事件路径），好逐页截图。
@@ -396,7 +407,7 @@ namespace Installer
         /// </summary>
         private void BuildGameDir()
         {
-            Card s = AddGroup(0, 148);
+            Card s = AddGroup(0, 186);
 
             RowTitle(s, Lang.S("游戏根目录"), 16, 8, 200);
 
@@ -433,6 +444,10 @@ namespace Installer
             chkAutoSync.Checked = Core.Cfg.AutoSync;
             chkAutoSync.CheckedChanged += delegate { Core.Cfg.AutoSync = chkAutoSync.Checked; Core.SaveConfig(); };
             s.Controls.Add(chkAutoSync);
+
+            // 从「诊断」页挪过来：导入是往里放东西，不是诊断。
+            btnImport = SoftButton(s, Lang.S("导入压缩包…"), 16, 148, 128, 28);
+            btnImport.Click += delegate { ImportFromDialog(); };
         }
 
         /// <summary>
@@ -441,7 +456,7 @@ namespace Installer
         /// </summary>
         private void BuildWorkshop()
         {
-            Card s = AddGroup(180, 176);
+            Card s = AddGroup(196, 176);
 
             // 左：Steam 工坊 + key
             RowTitle(s, Lang.S("Steam 创意工坊"), 16, 8, 250);
@@ -524,7 +539,7 @@ namespace Installer
 
         private void BuildDiagnostics()
         {
-            Card s = AddGroup(0, 190);
+            Card s = AddGroup(0, 162);
 
             lblCfg = new Label();
             lblCfg.SetBounds(16, 8, 548, 16);
@@ -555,29 +570,22 @@ namespace Installer
             // 这一栏在本地版里没有意义，整块去掉。
             s.Separate(48);
 
-            FlatButton openCfg = SoftButton(s, Lang.S("打开配置文件夹"), 16, 78, 124, 28);
+            // 12-07 精简：原来 8 个按钮挤三行。配置和记录现在是同一个目录 → 合一个入口；
+            // 导入压缩包属于「目录与来源」页；「恢复默认位置」在记录目录禁止指盘根之后已无意义。
+            FlatButton openCfg = SoftButton(s, Lang.S("打开配置目录"), 16, 78, 124, 28);
             openCfg.Click += delegate { OpenConfigFolder(); };
 
-            FlatButton openLog = SoftButton(s, Lang.S("打开记录目录"), 148, 78, 100, 28);
-            openLog.Click += delegate { OpenFolder(Core.LogDir); };
-
-            FlatButton env = SoftButton(s, Lang.S("环境自检"), 256, 78, 88, 28);
+            FlatButton env = SoftButton(s, Lang.S("系统自检"), 148, 78, 88, 28);
             env.Click += delegate { if (owner != null) owner.ShowEnv(); };
 
-            btnImport = SoftButton(s, Lang.S("导入压缩包…"), 16, 114, 128, 28);
-            btnImport.Click += delegate { ImportFromDialog(); };
-
-            FlatButton lines = SoftButton(s, Lang.S("测工坊线路"), 152, 114, 108, 28);
+            FlatButton lines = SoftButton(s, Lang.S("测试工坊连接"), 16, 114, 124, 28);
             lines.Click += delegate { TestLines(); };
 
-            FlatButton covers = SoftButton(s, Lang.S("补封面"), 268, 114, 88, 28);
+            FlatButton covers = SoftButton(s, Lang.S("重新抓封面"), 148, 114, 96, 28);
             covers.Click += delegate { BackfillCovers(); };
 
-            FlatButton pick = SoftButton(s, Lang.S("换记录目录…"), 16, 150, 112, 28);
+            FlatButton pick = SoftButton(s, Lang.S("改缓存位置…"), 252, 114, 112, 28);
             pick.Click += delegate { ChangeDataDir(); };
-
-            FlatButton restore = SoftButton(s, Lang.S("恢复默认位置"), 136, 150, 112, 28);
-            restore.Click += delegate { ApplyDataDir(Core.DefaultDataDir); };
 
             RefreshDataLine();
         }
@@ -587,19 +595,57 @@ namespace Installer
         {
             if (lblLog == null) return;
             lblLog.Text = Lang.F("记录与缓存：{0}", Core.LogDir);
-            long bytes = 0;
-            int n = 0;
-            try
+            if (lblLogUse == null) return;
+
+            // 以前这里在 UI 线程上用 Directory.GetFiles(..., AllDirectories) 把整棵目录树数一遍。
+            // 记录目录一旦被指到盘根（这台机器就是 S:\，一块 3.4 TB、147 万个文件的游戏盘），
+            // 每点一次「设置」都得先数完这 147 万个文件，窗口才肯出来 —— 所以必然卡，卡多久取决于硬盘。
+            // 现在：只数本程序自己写在这一层的东西，而且丢到后台线程数；窗口先出来，数字随后填。
+            string dir = Core.LogDir;
+            lblLogUse.Text = Lang.S("正在数…");
+            System.Threading.Thread t = new System.Threading.Thread(delegate()
             {
-                foreach (string f in Directory.GetFiles(Core.LogDir, "*", SearchOption.AllDirectories))
+                long bytes = 0;
+                int n = 0;
+                bool capped = false;
+                try
                 {
-                    try { bytes += new FileInfo(f).Length; n++; }
-                    catch { }
+                    foreach (string f in Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        string low = Path.GetFileName(f).ToLowerInvariant();
+                        bool mine = low.StartsWith("log-") || low.StartsWith("guide-")
+                                    || low.StartsWith("selftest") || low.EndsWith(".part")
+                                    || string.Equals(low, "guide-seen.txt", StringComparison.Ordinal);
+                        if (!mine) continue;
+                        try { bytes += new FileInfo(f).Length; n++; } catch { }
+                        if (n >= 50000) { capped = true; break; }
+                    }
+                    string thumbs = Path.Combine(dir, "thumbs");
+                    if (!capped && Directory.Exists(thumbs))
+                    {
+                        foreach (string f in Directory.EnumerateFiles(thumbs, "*", SearchOption.TopDirectoryOnly))
+                        {
+                            try { bytes += new FileInfo(f).Length; n++; } catch { }
+                            if (n >= 50000) { capped = true; break; }
+                        }
+                    }
                 }
-            }
-            catch { }
-            if (lblLogUse != null)
-                lblLogUse.Text = Lang.F("{0} 个文件 / {1}　·　7 天前的日志和自检截图会自动清掉", n, Core.Human(bytes));
+                catch { }
+                string txt = capped
+                    ? Lang.F("5 万个以上 / {0} 以上　·　7 天前的日志和自检截图会自动清掉", Core.Human(bytes))
+                    : Lang.F("{0} 个文件 / {1}　·　7 天前的日志和自检截图会自动清掉", n, Core.Human(bytes));
+                try
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (lblLogUse != null && !lblLogUse.IsDisposed) lblLogUse.Text = txt;
+                    });
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         private void ChangeDataDir()
@@ -635,12 +681,12 @@ namespace Installer
                 MessageBox.Show(this, msg, Lang.S("换记录目录"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            string q = Lang.F("记录与缓存现在在：\r\n{0}\r\n\r\n复制了 {1}。旧位置这份还留着：\r\n{2}\r\n\r\n现在把旧的删掉？", Core.LogDir, copied, old);
+            string q = Lang.F("记录与缓存现在在：\r\n{0}\r\n\r\n搬过去 {1}。旧位置这份还留着：\r\n{2}\r\n\r\n现在把旧位置里「程序自己的文件」清掉？\r\n（只清日志、截图、缩略图缓存；那个目录里别的文件一个都不动）", Core.LogDir, copied, old);
             if (MessageBox.Show(this, q, Lang.S("换记录目录"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             try
             {
-                Directory.Delete(old, true);
-                Core.Log("INFO", "旧记录目录已删除: " + old);
+                int gone = Core.DeleteOwnData(old);
+                Core.Log("INFO", "旧记录目录里的程序文件已清掉 " + gone + " 项（别人的文件没动）: " + old);
             }
             catch (Exception ex)
             {
@@ -669,8 +715,8 @@ namespace Installer
         }
 
         /// <summary>
-        /// 工坊线路自检：三根线各通不通、系统代理在不在。给用户一个「现在该用哪条路」的凭据，
-        /// 不用点分类位置干等十几秒去猜。
+        /// 工坊线路实测：三类真实地址 ×（直连 + 每个前置域名）逐格测一遍，给出一张表。
+        /// 以前只测「三根线通不通」——可最拖时间的是「通、但选中了最慢的域名」，单条探测根本看不出来。
         /// </summary>
         private void TestLines()
         {
@@ -678,24 +724,51 @@ namespace Installer
             lblCfg.ForeColor = Theme.Ink2;
             System.Threading.Thread t = new System.Threading.Thread(delegate()
             {
-                string api = WsNet.ProbeLine("https://api.steampowered.com/");
-                string cdn = WsNet.ProbeLine("https://cdn.steamusercontent.com/");
-                string web = WsNet.ProbeLine("https://steamcommunity.com/");
-                string px = WsNet.SystemProxyDesc();
-                string key = ((Core.Cfg.WsApiKey ?? "").Trim().Length > 0) ? "已填" : "未填";
-                string msg = "api.steampowered.com：" + api + "\r\n"
-                    + "cdn.steamusercontent.com：" + cdn + "\r\n"
-                    + "steamcommunity.com：" + web + "\r\n\r\n"
-                    + "系统代理：" + px + "\r\n"
-                    + "Steam API key：" + key;
+                string body;
+                try { body = Workshop.MatrixText(); }
+                catch (Exception ex) { body = Lang.F("探测失败：{0}", ex.Message); }
                 BeginInvoke((MethodInvoker)delegate()
                 {
                     lblCfg.Text = Lang.F("配置：{0}", Core.CfgPath);
-                    MessageBox.Show(this, msg, Lang.S("工坊线路自检"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    ShowTextWindow(Lang.S("工坊线路实测"), body);
                 });
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        /// <summary>等宽字体显示一段可复制的长文本。矩阵按列对齐，比例字体看着会散，所以固定 Consolas。</summary>
+        private void ShowTextWindow(string title, string body)
+        {
+            using (Form win = new Form())
+            {
+                win.Text = title;
+                win.StartPosition = FormStartPosition.CenterParent;
+                win.MinimumSize = new Size(560, 360);
+                win.Size = new Size(840, 620);
+                win.ShowInTaskbar = false;
+
+                Button copy = new Button();
+                copy.Text = Lang.S("复制");
+                copy.Dock = DockStyle.Bottom;
+                copy.Height = 34;
+                copy.Click += delegate
+                {
+                    try { Clipboard.SetText(body); } catch { }
+                };
+                win.Controls.Add(copy);
+
+                TextBox view = new TextBox();
+                view.Multiline = true;
+                view.ReadOnly = true;
+                view.WordWrap = false;
+                view.ScrollBars = ScrollBars.Both;
+                view.Font = Theme.Mono;
+                view.Dock = DockStyle.Fill;
+                view.Text = body.Replace("\r\n", "\n").Replace("\n", "\r\n");
+                win.Controls.Add(view);
+                win.ShowDialog(this);
+            }
         }
 
         /// <summary>把 vpk / 压缩包里的 vpk 搬进 addons，然后重扫一遍让树认出来。</summary>
@@ -896,7 +969,10 @@ namespace Installer
             if (picAuthor == null || bytes == null) return;
             try
             {
-                Image img = Image.FromStream(new MemoryStream(bytes));
+                Image img;
+                using (MemoryStream ms = new MemoryStream(bytes))
+                using (Image src = Image.FromStream(ms))
+                    img = WsThumb.Flatten(src, src.Width, src.Height);   // 单帧副本：流关掉、图后续重绘都不受影响
                 picAuthor.Image = img;
                 picAuthor.Region = new Region(Theme.Round(new Rectangle(0, 0, picAuthor.Width, picAuthor.Height), Dpi.S(10)));
             }
@@ -1055,7 +1131,7 @@ namespace Installer
                 if (File.Exists(Core.CfgPath))
                     Process.Start("explorer.exe", "/select,\"" + Core.CfgPath + "\"");
                 else
-                    OpenFolder(Core.PkgDir);
+                    OpenFolder(Core.CfgDir);
             }
             catch (Exception ex)
             {
@@ -1097,7 +1173,7 @@ namespace Installer
         /// </summary>
         private void BuildUpdate()
         {
-            Card s = AddGroup(200, 104);
+            Card s = AddGroup(172, 104);
 
             lblUpd = new Label();
             lblUpd.SetBounds(16, 8, 548, 16);
@@ -1586,6 +1662,7 @@ namespace Installer
             };
             Load += delegate { Theme.ApplyChrome(this); };
             Shown += delegate { Theme.ApplyChrome(this); Theme.DeepNative(this); };
+
 
             ShowStep(0);
         }

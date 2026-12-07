@@ -2669,7 +2669,8 @@ namespace Installer
                               + string.Join("、", noUrlArr)
                             : "");
                     RefreshDepRows();
-                    try { if (owner != null) owner.RefreshAfterImport(gotArr); } catch { }
+                    // 12-07：重扫挂主窗口 —— 以前挂在画廊的 Ui 上，下完就关窗的话树不会刷
+                    if (owner != null) owner.SafeBeginInvoke(delegate() { owner.RefreshAfterImport(gotArr); });
                 });
             });
             t.IsBackground = true;
@@ -2751,7 +2752,7 @@ namespace Installer
                     BeginInvoke((MethodInvoker)delegate()
                     {
                         lblState.Text = msg;
-                        if (added > 0 && owner != null) owner.RescanMods();
+                        if (added > 0 && owner != null) owner.SafeBeginInvoke(delegate() { owner.RescanMods(); });
                     });
                 });
                 t0.IsBackground = true;
@@ -2806,15 +2807,26 @@ namespace Installer
                 {
                     Workshop.Download(it, dest, delegate(long got, long total)
                     {
-                        int pct = total > 0 ? (int)Math.Min(100, got * 100 / total) : 0;
+                        // 12-07：写记录必须在后台线程直接做。以前这句被包在 Ui(...) 里 ——
+                        // 用户点完下载就关掉详情页，Ui() 见窗口已销毁便直接 return，
+                        // 记录里的 Got 从此不再更新：「我的下载」里进度条一动不动，可字节还在进来。
+                        // （收尾那句 Finish 早在 12-04 就挪出来了；漏的是中途这条。）
+                        WorkshopDownloads.Progress(it.Id, got, total);       // 记录永远按 id 记，谁下的记谁
                         Ui(delegate()
                         {
-                            WorkshopDownloads.Progress(it.Id, got, total);       // 记录永远按 id 记，谁下的记谁
                             // 进度条和状态文字只属于「当前正在看的这一条」：
                             // 后台还挂着别的下载时，它们的回调不许动这条的进度条（用户 2026-11-22 反馈：点了 b，进度显示的是 a 的）
                             if (detailItem == null || !string.Equals(detailItem.Id, it.Id, StringComparison.Ordinal)) return;
-                            lblState.Text = "正在下载 " + pct + "%  ·  " + Core.Human(got) + " / " + Core.Human(total);
-                            try { if (pct >= 0 && pct <= 100) barLoad.Value = pct; } catch { }
+                            if (total > 0)
+                            {
+                                int pct = (int)Math.Min(100, got * 100 / total);
+                                lblState.Text = "正在下载 " + pct + "%  ·  " + Core.Human(got) + " / " + Core.Human(total);
+                                try { barLoad.Value = pct; } catch { }
+                            }
+                            else
+                            {
+                                lblState.Text = "正在下载  ·  " + Core.Human(got) + "（总大小未知）";
+                            }
                         });
                     }, out saved, out note, WorkshopDownloads.Ctl(it.Id));
                     // 容器不是 vpk 时 Download 会改扩展名，以实际落盘路径为准
@@ -2932,7 +2944,7 @@ namespace Installer
                     btnGet.Enabled = true;
                     barLoad.Visible = false;
                     lblState.Text = msg;
-                    if (added > 0 && owner != null) owner.RescanMods();
+                    if (added > 0 && owner != null) owner.SafeBeginInvoke(delegate() { owner.RescanMods(); });
                 });
             });
             t.IsBackground = true;

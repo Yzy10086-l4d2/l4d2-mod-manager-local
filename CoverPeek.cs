@@ -45,7 +45,7 @@ namespace Installer
                     // 从文件流读一份自己的副本：缓存文件随时可能被清理，别把句柄留在磁盘上
                     byte[] raw = System.IO.File.ReadAllBytes(imgPath);
                     using (System.IO.MemoryStream ms = new System.IO.MemoryStream(raw))
-                        loaded = Image.FromStream(ms);
+                        using (Image im0 = Image.FromStream(ms)) loaded = WsThumb.Flatten(im0, im0.Width, im0.Height);   // 抄一份单帧，流关掉也能画
                 }
             }
             catch { loaded = null; }

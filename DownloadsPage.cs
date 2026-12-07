@@ -40,6 +40,13 @@ namespace Installer
         private readonly List<int> hOf = new List<int>();
         private readonly List<int> yOf = new List<int>();
         private readonly Dictionary<string, Image> covers = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+        // 12-08：以前这个字典只增不删，而且存的是原尺寸副本 —— 一张 4K 封面就是 30 MB 常驻，
+        // 翻几十个 MOD 内存就上去了，关掉下载页也不还。现在统一压到显示够用的尺寸再缓存，
+        // 并且只留最近 CoverMax 张，超出按「最久没用」丢引用。
+        private readonly List<string> coverOrder = new List<string>();   // LRU 顺序，末尾最新
+        private const int CoverMax = 60;
+        private const int CoverW = 480;
+        private const int CoverH = 270;
         private int selIndex = -1;
         private readonly List<WsState.Info> rowState = new List<WsState.Info>();  // 每行状态：BuildRows 算一次，绘制只读，滚动时不再碰磁盘
         private volatile bool dirty;                   // 有新的下载记录变动待刷新
@@ -108,9 +115,16 @@ namespace Installer
             {
                 if (IsDisposed) return;
                 SweepGhosts();                       // 先收「线程早没了、状态还写着下载中」的幽灵记录
-                if (!dirty) return;
-                dirty = false;
-                try { RefreshPage(); } catch { }
+                if (dirty)
+                {
+                    dirty = false;
+                    try { RefreshPage(); } catch { }
+                    return;
+                }
+                // 没有结构化变动、但还在下：只把数字和条子往前推，不重建列表。
+                // 2026-12-07：原来只靠「变动事件置脏」，事件链漏一次（后台线程卡顿、订阅掉了）
+                // 界面就一直停在上一帧 —— 用户看到的就是「进度条卡住」。这里改成直接读内存里的实时值。
+                try { if (WorkshopDownloads.RunningCount > 0) RefreshLiveOnly(); } catch { }
             };
             drip.Start();
             Disposed += delegate { drip.Stop(); drip.Dispose(); };
@@ -678,12 +692,25 @@ namespace Installer
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 if (d.Running || d.Paused)
                 {
-                    int pct = d.Size > 0 ? (int)Math.Min(100, d.Got * 100 / d.Size) : 0;
                     int bw = Math.Max(S(60), avail - S(50));
                     Rectangle br = new Rectangle(cx, y + rh - S(17), bw, S(6));
                     using (SolidBrush pb = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(pb, br);
-                    using (SolidBrush fb = new SolidBrush(d.Paused ? Theme.Warn : Theme.Info)) g.FillRectangle(fb, br.X, br.Y, Math.Max(S(2), br.Width * pct / 100), br.Height);
-                    TextRenderer.DrawText(g, pct + "%", Theme.UISmall, new Rectangle(cx + bw + S(6), y + rh - S(21), S(38), S(14)), Theme.Ink3,
+                    string pctTxt;
+                    if (d.Size > 0)
+                    {
+                        int pct = (int)Math.Min(100, d.Got * 100 / d.Size);
+                        using (SolidBrush fb = new SolidBrush(d.Paused ? Theme.Warn : Theme.Info))
+                            g.FillRectangle(fb, br.X, br.Y, Math.Max(S(2), br.Width * pct / 100), br.Height);
+                        pctTxt = pct + "%";
+                    }
+                    else
+                    {
+                        // 总大小还没拿到：画一段固定比例的浅条 + 「…」，别装成 0%
+                        using (SolidBrush fb = new SolidBrush(d.Paused ? Theme.Warn : Theme.Info))
+                            g.FillRectangle(fb, br.X, br.Y, Math.Max(S(2), br.Width / 3), br.Height);
+                        pctTxt = "…";
+                    }
+                    TextRenderer.DrawText(g, pctTxt, Theme.UISmall, new Rectangle(cx + bw + S(6), y + rh - S(21), S(38), S(14)), Theme.Ink3,
                         TextFormatFlags.Left | TextFormatFlags.NoPrefix);
                 }
                 else if (st.State == WsState.Broken)
@@ -785,6 +812,37 @@ namespace Installer
         /// 取封面：① 已经落盘的 vpk 旁边同名图 ② 浏览时缓存的缩略图（下载途中靠它）
         /// 都没有就画占位。就这两条，不再猜文件名。
         /// </summary>
+        private Image CoverHit(string key)
+        {
+            Image hit;
+            if (!covers.TryGetValue(key, out hit)) return null;
+            int at = coverOrder.IndexOf(key);
+            if (at >= 0 && at != coverOrder.Count - 1) { coverOrder.RemoveAt(at); coverOrder.Add(key); }
+            return hit;
+        }
+
+        private Image CoverPut(string key, Image img)
+        {
+            covers[key] = img;
+            coverOrder.Remove(key);
+            coverOrder.Add(key);
+            while (coverOrder.Count > CoverMax)
+            {
+                string old = coverOrder[0];
+                coverOrder.RemoveAt(0);
+                covers.Remove(old);      // 只丢引用、不 Dispose：这张图可能正被某个 PictureBox 画着
+            }
+            return img;
+        }
+
+        /// <summary>等比缩到缓存尺寸以内；本来就比它小就不动。</summary>
+        private static Size CoverFit(int w, int h)
+        {
+            double k = Math.Min((double)CoverW / Math.Max(1, w), (double)CoverH / Math.Max(1, h));
+            if (k >= 1.0) return new Size(Math.Max(1, w), Math.Max(1, h));
+            return new Size(Math.Max(1, (int)Math.Round(w * k)), Math.Max(1, (int)Math.Round(h * k)));
+        }
+
         private Image Cover(WsDownload d)
         {
             try
@@ -796,14 +854,13 @@ namespace Installer
                     foreach (string ext in new string[] { ".jpg", ".jpeg", ".png", ".gif" })
                     {
                         string cand = stem + ext;
-                        Image hit;
-                        if (covers.TryGetValue(cand, out hit)) return hit;
+                        Image hit = CoverHit(cand);
+                        if (hit != null) return hit;
                         if (!File.Exists(cand)) continue;
                         using (Image img = Image.FromFile(cand))
                         {
-                            Image copy = (Image)img.Clone();
-                            covers[cand] = copy;
-                            return copy;
+                            Size fit = CoverFit(img.Width, img.Height);
+                            return CoverPut(cand, WsThumb.Flatten(img, fit.Width, fit.Height));   // 单帧：GIF 封面 Clone 之后仍带多帧，PictureBox 重绘时会崩
                         }
                     }
                 }
@@ -812,14 +869,13 @@ namespace Installer
                 if (raw != null && raw.Length > 64)
                 {
                     string key = "id:" + d.Id;
-                    Image hit;
-                    if (covers.TryGetValue(key, out hit)) return hit;
+                    Image hit = CoverHit(key);
+                    if (hit != null) return hit;
                     using (MemoryStream ms = new MemoryStream(raw))
                     using (Image img = Image.FromStream(ms))
                     {
-                        Image copy = (Image)img.Clone();
-                        covers[key] = copy;
-                        return copy;
+                        Size fit = CoverFit(img.Width, img.Height);
+                        return CoverPut(key, WsThumb.Flatten(img, fit.Width, fit.Height));
                     }
                 }
             }
@@ -1011,6 +1067,47 @@ namespace Installer
         }
 
         /// <summary>
+        /// 只刷「正在下载」那一小块：进度条 + 已下 / 总量。
+        /// 总大小还没拿到时走不确定态（Marquee），不画成 0% —— 0% 一动不动看着就是卡死，
+        /// 可其实字节一直在进来（12-07 用户反馈）。
+        /// </summary>
+        private void UpdateProgOf(WsDownload sel)
+        {
+            bool running = sel != null && (sel.Running || sel.Paused);
+            bar.Visible = running;
+            lblProgLeft.Visible = running;
+            lblProgRight.Visible = running;
+            if (!running) return;
+            long got = sel.Got, size = sel.Size;
+            if (size > 0)
+            {
+                if (bar.Style != ProgressBarStyle.Blocks) bar.Style = ProgressBarStyle.Blocks;
+                int pct = (int)Math.Min(100, got * 100 / size);
+                SetBarTarget(Math.Max(0, Math.Min(100, pct)));
+                lblProgLeft.Text = Core.Human(got) + " / " + Core.Human(size);
+                lblProgRight.Text = pct + "%" + (sel.Paused ? " · 已中断" : "");
+            }
+            else
+            {
+                if (bar.Style != ProgressBarStyle.Marquee)
+                {
+                    bar.Style = ProgressBarStyle.Marquee;
+                    bar.MarqueeAnimationSpeed = 40;
+                }
+                lblProgLeft.Text = Core.Human(got);
+                lblProgRight.Text = sel.Paused ? "已中断" : "总大小未知";
+            }
+        }
+
+        /// <summary>列表结构没变时用这个：只把「正在下」的数字往前推，不重建整张列表。</summary>
+        private void RefreshLiveOnly()
+        {
+            if (IsDisposed) return;
+            UpdateProgOf(Sel());
+            rows.Invalidate();
+        }
+
+        /// <summary>
         /// 摆按钮：主操作（检查完整性 / 重新下载）独占一行、占满整栏；
         /// 其余按文字宽度从左往右排，放不下再换行。12-04 删掉「改位置」后，把那一格还给主按钮。
         /// </summary>
@@ -1055,15 +1152,7 @@ namespace Installer
             if (st.State == WsState.Broken || st.State == WsState.Failed) lblState.ForeColor = Theme.Accent;
             string realFile = FileOf(sel);
             lblPath.Text = "保存到：" + (realFile.Length > 0 ? Path.GetDirectoryName(realFile) : "—");
-            bool running = sel.Running || sel.Paused;
-            bar.Visible = running; lblProgLeft.Visible = running; lblProgRight.Visible = running;
-            if (running)
-            {
-                int pct = sel.Size > 0 ? (int)Math.Min(100, sel.Got * 100 / sel.Size) : 0;
-                SetBarTarget(Math.Max(0, Math.Min(100, pct)));
-                lblProgLeft.Text = Core.Human(sel.Got) + " / " + Core.Human(sel.Size);
-                lblProgRight.Text = pct + "%" + (sel.Paused ? " · 已中断" : "");
-            }
+            UpdateProgOf(sel);
         }
 
         internal int ItemCountForTest() { return data.Count; }
@@ -1399,7 +1488,11 @@ namespace Installer
                     Core.Log("OK", "工坊：下载完成 " + d.Id + " → " + dest);
                     // 从下载页下完（重新下载 / 续传）也要走「重扫 + 重建方案树 + 自动启用」，
                     // 以前只有画廊那条路会刷，这里下完树还是旧的（12-02 用户反馈）
-                    if (owner != null) owner.RefreshAfterImport(Path.GetFileName(dest));
+                    string justName = Path.GetFileName(dest);
+                    // 12-07：重扫/重建树是主窗口的活，必须在 UI 线程做。以前直接在下载线程里调，
+                    // RefreshAfterImport 头一句就是 SetBusy/SetStatus，跨线程直接抛 —— 抛出来又被下面的
+                    // catch 当成「下载失败」，把下好的文件记成失败。
+                    if (owner != null) owner.SafeBeginInvoke(delegate() { owner.RefreshAfterImport(justName); });
                 }
                 catch (WsNet.DlAbort ab)
                 {
@@ -1446,6 +1539,25 @@ namespace Installer
             try
             {
                 File.Delete(file);
+                // 和方案树 / 已装开关同一个口径：同名配图（工坊包是 vpk + 图分开放的）一起带走
+                foreach (string side in Work.Sides(file))
+                {
+                    try { File.Delete(side); } catch { }
+                }
+                // 删的是游戏 addons 里那一份时，addonlist 里的登记也要摘掉，别留一条指向空气的开关
+                try
+                {
+                    string addons = Path.Combine(Path.Combine(Core.Cfg.GameRoot, "left4dead2"), "addons");
+                    string here = Path.GetDirectoryName(file);
+                    if (here != null && string.Equals(Path.GetFullPath(here).TrimEnd('\\'),
+                            Path.GetFullPath(addons).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                        AddonList.Remove(Core.Cfg.GameRoot, new string[] { Path.GetFileName(file) });
+                }
+                catch { }
+                if (!string.IsNullOrEmpty(d.Id))
+                {
+                    try { Workshop.ForgetDownloaded(d.Id); } catch { }
+                }
                 WorkshopDownloads.Remove(d);
                 if (owner != null) owner.AfterDownloadDeleted(d.Id);
                 lblStatus.Text = "已删除：" + Path.GetFileName(file);

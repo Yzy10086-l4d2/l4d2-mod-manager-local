@@ -37,6 +37,11 @@ namespace Installer
             Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e)
             {
                 try { Core.Log("FAIL", "界面异常: " + e.Exception); } catch { }
+                // 12-07：GDI+ 绘制类异常不弹窗。动图取帧失败只在这一帧抛，下一帧重绘就恢复；
+                // 弹个框正好卡在下载/浏览中间，用户看到的就是「下载到一半报错」，其实文件照下不误。
+                if (e.Exception is System.Runtime.InteropServices.ExternalException
+                    && (e.Exception.StackTrace ?? "").IndexOf("System.Drawing", StringComparison.Ordinal) >= 0)
+                    return;
                 try
                 {
                     MessageBox.Show("出错了，已经写进日志。\r\n\r\n" + e.Exception.Message + "\r\n\r\n日志目录：" + Core.LogDir,
@@ -87,6 +92,7 @@ namespace Installer
             bool wsSelf = false;
             string wsNet = null;
             string wsSearch = null;
+    bool netMatrix = false;   // --netmatrix：线路矩阵自检（三类地址 × 直连/各前置域名）
             bool uiGallery = false;
             string uiFix = null;
             string uiParts = null;
@@ -165,6 +171,7 @@ namespace Installer
                 // 工坊联网端到端：查一次、下一次、校验后删除，不落库
                 else if (a.StartsWith("--workshopnet=", StringComparison.OrdinalIgnoreCase)) wsNet = a.Substring(14).Trim();
                 else if (a.StartsWith("--workshopsearch=", StringComparison.OrdinalIgnoreCase)) wsSearch = a.Substring(17).Trim();
+            else if (string.Equals(a, "--netmatrix", StringComparison.OrdinalIgnoreCase)) netMatrix = true;
                 // 诊断截图：打开工坊窗口、填假数据、存 workshop.png，不联网
                 else if (string.Equals(a, "--galleryui", StringComparison.OrdinalIgnoreCase)) { uiGallery = true; uiTest = true; }
                 else if (string.Equals(a, "--gallerself", StringComparison.OrdinalIgnoreCase)) { gallerySelf = true; uiTest = true; }
@@ -304,7 +311,7 @@ namespace Installer
             Core.SelfTesting = selfTest || uiTest || copyTest || launchSelf || dupSelf || uiBases
                             || addonSelf || safeSelf || dumpId || dumpTree || ovDump || recogSelf || plugSelf || plugTry != null || vpkCheck != null || updCheck || reqCheck != null || wsProbe != null
                             || dumpIdTo != null || idCheckTo != null
-                            || mapShot || mapSelf || scanRace || layoutSelf || imgSelf || wsSelf || wsNet != null || wsSearch != null
+                            || mapShot || mapSelf || scanRace || layoutSelf || imgSelf || wsSelf || netMatrix || wsNet != null || wsSearch != null
                             || stateShot || guideSelf || migrateSelf
                             || langSelf || gallerySelf || uiGallery || galDetailId != null || uiFilter != null || uiDeep != null;
 
@@ -534,6 +541,12 @@ namespace Installer
                 int badw = Workshop.SelfTest();
                 Console.WriteLine("workshopself failures = " + badw);
                 return badw == 0 ? 0 : 1;
+            }
+            if (netMatrix)
+            {
+                int badm = Workshop.NetMatrixTest();
+                Console.WriteLine("netmatrix failures = " + badm);
+                return badm == 0 ? 0 : 1;
             }
             if (wsNet != null)
             {

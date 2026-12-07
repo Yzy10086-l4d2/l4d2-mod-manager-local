@@ -72,6 +72,7 @@ namespace Installer
         // 用户 12-04 反馈「进度条在刷的时候做别的操作必然卡死」。界面 150ms 刷一次肉眼看不出差别，
         // 多出来的直接合并掉；学到总大小的那一次照旧立刻通知，别把「刚知道大小」也吞了。
         private static DateTime lastProgFire = DateTime.MinValue;
+        static DateTime lastBeat = DateTime.MinValue;      // 进度心跳日志：5 秒一条，用来分清「网络没动」和「界面没刷」
 
         /// <summary>
         /// 每条下载的暂停 / 取消开关：下载线程在每个读循环里查它。
@@ -366,6 +367,13 @@ namespace Installer
             {
                 if (learnedSize) Save();
                 DateTime now = DateTime.Now;
+                // 12-07：5 秒一条心跳。以后再有人说「进度卡住」，看日志就能分清是字节真的没进来（网络/限速），
+                // 还是字节在涨、只是界面没刷（那是 UI 的事）。这条只写日志，不参与任何判断。
+                if ((now - lastBeat).TotalSeconds >= 5)
+                {
+                    lastBeat = now;
+                    try { Core.Log("INFO", "DLPROG " + id + " " + Core.Human(got) + (total > 0 ? " / " + Core.Human(total) : "（总大小未知）")); } catch { }
+                }
                 if (learnedSize || (now - lastProgFire).TotalMilliseconds >= 150)
                 {
                     lastProgFire = now;

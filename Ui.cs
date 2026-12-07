@@ -5006,7 +5006,7 @@ namespace Installer
             catch (InvalidOperationException) { }
         }
 
-        private void SafeBeginInvoke(Action a)
+        internal void SafeBeginInvoke(Action a)     // 画廊等子窗口借用：重扫/刷新这类收尾必须挂主窗口，子窗口一关就没人做了
         {
             try
             {

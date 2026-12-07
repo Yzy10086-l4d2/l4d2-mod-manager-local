@@ -1085,24 +1085,50 @@ namespace Installer
         /// </summary>
         static int ScanWorkshop(Stopwatch sw)
         {
-            string dir = WorkshopContentDir();
-            if (dir == null) return 0;
+            if (WorkshopRoots().Count == 0) return 0;
             Dictionary<string, bool> st = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             try { st = AddonList.ReadAll(Core.Cfg.GameRoot); } catch { }
             int n = 0;
             try
             {
-                foreach (string item in Directory.GetDirectories(dir))
+                // L4D2 的订阅就在 addons\workshop 下，扁平 <id>.vpk，个别情况会有 <id>\ 子目录。
+                // 先按工坊 ID 归并，避免同一份东西算两次。
+                Dictionary<string, List<string>> byId = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+                foreach (string root in WorkshopRoots())
                 {
-                    string id = Path.GetFileName(item);
-                    if (!IsAllDigits(id)) continue;          // 只认 550\<数字 ID> 这种订阅目录
-                    string[] vpks = Directory.GetFiles(item, "*.vpk", SearchOption.TopDirectoryOnly);
-                    if (vpks.Length == 0) continue;
+                    try
+                    {
+                        foreach (string item in Directory.GetDirectories(root))
+                        {
+                            string id = Path.GetFileName(item);
+                            if (!IsAllDigits(id)) continue;
+                            string[] vpks = Directory.GetFiles(item, "*.vpk", SearchOption.TopDirectoryOnly);
+                            if (vpks.Length == 0) continue;
+                            List<string> got;
+                            if (!byId.TryGetValue(id, out got)) { got = new List<string>(); byId[id] = got; }
+                            foreach (string v in vpks) if (!got.Contains(v)) got.Add(v);
+                        }
+                        foreach (string f in Directory.GetFiles(root, "*.vpk", SearchOption.TopDirectoryOnly))
+                        {
+                            string id = Path.GetFileNameWithoutExtension(f);
+                            if (!IsAllDigits(id)) continue;
+                            List<string> got;
+                            if (!byId.TryGetValue(id, out got)) { got = new List<string>(); byId[id] = got; }
+                            if (!got.Contains(f)) got.Add(f);
+                        }
+                    }
+                    catch { }
+                }
+
+                foreach (KeyValuePair<string, List<string>> kv in byId)
+                {
+                    string id = kv.Key;
+                    List<string> vpks = kv.Value;
+                    if (vpks.Count == 0) continue;
                     // 一个订阅偶尔带好几个 vpk：开关按订阅走（一条 addonlist），所以拿最大的那个当代表，
                     // 大小按整份订阅算 —— 拆成多条会出现「看着有两个、开关其实只有一个」。
                     string main = vpks[0];
-                    long total = 0, best = -1;
-                    foreach (string v in vpks)
+                    long total = 0, best = -1;                    foreach (string v in vpks)
                     {
                         long len = 0;
                         try { len = new FileInfo(v).Length; } catch { }
@@ -1159,38 +1185,68 @@ namespace Installer
         }
 
         /// <summary>
-        /// 工坊内容目录 = &lt;库&gt;\steamapps\workshop\content\550（550 是 L4D2 的 appid）。
-        /// 从游戏目录往上找 steamapps：绿色版 / 自己解压的目录没有这一层，返回 null 就当没有订阅。
+        /// 这个工坊物品在本机是否已经订阅并下好：有就返回它的目录，没有返回 null。
+        /// 只看目录形态（&lt;根&gt;\&lt;id&gt;\*.vpk）；扁平形态用 SubscribedVpks。
         /// </summary>
-        /// <summary>这个工坊物品在本机是否已经订阅并下好：有就返回它的目录，没有返回 null。</summary>
         internal static string SubscribedDir(string workshopId)
         {
             if (string.IsNullOrEmpty(workshopId)) return null;
             try
             {
-                string root = WorkshopContentDir();
-                if (root == null) return null;
-                string d = Path.Combine(root, workshopId.Trim());
-                return Directory.Exists(d) ? d : null;
-            }
-            catch { return null; }
-        }
-
-        internal static string WorkshopContentDir()
-        {
-            string root = Core.Cfg == null ? null : Core.Cfg.GameRoot;
-            if (string.IsNullOrEmpty(root)) return null;
-            try
-            {
-                for (DirectoryInfo up = new DirectoryInfo(root.TrimEnd('\\')); up != null; up = up.Parent)
+                foreach (string root in WorkshopRoots())
                 {
-                    if (!string.Equals(up.Name, "steamapps", StringComparison.OrdinalIgnoreCase)) continue;
-                    string p = Path.Combine(up.FullName, "workshop", "content", "550");
-                    return Directory.Exists(p) ? p : null;
+                    string d = Path.Combine(root, workshopId.Trim());
+                    if (Directory.Exists(d)) return d;
                 }
             }
             catch { }
             return null;
+        }
+
+        /// <summary>
+        /// 本机已订阅的这份工坊包在哪几个 vpk 里（可能 0~n 个）。
+        /// L4D2 的订阅实际是 left4dead2\addons\workshop\&lt;id&gt;.vpk 这种扁平文件，
+        /// 也兼容 &lt;id&gt;\ 子目录的写法（万一哪天客户端换布局）。
+        /// </summary>
+        internal static List<string> SubscribedVpks(string workshopId)
+        {
+            List<string> list = new List<string>();
+            if (string.IsNullOrEmpty(workshopId)) return list;
+            string id = workshopId.Trim();
+            foreach (string root in WorkshopRoots())
+            {
+                try
+                {
+                    string d = Path.Combine(root, id);
+                    if (Directory.Exists(d))
+                        list.AddRange(Directory.GetFiles(d, "*.vpk", SearchOption.TopDirectoryOnly));
+                    string f = Path.Combine(root, id + ".vpk");
+                    if (File.Exists(f)) list.Add(f);
+                }
+                catch { }
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// 工坊订阅在本机的根目录：只有一处 —— left4dead2\addons\workshop。
+        /// L4D2 把订阅的 vpk 直接落在这里，文件名就是 &lt;工坊ID&gt;.vpk（扁平，没有数字子目录）。
+        /// 12-07 用户要求删掉「往 steamapps\workshop\content\550 找」的旧逻辑：那是 Steam 的通用缓存，
+        /// L4D2 的订阅根本不在那，程序以前一直在找错地方，搬家永远数出 0 个。
+        /// </summary>
+        internal static List<string> WorkshopRoots()
+        {
+            List<string> roots = new List<string>();
+            string game = Core.Cfg == null ? null : Core.Cfg.GameRoot;
+            if (string.IsNullOrEmpty(game)) return roots;
+            try
+            {
+                string addons = Path.Combine(Path.Combine(game.TrimEnd('\\'), "left4dead2"), "addons");
+                string inGame = Path.Combine(addons, "workshop");
+                if (Directory.Exists(inGame)) roots.Add(Path.GetFullPath(inGame));
+            }
+            catch { }
+            return roots;
         }
 
         /// <summary>官方自带文件：pak01_dir.vpk / pak000_000.vpk / dlc1_xxx.vpk 这类，永远不当 MOD。</summary>

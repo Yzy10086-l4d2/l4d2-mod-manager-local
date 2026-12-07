@@ -2319,6 +2319,10 @@ namespace Installer
                 string outVpk = Path.Combine(dir, "out.vpk");
                 File.WriteAllBytes(inVpk, data);
                 File.WriteAllBytes(outVpk, data);
+                string inSideJpg = Path.Combine(fakeAddons, "in.jpg");
+                string inSidePng = Path.Combine(fakeAddons, "in.png");
+                File.WriteAllBytes(inSideJpg, data);
+                File.WriteAllBytes(inSidePng, data);
                 string savedRoot = Core.Cfg.GameRoot;
                 try
                 {
@@ -2328,6 +2332,8 @@ namespace Installer
                     inItem.FullPath = inVpk;
                     string e1 = DeleteMod(inItem);
                     SafeCheck(ref bad, e1 == null && !File.Exists(inVpk), "删除：库内的 vpk 正常删掉" + (e1 == null ? "" : "（" + e1 + "）"));
+                    SafeCheck(ref bad, !File.Exists(inSideJpg) && !File.Exists(inSidePng),
+                        "删除：同名预览图随包一起删（.jpg/.png）");
 
                     ModItem outItem = new ModItem();
                     outItem.Name = "out.vpk";

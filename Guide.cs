@@ -193,6 +193,7 @@ namespace Installer
         int planMovable, planSkipped;
         long planBytes;
         bool planTried;
+        bool movedOnce;   // 搬完一次后按钮变「再清点一次」，不灰掉（12-07 用户要求）
 
         // 两张测试图
         static readonly string[] TestIds = new string[] { "2748125283", "469986973" };
@@ -419,7 +420,8 @@ namespace Installer
                     lblStep.Text = Lang.F("第 {0} 件事 · 共 {1} 件", 2, Steps);
                     btnAct.Text = Lang.S("开始搬家");
                     btnAct.Visible = true;
-                    btnAct.Enabled = false;      // 先锁住：清点结果回来才放开
+                    movedOnce = false;
+                    btnAct.Enabled = true;       // 清点期间也能点：点了会说「还在清点」（12-07 用户要求不灰按钮）
                     lblState.Visible = true;
                     break;
                 case 2:
@@ -884,32 +886,30 @@ namespace Installer
 
         void ShowPlanState(string why)
         {
+            // 12-07 用户要求：别用「禁用」表达状态，按钮永远能点，点了给一句人话
+            btnAct.Enabled = true;
             if (why.Length > 0)
             {
                 lblState.ForeColor = Theme.Warn;
                 lblState.Text = Lang.S("清点订阅失败：") + why;
-                btnAct.Enabled = false;
                 return;
             }
             if (!Core.TestGame(Core.Cfg.GameRoot))
             {
                 lblState.ForeColor = Theme.Warn;
                 lblState.Text = Lang.S("游戏目录还没设好，这步做不了。先去 设置 → 目录与来源 选一次，选好之后在设置里点「再看一遍」回来接着做。");
-                btnAct.Enabled = false;
                 return;
             }
             if (plan == null || plan.Count == 0)
             {
                 lblState.ForeColor = Theme.Ink3;
                 lblState.Text = Lang.S("这台电脑没有 Steam 订阅（或游戏不是 Steam 版），这一步不用做，直接下一步。");
-                btnAct.Enabled = false;
                 return;
             }
             if (planMovable == 0)
             {
                 lblState.ForeColor = Theme.Ok;
                 lblState.Text = Lang.S("订阅里的文件都已经在 addons 了，没有要搬的。");
-                btnAct.Enabled = false;
                 return;
             }
             btnAct.Enabled = true;
@@ -921,20 +921,49 @@ namespace Installer
         void ActClicked()
         {
             if (busy) return;
-            if (step == 1) StartMove();
+            if (step == 1)
+            {
+                if (movedOnce)
+                {
+                    // 12-07：搬完不把按钮灰掉，改成「再清点一次」，点一下重扫
+                    movedOnce = false;
+                    planTried = false;
+                    plan = null;
+                    planMovable = 0;
+                    btnAct.Text = Lang.S("开始搬家");
+                    ScanPlan();
+                    return;
+                }
+                StartMove();
+            }
             else if (step == 2) AskKey();
             // 第 4 屏没有按钮：两张卡本身就是入口，点了直接开详情页
         }
 
         void StartMove()
         {
-            if (plan == null || planMovable == 0)
+            string addons = Migrate.AddonsDir();
+            if (addons.Length == 0)
             {
-                lblState.ForeColor = Theme.Warn;
-                lblState.Text = Lang.S("没有可搬的文件。");
+                MessageBox.Show(this, Lang.S("游戏目录还没设好：先去 设置 → 目录与来源 选一次，再回来点。"),
+                    Lang.S("还没有游戏目录"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            string addons = Migrate.AddonsDir();
+            if (plan == null)
+            {
+                lblState.ForeColor = Theme.Ink3;
+                lblState.Text = Lang.S("还在清点订阅，稍等一下再点。");
+                return;
+            }
+            if (planMovable == 0)
+            {
+                // 12-07 用户要求：没有订阅也不灰按钮，点了就把「为什么没有」说清楚
+                MessageBox.Show(this,
+                    Lang.S("这台电脑没有可搬的 Steam 订阅。") + "\r\n\r\n"
+                    + Lang.S("订阅的 vpk 一般在 left4dead2\\addons\\workshop（<工坊ID>.vpk），或在 steamapps\\workshop\\content\\550\\<工坊ID>\\ 里。两处都没有，就没有东西可搬，直接点「下一步」就行。"),
+                    Lang.S("没有可搬的订阅"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             string msg =
                 Lang.F("即将把 {0} 个 vpk（共 {1}）搬进：", planMovable, Core.Human(planBytes)) + "\r\n\r\n"
                 + addons + "\r\n\r\n"
@@ -983,15 +1012,14 @@ namespace Installer
                         lblState.Text = Lang.F("搬好 {0} 个 · 跳过 {1} 个 · 失败 {2} 个，共 {3}。",
                             res.Moved, res.Skipped, res.Failed, Core.Human(res.Bytes))
                             + "\r\n" + Lang.S("下一步：Steam → 库 → 订阅，全部取消，不然会下回来两份。");
-                        btnAct.Enabled = false;
+                        btnAct.Enabled = true;
+                        btnAct.Text = Lang.S("再清点一次");
+                        movedOnce = true;
                         try { Core.Log("INFO", "引导搬家: " + string.Join(" / ", res.Lines.ToArray())); }
                         catch { }
                         // 搬完让主界面重扫一次，树里立刻能看到这批 MOD
-                        if (owner != null && !owner.IsDisposed)
-                        {
-                            try { owner.RescanMods(null); }
-                            catch { }
-                        }
+                        // 12-07：重扫挂主窗口 —— 引导窗口关掉时，这里的 UI 回调整段作废，搬完的 MOD 就不进树了
+                        if (owner != null) owner.SafeBeginInvoke(delegate() { owner.RescanMods(null); });
                     });
                 }
                 catch { }
@@ -1041,6 +1069,19 @@ namespace Installer
                 string why = "";
                 try { why = Workshop.TestApiKey(key); }
                 catch (Exception ex) { why = ex.Message; }
+
+                // 12-07：key 先在后台线程落盘，再回报界面。
+                // 以前这两句在 BeginInvoke 里：用户测完直接关掉引导窗口，配置就没写进去
+                // （下次启动还是没 key），可界面一路显示「已保存」。
+                if (why.Length == 0)
+                {
+                    try
+                    {
+                        Core.Cfg.WsApiKey = key;
+                        Core.SaveConfig();
+                    }
+                    catch (Exception ex2) { Core.Log("WARN", "保存 API key 失败: " + ex2.Message); }
+                }
                 try
                 {
                     BeginInvoke((MethodInvoker)delegate()
@@ -1048,12 +1089,6 @@ namespace Installer
                         SetButtons(false);
                         if (why.Length == 0)
                         {
-                            try
-                            {
-                                Core.Cfg.WsApiKey = key;
-                                Core.SaveConfig();
-                            }
-                            catch { }
                             lblKeyState.ForeColor = Theme.Ok;
                             lblKeyState.Text = Lang.S("能用，已经存进这台电脑的配置。搜索现在走官方接口。");
                             btnAct.Text = Lang.S("换一个 key");

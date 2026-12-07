@@ -57,12 +57,11 @@ namespace Installer
         // 以前一律按 GBK 读写，碰到 UTF-8 的 addonlist 就会把中文名读成乱码、再照着乱码写回去，
         // 整份文件的名字就废了 —— 而这正好落在「游戏目录只准动 1/0」的红线上。
         // 判据：有 BOM 就是 UTF-8；没 BOM 时按严格模式试解一次，解得通且里面真有非 ASCII 才认 UTF-8；
-        // 其余一律 GBK —— 宁可按游戏的口径来。纯 ASCII 的文件两种编码字节完全相同，走哪条都无损。
+        // 其余一律系统 ANSI 代码页 —— 宁可按游戏的口径来。纯 ASCII 的文件哪种编码字节都相同，走哪条都无损。
         // 读和写必须用同一个结果，所以只在 Enc 里判一次，调用处不要再自己挑编码。
         public static Encoding Enc(string path)
         {
-            Encoding ansi;
-            try { ansi = Encoding.GetEncoding(936); } catch { ansi = Encoding.UTF8; }
+            Encoding ansi = SysAnsi();
             byte[] b;
             try { b = File.ReadAllBytes(path); } catch { return ansi; }
             if (b == null || b.Length == 0) return ansi;
@@ -76,13 +75,42 @@ namespace Installer
                 if (!EncLogged)
                 {
                     EncLogged = true;
-                    Core.Log("INFO", "addonlist 判成 UTF-8（不常见，游戏自己写的是 GBK）");
+                    Core.Log("INFO", "addonlist 判成 UTF-8（不常见，游戏自己写的是系统 ANSI 代码页）");
                 }
                 return new UTF8Encoding(false);
             }
             catch { return ansi; }
         }
         private static bool EncLogged;
+
+        /// <summary>
+        /// 游戏写 addonlist 用的是「系统 ANSI 代码页」：中文机 936、英文机 1252、日文机 932。
+        /// 以前硬写 936 —— 中文机没问题，非中文系统上中文 MOD 名会整片读成乱码，
+        /// 再照着乱码写回去，名字就废了。
+        /// </summary>
+        private static Encoding SysAnsi()
+        {
+            try
+            {
+                Encoding e = Encoding.Default;
+                if (e != null && e.CodePage != 65001) return e;
+            }
+            catch { }
+            try { return Encoding.GetEncoding(936); } catch { return Encoding.UTF8; }
+        }
+
+        /// <summary>这份文本能不能用这个编码原样表示（不能就会写成问号，必须先发现）。</summary>
+        private static bool CanEncode(Encoding enc, string text)
+        {
+            try
+            {
+                Encoding strict = Encoding.GetEncoding(enc.CodePage,
+                    EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+                strict.GetBytes(text ?? "");
+                return true;
+            }
+            catch { return false; }
+        }
 
         // 判成 UTF-8 的 addonlist 很罕见。万一那其实是 GBK 字节恰好凑成了合法 UTF-8，第一次改就会
         // 把整份中文名写坏 —— 所以真按 UTF-8 写之前，先把原样留一份到记录目录，出事能捞回来。
@@ -290,8 +318,16 @@ namespace Installer
             }
             catch { }
             // 原子写：写一半被打断（拔 U 盘 / 空间满）会把 addonlist 留成空文件，游戏里所有开关就全丢了
+            string body = string.Join(nl, lines.ToArray()) + tail;
+            if (!CanEncode(enc, body))
+            {
+                // 系统 ANSI 表示不了这些字（典型：英文 Windows + 中文名 MOD）。写成问号名字就真废了，
+                // 宁可换成 UTF-8 无 BOM —— 至少名字还在，游戏读出来是乱码也比「?????.vpk」强。
+                Core.Log("WARN", "系统 ANSI 代码页 " + enc.CodePage + " 表示不了 addonlist 里的字，改写 UTF-8 无 BOM");
+                enc = new UTF8Encoding(false);
+            }
             BackupBeforeUtf8Write(path, enc);
-            Core.WriteAllTextAtomic(path, string.Join(nl, lines.ToArray()) + tail, enc);
+            Core.WriteAllTextAtomic(path, body, enc);
             SaveSnapshot(path);
             // 开关刚变：插件的进出跟着这份新状态收敛。全程序只在这一处收口（Write / WriteOrdered /
             // Remove 都走这儿），按钮里不再各调一遍；游戏在跑时 SyncPlugins 自己会跳过文件操作。

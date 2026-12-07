@@ -551,7 +551,7 @@ namespace Installer
                 }
                 if (data == null || data.Length < 64)
                 {
-                    data = WsNet.GetBytes(Workshop.ThumbUrl(url, maxW, maxH), Ua, 15000);
+                    data = WsNet.GetImage(Workshop.ThumbUrl(url, maxW, maxH), Ua);
                     if (data == null || data.Length < 64) return null;
                     try
                     {
