@@ -48,6 +48,7 @@ namespace Installer
         private const int CoverW = 480;
         private const int CoverH = 270;
         private int selIndex = -1;
+        private readonly HoverGate gate;   // 悬停确认：停稳约 220ms 才换右栏详情（2026-12-08）
         private readonly List<WsState.Info> rowState = new List<WsState.Info>();  // 每行状态：BuildRows 算一次，绘制只读，滚动时不再碰磁盘
         private volatile bool dirty;                   // 有新的下载记录变动待刷新
         private System.Windows.Forms.Timer drip;       // 合并刷新的节流定时器
@@ -188,6 +189,12 @@ namespace Installer
 
             rows = new RowCanvas(this);
             Controls.Add(rows);
+            gate = new HoverGate(rows, delegate(int i)
+            {
+                if (i < 0 || i >= data.Count) return;
+                SelectRow(i);
+            });
+            Disposed += delegate { gate.Dispose(); };
 
             lblEmpty.Text = Lang.S("还没有下载记录。去「创意工坊」挑一个点下载。");
             lblEmpty.ForeColor = Theme.Ink3;
@@ -448,6 +455,7 @@ namespace Installer
 
         private void LeaveRows()
         {
+            gate.Leave();                 // 离开列表就撤掉待定，详情保持在原来那一条
             bool need = chipHover >= 0;
             chipHover = -1;
             if (rows != null) rows.Cursor = Cursors.Default;
@@ -574,6 +582,8 @@ namespace Installer
             if (keepId.Length > 0)
                 for (int i = 0; i < data.Count; i++) if (data[i].Id == keepId) { selIndex = i; break; }
             if (selIndex < 0 && data.Count > 0) selIndex = 0;
+            gate.Reset();                  // 列表整批换了：待定和"已显示"标记一起清掉
+            gate.Shown(selIndex);
             scroll = ClampScroll(scroll);
 
             bool empty = data.Count == 0;
@@ -924,13 +934,21 @@ namespace Installer
             int y = pt.Y;
             int hit = RowAt(y);
             if (hit < 0) return;
-            selIndex = hit;
-            UpdateButtons();
-            UpdateDetail();
-            rows.Invalidate();
+            SelectRow(hit);
             // 2026-12-02 用户要求：和主页一个逻辑——点当前卡片直接进详情页（不再点两次）。
             if (host != null)
                 host.OpenDetailFromDowns(data[hit].Id, data[hit].Title);
+        }
+
+        /// <summary>真正把某一行设成当前行（点选、或悬停停稳确认后都走这里），右侧详情跟着换。</summary>
+        private void SelectRow(int i)
+        {
+            if (i < 0 || i >= data.Count) return;
+            selIndex = i;
+            if (gate != null) gate.Shown(i);
+            UpdateButtons();
+            UpdateDetail();
+            if (rows != null) rows.Invalidate();
         }
 
         // 鼠标停在某一行上：右侧详情跟着换。只在换行时动，避免每像素都重绘/解码封面。
@@ -944,12 +962,7 @@ namespace Installer
                 rows.Invalidate();          // 悬停时胶囊提亮：看得出来这是能点的按钮
             }
             if (chipRow >= 0) return;       // 手指在胶囊上，别顺带把右侧详情换掉
-            int hit = RowAt(pt.Y);
-            if (hit < 0 || hit == selIndex) return;
-            selIndex = hit;
-            UpdateButtons();
-            UpdateDetail();
-            rows.Invalidate();
+            gate.Move(RowAt(pt.Y), pt);     // 换详情等停稳：斜着挪到右栏那排按钮，途中扫过的行不再把详情换掉（2026-12-08）
         }
 
         private int RowAt(int y)

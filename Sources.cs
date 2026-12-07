@@ -143,7 +143,8 @@ namespace Installer
             // 先看磁盘缓存（1 小时）：同一个位置反复点，不该每次都打网络
             string cachedName;
             List<WsItem> cached = LoadCache(query, page, out cachedName);
-            if (cached != null && cached.Count > 0 && SourceEnabled(cachedName))
+            // 缓存条数不够这次要的（面板变宽后要 24 条、缓存只有 16）就重新拉一遍，否则永远填不满一行
+            if (cached != null && cached.Count >= perPage && SourceEnabled(cachedName))
             {
                 sourceName = cachedName;
                 return cached;

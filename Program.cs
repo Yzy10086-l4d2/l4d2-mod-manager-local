@@ -73,6 +73,7 @@ namespace Installer
             bool mapShot = false;
             bool loadShot = false;
             bool downsShot = false;
+            bool uiShare = false;
             bool mainShot = false;
             bool gallerySelf = false;
             string galDetailId = null;   // --galdetail=ID：真实物件详情页截图（查配套/合集清单排布）
@@ -152,6 +153,7 @@ namespace Installer
                 // 诊断截图：把「读取中」的启动占位截一张，确认步骤文案与进度条在真机上好看
                 else if (string.Equals(a, "--loadshot", StringComparison.OrdinalIgnoreCase)) { loadShot = true; uiTest = true; }
                 else if (string.Equals(a, "--downsshot", StringComparison.OrdinalIgnoreCase)) { downsShot = true; uiTest = true; }
+                else if (string.Equals(a, "--shareui", StringComparison.OrdinalIgnoreCase)) { uiShare = true; uiTest = true; }
                 else if (string.Equals(a, "--mainshot", StringComparison.OrdinalIgnoreCase)) { mainShot = true; uiTest = true; }
                 else if (string.Equals(a, "--treeself", StringComparison.OrdinalIgnoreCase)) { mapSelf = true; uiTest = true; }
                 else if (string.Equals(a, "--scanrace", StringComparison.OrdinalIgnoreCase)) { scanRace = true; uiTest = true; }
@@ -422,6 +424,10 @@ namespace Installer
                         sf.ClientSize = settingsSize;
                         sf.Close();
                     }
+                    // 悬停确认自检（2026-12-08）：停稳才认、快速穿过不认、离开不认
+                    string hoverProblem = HoverGate.Verify();
+                    if (hoverProblem != null) { Core.Log("FAIL", "LAYOUT " + hoverProblem); bad++; }
+                    else Core.Log("INFO", "LAYOUT 悬停确认：停稳才换 / 穿过不换 / 离开不换");
                     Console.WriteLine("layoutself failures = " + bad);
                     return bad == 0 ? 0 : 1;
                 }
@@ -539,6 +545,8 @@ namespace Installer
             {
                 // 工坊自检：纯离线，测链接解析、文件名清理、JSON 提取。
                 int badw = Workshop.SelfTest();
+                string shareErr = ShareCode.Verify();      // 2026-12-08 方案分享码自检
+                if (shareErr != null) { badw++; Console.WriteLine("SHARE " + shareErr); }
                 Console.WriteLine("workshopself failures = " + badw);
                 return badw == 0 ? 0 : 1;
             }
@@ -907,6 +915,7 @@ namespace Installer
                     if (mapShot) { f.OverviewShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (loadShot) { f.LoadingShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (downsShot) { f.DownsShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
+                    if (uiShare) { ShareForm sf = new ShareForm(f); sf.Offscreen = true; sf.ShotBoth(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (mainShot) { f.MainShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (stateShot)
                     {

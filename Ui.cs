@@ -17,7 +17,7 @@ namespace Installer
         {
             get { return Core.SelfTesting; }
         }
-        private FlatButton btnLaunch, btnBases, btnSettings, btnInstall, btnCancel, btnClearSearch, btnRefreshLib;
+        private FlatButton btnLaunch, btnBases, btnSettings, btnShare, btnInstall, btnCancel, btnClearSearch, btnRefreshLib;
         private FlatButton btnView;               // 顶部：方案总览
         private FlatButton btnWorkshop;           // 顶部：我的下载（快捷入口，开画廊的下载页）
         private readonly List<string> profileNames = new List<string>();
@@ -649,7 +649,9 @@ namespace Installer
             int capX = CapStartX(W);
             int installX = capX - Dpi.S(16) - installW;
             int refreshX = installX - groupGap - refreshW;
-            int settingsX = refreshX - groupGap - settingsW;
+            int shareW = W >= 1240 ? 32 : 0;              // 方案分享：窄窗先让它，跟「前置底座」同一条线
+            int shareX = refreshX - (shareW > 0 ? groupGap + shareW : 0);
+            int settingsX = shareX - groupGap - settingsW;
             int viewX = settingsX - groupGap - viewW;
             int wsX = viewX - groupGap - wsW;
             int findX = wsX - topGap - findW;
@@ -700,6 +702,13 @@ namespace Installer
                     Application.Exit();
                 }
             };
+            // 2026-12-08 用户要的「方案分享」：把一套方案压成一段码，别人粘了就能看清单、能一键下
+            btnShare = new FlatButton(); btnShare.Plain = true; btnShare.Icon = "ui-share"; btnShare.Text = "";
+            btnShare.SetBounds(shareX, 12, 32, Theme.H);
+            btnShare.AccessibleName = "方案分享";
+            btnShare.Click += delegate { ShareForm sf = new ShareForm(this); sf.Show(this); };
+            tips.SetToolTip(btnShare, "方案分享：把这套方案里有哪些 MOD 压成一段码发出去。\r\n对方粘进来就能看清单、自己勾、一键下载；本地的包会标「工坊上找不到」。");
+            Controls.Add(btnShare);
             tips.SetToolTip(btnSettings, Lang.S("工作模式、动效、MOD 库目录，以及配置和日志位置。"));
             Controls.Add(btnSettings);
 
@@ -1886,6 +1895,29 @@ namespace Installer
         }
 
         /// <summary>按 vpk 文件名找回库里那一组：下载记录只存路径，下载页靠它显示「归到哪个位置」。</summary>
+        /// <summary>
+        /// 方案分享要的清单：顶部选了方案就按那套方案，没选就按当前勾选。
+        /// 2026-12-08 用户定：只给 MOD 列表，不带「装在哪」。
+        /// </summary>
+        internal void ShareSource(out string title, out List<string> keys)
+        {
+            keys = new List<string>();
+            title = "";
+            List<string> src = null;
+            if (selectedProfile != null && selectedProfile.Length > 0)
+            {
+                Profile p = ProfileStore.Load(selectedProfile);
+                if (p != null) { title = p.Name; src = p.Mods; }
+            }
+            if (src == null || src.Count == 0)
+            {
+                src = new List<string>();
+                foreach (string k in checkedKeys) src.Add(k);
+                title = "";
+            }
+            foreach (string k in src)
+                if (k != null && k.Length > 0 && !keys.Contains(k)) keys.Add(k);
+        }
         internal ModGroup GroupOfFile(string fileName)
         {
             if (string.IsNullOrEmpty(fileName)) return null;
@@ -4598,7 +4630,9 @@ namespace Installer
             const int refreshW = 32;
             int installX = CapStartX(W) - 16 - installW;
             int refreshX = installX - groupGap - refreshW;
-            int settingsX = refreshX - groupGap - settingsW;
+            int shareW = W >= 1240 ? 32 : 0;              // 方案分享：窄窗先让它，跟「前置底座」同一条线
+            int shareX = refreshX - (shareW > 0 ? groupGap + shareW : 0);
+            int settingsX = shareX - groupGap - settingsW;
             int viewX = settingsX - groupGap - viewW;
             int wsX = viewX - groupGap - wsW;
             int findX = wsX - topGap - findW;
@@ -4677,6 +4711,8 @@ namespace Installer
             btnBases.Left = Dpi.S(basesX);
             btnBases.Visible = W >= 920;
             btnSettings.Left = Dpi.S(settingsX);
+            if (btnShare != null) btnShare.Left = Dpi.S(shareX);
+            if (btnShare != null) btnShare.Visible = W >= 1240;
             if (btnRefreshLib != null) btnRefreshLib.Left = Dpi.S(refreshX);
             btnView.Left = Dpi.S(viewX);
             if (btnWorkshop != null) btnWorkshop.Left = Dpi.S(wsX);
@@ -4891,9 +4927,12 @@ namespace Installer
                 { bad++; Core.Log("FAIL", tag + "「停止剩余」跑出右边距"); }
 
                 // 顶部：设置 ← 工坊 ← 抽屉 ← 台面 ← 启动项 ← 浏览（从左到右依次右移）
-                FlatButton[] top = new FlatButton[] { btnLaunch, btnWorkshop, btnView, btnSettings, btnRefreshLib, btnInstall };
+                FlatButton[] topAll = new FlatButton[] { btnLaunch, btnWorkshop, btnView, btnSettings, btnShare, btnRefreshLib, btnInstall };
+                List<FlatButton> top = new List<FlatButton>();
+                // 2026-12-08：窄窗会把「方案分享」藏起来，只审看得见的那几颗
+                for (int ti = 0; ti < topAll.Length; ti++) if (topAll[ti] != null && topAll[ti].Visible) top.Add(topAll[ti]);
                 if (btnSettings.Left + Dpi.S(60) > W - m + 1) { bad++; Core.Log("FAIL", tag + "「设置」出窗"); }
-                for (int i = 1; i < top.Length; i++)
+                for (int i = 1; i < top.Count; i++)
                 {
                     // 按前一个按钮的实际宽度比，不写死 56：顶栏按钮 2026-11-25 从「52~76 宽的文字按钮」
                     // 改成了 32px 纯图标，固定阈值会把正常间距误判成重叠。

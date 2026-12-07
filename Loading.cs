@@ -103,6 +103,145 @@ namespace Installer
     }
 
     /// <summary>
+    /// 悬停确认（hover intent）：鼠标在同一项上停稳约 220ms 才算"用户想看它"，
+    /// 快速横穿列表/卡片墙时不触发。2026-12-08 用户反馈：以前指到就换右侧详情，
+    /// 从左边挪到右侧详情区、或去点右栏那几个按钮的途中会扫过别的 MOD，
+    /// 详情连换好几轮，按钮的作用对象也跟着变。
+    /// 状态各管各的：一个控件一个实例，不做全局单例。
+    /// </summary>
+    internal sealed class HoverGate
+    {
+        /// <summary>停稳多久算数（毫秒）。定时器 50ms 一跳，实际生效最多再多 50ms。</summary>
+        public const int DwellMs = 220;
+        private const int StillPx = 8;          // 相对"上次计时的位置"挪动超过这个数就算还在走，重新计时
+        private readonly Control host;
+        private readonly Action<int> onCommit;
+        private readonly Timer timer = new Timer();
+        private int pending = -1;               // 鼠标现在停在哪一项（还没确认）
+        private int shown = -1;                 // 右侧内容已经显示的是哪一项（同一项不再触发）
+        private int stillSince;                 // 这一轮"停稳"从什么时候开始算
+        private int anchorX, anchorY;           // 这一轮的基准点
+        private bool inside;                    // 鼠标还在控件里（离开就撤掉待定）
+
+        public HoverGate(Control host, Action<int> onCommit)
+        {
+            this.host = host;
+            this.onCommit = onCommit;
+            timer.Interval = 50;
+            timer.Tick += delegate { Tick(); };
+        }
+
+        /// <summary>鼠标在这上面移动：idx = 命中的项，-1 = 不在任何项上。</summary>
+        public void Move(int idx, Point pt)
+        {
+            inside = true;
+            if (idx != pending)
+            {
+                pending = idx;
+                stillSince = Environment.TickCount;      // 换项那一刻起算
+                anchorX = pt.X; anchorY = pt.Y;
+                if (idx < 0) { Stop(); return; }
+            }
+            else if (Math.Abs(pt.X - anchorX) + Math.Abs(pt.Y - anchorY) >= StillPx)
+            {
+                stillSince = Environment.TickCount;      // 还在走：重新计时
+                anchorX = pt.X; anchorY = pt.Y;
+            }
+            if (pending >= 0 && pending != shown && !timer.Enabled) timer.Start();
+        }
+
+        /// <summary>鼠标离开控件：撤掉待定，但不动已经显示的详情 —— 离开不该换内容。</summary>
+        public void Leave()
+        {
+            inside = false;
+            pending = -1;
+            Stop();
+        }
+
+        /// <summary>右侧已经显示这一项了（点选/刷新时同步），同一项不再等一次。</summary>
+        public void Shown(int idx)
+        {
+            shown = idx;
+            if (idx == pending) Stop();
+        }
+
+        /// <summary>数据整批换了（重搜/翻页/换筛选）：清掉待定与已显示标记。</summary>
+        public void Reset()
+        {
+            pending = -1;
+            shown = -1;
+            inside = false;
+            Stop();
+        }
+
+        private void Tick()
+        {
+            if (!inside || pending < 0 || pending == shown) { Stop(); return; }
+            if (host != null && (host.IsDisposed || !host.Visible)) { pending = -1; Stop(); return; }
+            if (Environment.TickCount - stillSince < DwellMs) return;
+            shown = pending;
+            Stop();
+            if (onCommit != null) onCommit(shown);
+        }
+
+        private void Stop()
+        {
+            if (timer.Enabled) timer.Stop();
+        }
+
+        /// <summary>
+        /// 自检（并进 --layoutself）：停稳才认、快速穿过不认、离开不认。返回 null = 通过。
+        /// host 传 null：不判可见性，纯算术 + 定时器。
+        /// </summary>
+        public static string Verify()
+        {
+            int got = -99, hits = 0;
+            HoverGate g = new HoverGate(null, delegate(int i) { got = i; hits++; });
+            try
+            {
+                Point pt = new Point(10, 10);
+                g.Move(0, pt);
+                Pump(320);
+                if (hits != 1 || got != 0) return "停稳 320ms 没等到确认（hits=" + hits + "，got=" + got + "）";
+
+                g.Move(1, new Point(pt.X + 30, pt.Y));
+                g.Move(2, new Point(pt.X + 60, pt.Y));
+                Pump(140);
+                if (hits != 1) return "快速穿过时换了详情（hits=" + hits + "，应为 1）";
+
+                g.Move(3, new Point(pt.X + 90, pt.Y));
+                Pump(40);
+                g.Leave();
+                Pump(320);
+                if (hits != 1) return "鼠标离开后仍换了详情（hits=" + hits + "）";
+
+                g.Move(4, new Point(pt.X + 120, pt.Y));
+                Pump(320);
+                if (hits != 2 || got != 4) return "停下后再悬停没换详情（hits=" + hits + "，got=" + got + "）";
+                return null;
+            }
+            finally { g.Dispose(); }
+        }
+
+        /// <summary>自检用：转一会儿消息循环，让 50ms 定时器真的跳。</summary>
+        private static void Pump(int ms)
+        {
+            int end = Environment.TickCount + ms;
+            while (Environment.TickCount < end)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(10);
+            }
+        }
+
+        public void Dispose()
+        {
+            Stop();
+            timer.Dispose();
+        }
+    }
+
+    /// <summary>
     /// 右栏的加载占位。两种形态：
     ///  · 全屏（内容还是空的）：标题 + 骨架块，告诉用户"在读了，别急着关"；
     ///  · 细条（已经有内容，只是在重扫）：顶部一条进度光带，不遮住现有内容。

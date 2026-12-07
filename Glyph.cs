@@ -449,6 +449,12 @@ namespace Installer
                     p.AddRectangle(new RectangleF(8.7f, 8.7f, 5.3f, 5.3f));
                     return p;
 
+                case "ui-share":         // 方案分享：开口的框 + 往右上的箭头
+                    p.AddRectangle(new RectangleF(1.6f, 6.4f, 8.8f, 8.0f));
+                    p.AddPolygon(new PointF[] {
+                        new PointF(6.2f, 1.2f), new PointF(14.4f, 1.2f), new PointF(14.4f, 9.2f),
+                        new PointF(12.6f, 9.2f), new PointF(12.6f, 3.0f), new PointF(6.2f, 3.0f) });
+                    return p;
                 case "ui-stack":         // 前置底座：三层叠片（垫在下面的一层）
                     p.AddRectangle(new RectangleF(2.0f, 8.4f, 12.0f, 6.2f));
                     p.AddRectangle(new RectangleF(3.6f, 5.0f, 8.8f, 5.2f));

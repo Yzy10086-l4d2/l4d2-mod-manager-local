@@ -4600,7 +4600,8 @@ namespace Installer
                     // 做法：候选列表只按自己的条目数收高（内容少就矮），剩下的整块给推荐；
                     // 推荐按整行卡切（58 图 + 18 标题 + 8 间距 = 84，跟 RecGrid 同一套），
                     // 多出来的零头留在面板底部当内边距，不会切出半行卡。
-                    const int pitch = 84;
+                    // 行距必须跟卡片实际尺寸同步：卡片宽随面板变、高度按 16:9 跟着长（2026-12-08）
+                    int pitch = recGrid == null ? Dpi.S(84) : Math.Max(Dpi.S(58), recGrid.Pitch);
                     // 空/失败态：收成一条 40px 的行（状态 + 立即重试），高度全部还给候选列表。
                     // 以前那儿是一张「工坊网页连不上」的大空卡，占了半个列表的坑。
                     bool compact = recGrid != null && recGrid.IsEmpty;   // 加载中不再收成细条，否则骨架卡看不见
@@ -4618,21 +4619,24 @@ namespace Installer
                         if (lv.Items.Count > 0) { try { rowH0 = lv.GetItemRect(0).Height; } catch { } }
                         int listWant = lv.Items.Count * rowH0 + Dpi.S(headH) + Dpi.S(10);
                         int listMin = Dpi.S(140);
-                        int listMax = Math.Max(listMin, whole - Dpi.S(24) - 2 * Dpi.S(pitch) - Dpi.S(6));
+                        int listMax = Math.Max(listMin, whole - Dpi.S(24) - 2 * pitch - Dpi.S(6));
                         candH = Math.Min(Math.Max(listMin, listWant), listMax);
                         int recAvail = whole - candH - Dpi.S(6);
-                        int rows = (recAvail - Dpi.S(24)) / Dpi.S(pitch);
+                        int rows = (recAvail - Dpi.S(24)) / pitch;
                         if (rows > 4) rows = 4;      // 2026-11-26 用户定：最多 4 行，再多就成一堵墙了
+                        // 2026-12-08：只拿到 16 条就收成 2 行，别撑满 4 行让下面空两排（用户看图提的）
+                        int usedRows = recGrid == null ? 0 : recGrid.RowsUsed;
+                        if (usedRows > 0 && usedRows < rows) rows = usedRows;
                         // 2026-12-05 用户定：候选列表要挤的时候，推荐区自动让行，但**最低 2 行**。
                         // 只够 1 行时不再画 1 行（那半截最难看），而是把列表再收一点、腾出第 2 行；
                         // 列表收到 listMin 还放不下 2 行，就整块让位（下面那条 whole - recH < 60 的既有判断）。
                         if (rows < 2)
                         {
                             rows = 2;
-                            int need2 = Dpi.S(24) + rows * Dpi.S(pitch) + Dpi.S(6);
+                            int need2 = Dpi.S(24) + rows * pitch + Dpi.S(6);
                             candH = Math.Max(listMin, whole - need2);
                         }
-                        recH = Dpi.S(24) + rows * Dpi.S(pitch);
+                        recH = Dpi.S(24) + rows * pitch;
                     }
                     // 列太矮就整块让给候选；12-05 追加一条：连「候选最小高度 + 推荐 2 行」都摆不下时也整块让位，
                     // 否则推荐区会从列底溢出去、被父控件裁掉半截（比不显示更难看）。
@@ -4862,6 +4866,9 @@ namespace Installer
             int tw = Math.Max(64, Dpi.S(104)), th = Math.Max(36, Dpi.S(58));
             string key = q;
             string keyTag = tag;
+            // 一屏能摆几张：列数 × 行数（改窗口大小也够用，取多一点留余量），12~48 之间
+            int recWant = 24;
+            try { recWant = Math.Max(12, Math.Min(48, recGrid.Capacity)); } catch { }
             // 中文标题的 MOD 不少：英文词搜回来的是一半。位置名是中文、且和查询词不同时，
             // 再拿中文名搜一遍合并 —— 两次结果按 id 去重，英文那批排在前面。
             string slotName = Current == null ? "" : (Current.Name ?? "");
@@ -4925,7 +4932,7 @@ namespace Installer
                 if (got == null || got.Count == 0)
                 {
                     // 按「来源.ini」的顺序挨个问，第一个有结果的上
-                    try { string nm; List<WsItem> alt = Sources.Take(key, pg, 24, out nm); if (alt != null && alt.Count > 0) got = alt; } catch { }
+                    try { string nm; List<WsItem> alt = Sources.Take(key, pg, recWant, out nm); if (alt != null && alt.Count > 0) got = alt; } catch { }
                 }
                 if (got != null) { try { got = new List<WsItem>(got); } catch { } }
                 // 换一换别老给同一批：本会话已经露过脸的先让开，再打散顺序（三批结果原本是一段一段拼起来的）
@@ -4948,7 +4955,7 @@ namespace Installer
                 if (got != null)
                     foreach (WsItem it in got)
                     {
-                        if (cand.Count >= 24) break;      // 一屏最多 4 行 × 6 列；只取 12 条的话 1440 宽下永远只填两行（2026-12-01 用户提）
+                        if (cand.Count >= recWant) break;   // 一屏能放几张就取几张（2026-12-08：以前写死 24，宽窗口只填得到两排半）
                         if (it == null) continue;
                         cand.Add(it);
                     }
@@ -5065,6 +5072,7 @@ namespace Installer
             }
             catch { }
             recGrid.SetItems(okItems, okPics);
+            try { LayoutSelf(); } catch { }     // 条数变了 → 推荐区要按实际行数收高（2026-12-08）
             // 补缩略图分两段：先把本地缓存里已经有的秒填上去，再按 3 路并发拉没缓存的。
             // 以前是单线程严格按墙上顺序：队头一张慢图（DNS + 8 秒超时，阶梯重试还能拖更久）
             // 会把后面二十多张明明已经缓存好的图全堵在后面 —— 用户 2026-12-02 反馈「都加载好了却排着队卡」。
@@ -7829,6 +7837,7 @@ namespace Installer
     /// </summary>
     internal sealed class RecGrid : Control
     {
+        private readonly HoverGate gate;     // 悬停确认：停稳约 220ms 才换右侧详情（2026-12-08）
         /// <summary>已下载的工坊 ID：卡片右上角打「已下载」角标（以前推荐区完全不知道这件事）。</summary>
         public readonly HashSet<string> DownloadedIds = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<WsItem> items = new List<WsItem>();
@@ -7852,13 +7861,34 @@ namespace Installer
         private bool emptyHot, copyHot;
 
         private int G { get { return Dpi.S(8); } }
-        private int CW { get { return Dpi.S(104); } }
-        private int CH { get { return Dpi.S(58); } }
+        // 2026-12-08：卡片宽不再写死 104 —— 窗口一宽就变成 11~12 列小卡，末排还空一半。
+        // 现在列数封顶 8、卡片宽平分整行（104~190），一行正好铺满。
+        private int MinCW { get { return Dpi.S(104); } }
+        private int MaxCW { get { return Dpi.S(190); } }
+        private int MaxCols { get { return 8; } }
+        private int CW
+        {
+            get
+            {
+                int avail = Math.Max(1, Width - Pad * 2);
+                int c = Math.Max(1, Cols);
+                int w = (avail - G * (c - 1)) / c;
+                if (w > MaxCW) w = MaxCW;
+                if (w < MinCW) w = MinCW;
+                return w;
+            }
+        }
+        private int CH { get { return Math.Max(Dpi.S(58), CW * 58 / 104); } }
         private int TH { get { return Dpi.S(18); } }
         private int Pad { get { return Dpi.S(2); } }
 
         public RecGrid()
         {
+            gate = new HoverGate(this, delegate(int i)
+            {
+                if (i < 0 || i >= items.Count || HoverItem == null) return;
+                HoverItem(items[i]);
+            });
             fadeTimer.Interval = 16;                       // 60fps
             fadeTimer.Tick += delegate
             {
@@ -7870,13 +7900,46 @@ namespace Installer
             BackColor = Theme.Surface;
         }
 
-        private int Cols { get { int w = Width - Pad * 2 + G; return Math.Max(0, w / (CW + G)); } }
+        private int Cols
+        {
+            get
+            {
+                int w = Width - Pad * 2 + G;
+                int c = Math.Max(0, w / (MinCW + G));
+                if (c > MaxCols) c = MaxCols;
+                return c;
+            }
+        }
         private int Rows { get { int h = Height - Pad * 2 + G; return Math.Max(0, h / (CH + TH + G)); } }
         public int Capacity { get { return Cols * Rows; } }
+        /// <summary>一行占多高（卡片 + 标题 + 间距）：外层排版按它给推荐区留高度，别再写死 84</summary>
+        public int Pitch { get { return CH + TH + G; } }
+        /// <summary>实际用掉的整行数（没卡片时返回 0）：外层据此给面板收高，别按 4 行满额留空排（2026-12-08）</summary>
+        public int RowsUsed
+        {
+            get
+            {
+                if (items.Count == 0) return 0;
+                int cols = Math.Max(1, Cols);
+                return (Shown + cols - 1) / cols;
+            }
+        }
+        /// <summary>只画整行：末排留半截空位比少给两张还难看（2026-12-08 用户提）</summary>
+        private int Shown
+        {
+            get
+            {
+                int cols = Math.Max(1, Cols);
+                int n = Math.Min(items.Count, Capacity);
+                if (n < cols) return n;
+                return (n / cols) * cols;
+            }
+        }
 
         public void ShowSkeleton()
         {
             skeleton = true; hover = -1; emptyText = ""; emptyHint = "";
+            gate.Reset();
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
             pics.Clear(); items.Clear(); fadeAt.Clear();
             Pulse.Watch(this);                 // 骨架挂着就一直扫，内容到了再 Forget
@@ -7889,6 +7952,7 @@ namespace Installer
             pics.Clear(); items.Clear(); fadeAt.Clear();
             Pulse.Forget(this);
             skeleton = false; hover = -1; emptyText = ""; emptyHint = "";
+            gate.Reset();
             int n = Math.Min(its.Count, imgs.Count);
             for (int i = 0; i < n; i++) { items.Add(its[i]); pics.Add(imgs[i]); }
             imgs.Clear();                       // 所有权转过来，调用方别再释放
@@ -7905,6 +7969,7 @@ namespace Installer
             pics.Clear(); items.Clear(); fadeAt.Clear();
             Pulse.Forget(this);
             skeleton = false; hover = -1; emptyHot = false;
+            gate.Reset();
             emptyText = text ?? ""; emptyHint = hint ?? "";
             Invalidate();
         }
@@ -7975,7 +8040,7 @@ namespace Installer
 
         private int HitTest(Point p)
         {
-            int cap = Math.Min(items.Count, Capacity);
+            int cap = Shown;
             for (int i = 0; i < cap; i++)
             {
                 Rectangle r = CardRect(i);
@@ -8005,7 +8070,7 @@ namespace Installer
                 return;
             }
             if (items.Count == 0 && emptyText.Length > 0) { DrawEmpty(g); return; }
-            int cap = Math.Min(items.Count, Capacity);
+            int cap = Shown;
             bool needShimmer = false;      // 这一帧画没画骨架：没画就把扫光定时器停掉，别空转（2026-12-01）
             // 2026-12-04：不再有「前沿」限制 —— 卡片一次全列出来，谁还没图谁自己扫光，
             // 图在哪张到就哪张替换，互不挡路（以前后面全空着等第一张，看着像卡死了）。
@@ -8141,7 +8206,7 @@ namespace Installer
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { try { Pulse.Forget(this); } catch { } }
+            if (disposing) { try { Pulse.Forget(this); } catch { } try { gate.Dispose(); } catch { } }
             base.Dispose(disposing);
         }
 
@@ -8155,16 +8220,19 @@ namespace Installer
                 return;
             }
             int i = HitTest(e.Location);
-            if (i == hover) return;
-            hover = i;
-            Invalidate();
-            if (i >= 0 && i < items.Count && HoverItem != null) HoverItem(items[i]);
+            if (i != hover)
+            {
+                hover = i;
+                Invalidate();                 // 提亮跟手：只表示"手指现在在哪"
+            }
+            gate.Move(i, e.Location);         // 换详情等停稳，横穿卡片墙不再一路乱跳（2026-12-08）
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
             if (emptyHot || copyHot) { emptyHot = false; copyHot = false; Cursor = Cursors.Default; Invalidate(); }
+            gate.Leave();                     // 鼠标离开就撤掉待定，别把已经显示的详情换掉
             if (hover < 0) return;
             hover = -1;
             Invalidate();
