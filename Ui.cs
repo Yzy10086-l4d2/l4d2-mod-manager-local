@@ -1899,14 +1899,21 @@ namespace Installer
         /// 方案分享要的清单：顶部选了方案就按那套方案，没选就按当前勾选。
         /// 2026-12-08 用户定：只给 MOD 列表，不带「装在哪」。
         /// </summary>
-        internal void ShareSource(out string title, out List<string> keys)
+        internal string CurrentProfileName()
+        {
+            return selectedProfile == null ? "" : selectedProfile;
+        }
+
+        /// <summary>which 为空 = 当前勾选；否则取那一套存好的方案（分享页要能挑）</summary>
+        internal void ShareSource(string which, out string title, out List<string> keys)
         {
             keys = new List<string>();
             title = "";
             List<string> src = null;
-            if (selectedProfile != null && selectedProfile.Length > 0)
+            string pick = which != null && which.Length > 0 ? which : selectedProfile;
+            if (pick != null && pick.Length > 0)
             {
-                Profile p = ProfileStore.Load(selectedProfile);
+                Profile p = ProfileStore.Load(pick);
                 if (p != null) { title = p.Name; src = p.Mods; }
             }
             if (src == null || src.Count == 0)
@@ -3042,6 +3049,9 @@ namespace Installer
                     RefreshConflicts(true);
                     if (treeView != null) { RebuildViews(); treeView.Sync(); }
                     RefreshMods();
+                    // 2026-12-08 用户报「下完一个，下载页其它 MOD 全变未归类」：下载页把位置名缓存住了，
+                    // 树重建完必须让它重算一遍，否则要退出这一页再进才恢复。
+                    try { if (galleryWindow != null && !galleryWindow.IsDisposed) galleryWindow.RefreshDownsNow(); } catch { }
                     if (downloaded != null && downloaded.Length > 0) EnableDownloaded(downloaded);
                     RefreshGameNow();
                     Core.Log("OK", "自动刷新完成");

@@ -1053,8 +1053,6 @@ namespace Installer
         private int recPage;                                   // 上一批推荐用的页码（换一换要避开它）
         private readonly HashSet<string> recShown = new HashSet<string>(StringComparer.Ordinal);   // 本会话已经露过脸的推荐 id
         private readonly FlatButton btnRecShuffle = new FlatButton();
-        private int recDetailToken;                     // 悬停换条目后，在途的大图作废
-        private Image recBigPic;                        // 详情栏当前那张大图（我们自己管释放）
         // 每次开程序推荐不同的东西：搜索页码随机（1~3），不落缓存；缓存只留一份防同一次会话重复拉
         private static readonly Random recRnd = new Random();
         private readonly SlotTree body;
@@ -1365,7 +1363,7 @@ namespace Installer
             recPanel.Controls.Add(recTitle);
 
             recGrid = new RecGrid();
-            recGrid.HoverItem += delegate(WsItem it) { ShowRecDetail(it); };
+            // 2026-12-08 用户定：推荐卡不做悬停（鼠标划过就换右侧详情会打断拖动与浏览）；要看点一下开工坊窗口
             recGrid.Pick += delegate(WsItem it) { OpenRecPick(it); };
             recGrid.Retry += delegate { RefreshRecommend(); };
             recGrid.CopyDiag += delegate { CopyWorkshopDiag(); };
@@ -4905,7 +4903,7 @@ namespace Installer
                         // 从「最新发布」里抽：换一换在最新那两页之间轮换，再打散 —— 不再给热门的同一批
                         // 有 key 时只发一条：备选词是串行请求，一条 1~2 秒，三条就把"换一换"拖垮了
                         string[] useAlts = Workshop.HasApiKey ? new string[0] : recAliases;
-                        try { steamGot = Workshop.SearchWithAliases(recQ, useAlts, "mostrecent", pg, keyTag, 2, 1, out pc); }
+                        try { steamGot = Workshop.SearchWithAliases(recQ, useAlts, "textsearch", pg, keyTag, 2, 1, out pc); }
                         catch { }
                     });
                     steamTh.IsBackground = true;
@@ -5004,47 +5002,6 @@ namespace Installer
         private void ShowRecSkeleton()
         {
             recGrid.ShowSkeleton();
-        }
-
-        /// <summary>
-        /// 鼠标悬停到一张推荐上：右侧详情栏按「已选 MOD」同一套排版显示它（封面/标题/订阅数/简介）。
-        /// 底部那句"双击去工坊…"用户说白占位置，不给了；点一下就直接开窗口。
-        /// </summary>
-        private void ShowRecDetail(WsItem it)
-        {
-            if (peek == null || it == null) return;
-            Image pic = null;
-            try { pic = recGrid.PicOf(it); } catch { }
-            int dtok = ++recDetailToken;
-            string meta = it.Subs > 0
-                ? Lang.F("订阅 {0} · 浏览 {1}", WsText.Compact(it.Subs), WsText.Compact(it.Views))
-                : Lang.F("浏览 {0}", WsText.Compact(it.Views));
-            if (recGrid.DownloadedIds.Contains(it.Id)) meta += Lang.S("　·　已下载");
-            string desc = WsText.Clean(it.Desc ?? "");
-            if (desc.Length > 700) desc = desc.Substring(0, 700) + "…";
-            peek.ShowImage(it.Title ?? "", meta, Lang.S("来源：") + Workshop.SourceLabel(it), pic, "", desc);
-
-            // 卡片图只有 104×58，塞进详情栏必然糊；后台按详情尺寸再取一张大的换上去
-            string url = it.Preview, id = it.Id, title = it.Title ?? "";
-            if (string.IsNullOrEmpty(url)) return;
-            int w = Math.Max(320, Dpi.S(560)), h = w * 9 / 16;
-            System.Threading.Tasks.Task.Run(delegate
-            {
-                Image big = null;
-                try { big = WsThumb.LoadCover(url, id, w, h); } catch { }
-                if (big == null) return;
-                try
-                {
-                    BeginInvoke((MethodInvoker)delegate
-                    {
-                        if (dtok != recDetailToken) { try { big.Dispose(); } catch { } return; }
-                        if (recBigPic != null) { try { recBigPic.Dispose(); } catch { } }
-                        recBigPic = big;
-                        peek.ShowImage(title, meta, Lang.S("来源：") + Workshop.SourceLabel(it), big, "", desc);
-                    });
-                }
-                catch { try { big.Dispose(); } catch { } }
-            });
         }
 
         /// <summary>把搜到的东西交给卡片墙：能放几个就画几个（没有滚动条）。</summary>
@@ -7840,11 +7797,10 @@ namespace Installer
 
     /// <summary>
     /// 工坊推荐的卡片墙：自绘（细边框 + 悬停高亮），**不放滚动条** —— 一屏能放几个就放几个。
-    /// 悬停 → HoverItem（右侧详情跟着换）；单击 → Pick（单开一个工坊窗口看）。
+    /// 单击 → Pick（单开一个工坊窗口看）；2026-12-08 用户定：不做悬停换详情。
     /// </summary>
     internal sealed class RecGrid : Control
     {
-        private readonly HoverGate gate;     // 悬停确认：停稳约 220ms 才换右侧详情（2026-12-08）
         /// <summary>已下载的工坊 ID：卡片右上角打「已下载」角标（以前推荐区完全不知道这件事）。</summary>
         public readonly HashSet<string> DownloadedIds = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<WsItem> items = new List<WsItem>();
@@ -7858,7 +7814,6 @@ namespace Installer
         private DateTime fadeTimerStart = DateTime.Now;
 
         public event Action<WsItem> Pick;
-        public event Action<WsItem> HoverItem;
         public event Action Retry;                 // 失败态那张卡片：点一下就重搜
         public event Action CopyDiag;              // 卡片右下角「复制诊断」：用户粘给我们看
 
@@ -7891,11 +7846,6 @@ namespace Installer
 
         public RecGrid()
         {
-            gate = new HoverGate(this, delegate(int i)
-            {
-                if (i < 0 || i >= items.Count || HoverItem == null) return;
-                HoverItem(items[i]);
-            });
             fadeTimer.Interval = 16;                       // 60fps
             fadeTimer.Tick += delegate
             {
@@ -7946,7 +7896,6 @@ namespace Installer
         public void ShowSkeleton()
         {
             skeleton = true; hover = -1; emptyText = ""; emptyHint = "";
-            gate.Reset();
             foreach (Image p in pics) { try { p.Dispose(); } catch { } }
             pics.Clear(); items.Clear(); fadeAt.Clear();
             Pulse.Watch(this);                 // 骨架挂着就一直扫，内容到了再 Forget
@@ -7959,7 +7908,6 @@ namespace Installer
             pics.Clear(); items.Clear(); fadeAt.Clear();
             Pulse.Forget(this);
             skeleton = false; hover = -1; emptyText = ""; emptyHint = "";
-            gate.Reset();
             int n = Math.Min(its.Count, imgs.Count);
             for (int i = 0; i < n; i++) { items.Add(its[i]); pics.Add(imgs[i]); }
             imgs.Clear();                       // 所有权转过来，调用方别再释放
@@ -7976,7 +7924,6 @@ namespace Installer
             pics.Clear(); items.Clear(); fadeAt.Clear();
             Pulse.Forget(this);
             skeleton = false; hover = -1; emptyHot = false;
-            gate.Reset();
             emptyText = text ?? ""; emptyHint = hint ?? "";
             Invalidate();
         }
@@ -8213,7 +8160,7 @@ namespace Installer
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { try { Pulse.Forget(this); } catch { } try { gate.Dispose(); } catch { } }
+            if (disposing) { try { Pulse.Forget(this); } catch { } }
             base.Dispose(disposing);
         }
 
@@ -8232,14 +8179,12 @@ namespace Installer
                 hover = i;
                 Invalidate();                 // 提亮跟手：只表示"手指现在在哪"
             }
-            gate.Move(i, e.Location);         // 换详情等停稳，横穿卡片墙不再一路乱跳（2026-12-08）
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
             if (emptyHot || copyHot) { emptyHot = false; copyHot = false; Cursor = Cursors.Default; Invalidate(); }
-            gate.Leave();                     // 鼠标离开就撤掉待定，别把已经显示的详情换掉
             if (hover < 0) return;
             hover = -1;
             Invalidate();

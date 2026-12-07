@@ -265,6 +265,7 @@ namespace Installer
         private int page;
         private Label lblMake, lblLocalHead, lblStat, lblMiss;
         private TextBox txtCode, txtLocal, txtIn;
+        private ComboBox cmbSrc;            // 分享哪一套：全部已存方案 + 当前勾选
         private FlatButton btnTabMake, btnTabTake, btnCopy, btnSave, btnParse, btnPickTxt, btnAll, btnDown;
         private Panel pnlMake, pnlTake;
         private ScrollHost host;
@@ -338,6 +339,24 @@ namespace Installer
             lblMake.ForeColor = Theme.Ink2;
             lblMake.AutoEllipsis = true;
             pnlMake.Controls.Add(lblMake);
+
+            cmbSrc = new ComboBox();
+            cmbSrc.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbSrc.FlatStyle = FlatStyle.Flat;
+            cmbSrc.BackColor = Theme.SurfaceAlt;
+            cmbSrc.ForeColor = Theme.Ink;
+            cmbSrc.Font = Theme.UISmall;
+            cmbSrc.Items.Add("当前勾选（没选定方案时用这个）");
+            List<string> profs = ProfileStore.ListProfiles();
+            foreach (string pn in profs) cmbSrc.Items.Add(pn);
+            string curName = "";
+            try { curName = ui.CurrentProfileName(); } catch { }
+            int curIdx = 0;
+            for (int pi = 0; pi < profs.Count; pi++)
+                if (string.Equals(profs[pi], curName, StringComparison.OrdinalIgnoreCase)) { curIdx = pi + 1; break; }
+            cmbSrc.SelectedIndex = curIdx;
+            cmbSrc.SelectedIndexChanged += delegate { BuildCode(); };
+            pnlMake.Controls.Add(cmbSrc);
 
             txtCode = new TextBox();
             txtCode.Multiline = true;
@@ -455,10 +474,11 @@ namespace Installer
 
             int iw = pnlMake.Width, ih = pnlMake.Height;
             lblMake.SetBounds(0, 0, iw, S(20));
-            txtCode.SetBounds(0, S(26), iw, S(150));
-            btnCopy.SetBounds(0, S(184), S(110), Theme.H);
-            btnSave.SetBounds(S(118), S(184), S(150), Theme.H);
-            int localTop = S(184) + Theme.H + S(14);
+            cmbSrc.SetBounds(0, S(24), iw, S(26));
+            txtCode.SetBounds(0, S(56), iw, S(132));
+            btnCopy.SetBounds(0, S(196), S(110), Theme.H);
+            btnSave.SetBounds(S(118), S(196), S(150), Theme.H);
+            int localTop = S(196) + Theme.H + S(12);
             lblLocalHead.SetBounds(0, localTop, iw, S(20));
             txtLocal.SetBounds(0, localTop + S(22), iw, Math.Max(S(60), ih - localTop - S(22)));
 
@@ -501,7 +521,9 @@ namespace Installer
             List<ShareRef> refs = new List<ShareRef>();
             List<string> keys = null;
             string title = "";
-            try { ui.ShareSource(out title, out keys); }
+            int pickIdx = cmbSrc == null ? 0 : cmbSrc.SelectedIndex;
+            string pickProfile = pickIdx > 0 ? Convert.ToString(cmbSrc.SelectedItem) : "";
+            try { ui.ShareSource(pickProfile, out title, out keys); }
             catch (Exception ex) { Core.Log("WARN", "SHARE 取方案失败: " + ex.Message); }
             srcTitle = title;
             localNames.Clear();
@@ -564,9 +586,16 @@ namespace Installer
         {
             try
             {
-                string dir = Core.LogDir;
                 string name = "方案分享_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt";
-                string f = Path.Combine(dir, name);
+                SaveFileDialog sd = new SaveFileDialog();
+                sd.Title = "分享码存到哪里";
+                sd.Filter = "分享码文件 (*.txt)|*.txt|所有文件 (*.*)|*.*";
+                sd.FileName = name;
+                sd.AddExtension = true;
+                sd.DefaultExt = "txt";
+                try { sd.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); } catch { }
+                if (sd.ShowDialog(this) != DialogResult.OK) return;
+                string f = sd.FileName;
                 StringBuilder sb = new StringBuilder();
                 sb.AppendLine("# L4D2 MOD 管理工具 · 方案分享码");
                 sb.AppendLine("# 来源：" + (srcTitle.Length > 0 ? srcTitle : "当前勾选"));

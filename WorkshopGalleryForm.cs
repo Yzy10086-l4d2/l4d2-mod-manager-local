@@ -128,6 +128,7 @@ namespace Installer
         private readonly DownloadsPage downsPage;       // 并进来的「我的下载」页（2026-11-30）
         private bool fromDowns;                         // 详情页是从「我的下载」点进来的：返回要回那一页
         internal bool DetailOnly;                       // 只当详情页用（前置底座右键开的）：返回 = 关窗口
+        private bool fromRec;                          // 从主界面推荐区点进来的详情：返回 = 关窗口回主界面（2026-12-08 用户要求，不再回卡片墙）
         private bool skipDetailRestore;                 // 切页时别顺手把上一次的详情拉回来（下面 OpenDetailFromDowns 用）
         // 详情页一层层点下去的历史（配套 → 它的配套、合集 → 合集里的 MOD、正文链接）。
         // 返回键 / Esc / 鼠标侧键都按这个栈原路退回，栈空了才回卡片墙或下载页。2026-12-03 用户要求。
@@ -428,6 +429,8 @@ namespace Installer
             animTick.Start();
             descFlow.BackColor = Theme.Surface;
             descFlow.AutoScroll = true;
+            // 2026-12-08 用户报「右侧白条不跟着滚」：滚动是面板自己发的 Scroll，必须当场重画那条自绘的条
+            descFlow.Scroll += delegate { if (barFlow.Visible) barFlow.Invalidate(); };
             descFlow.Visible = false;
             descBox.Controls.Add(descFlow);
             // 同正文那套：面板加宽一个条宽，系统条被裁到容器外；右侧盖板自己画 4px 细条
@@ -1143,6 +1146,7 @@ namespace Installer
         internal void ShowItemFrom(string query, WsItem it)
         {
             if (it == null) return;
+            fromRec = true;                  // 从外面（推荐区）点进来：这一层没有卡片墙，返回就是关窗口
             detailStack.Clear();             // 从外面点进来是新的一层，别带着上一次的历史
             if (!string.IsNullOrEmpty(query)) txtQuery.Text = query;
             // 外部来源（GameBanana 等）的条目：直接进详情，不再去敲 Steam 搜索
@@ -1159,6 +1163,7 @@ namespace Installer
         internal void SetQuery(string q)
         {
             if (string.IsNullOrEmpty(q)) return;
+            fromRec = false;                 // 只按搜索词开：返回停在结果墙上，这是正常一层
             txtQuery.Text = q;
             if (ready && !busy) DoSearch(1);
         }
@@ -1619,6 +1624,8 @@ namespace Installer
             // 只显示一条详情的窗口（前置底座右键开的）：没有卡片墙可回，返回就是关掉它，
             // 让焦点回到底下那层（前置底座 / 主界面）。2026-12-02 用户报「返回跑回工坊画廊」。
             if (DetailOnly) { Close(); return; }
+            // 从推荐区点进来：上面没有卡片墙可回，返回就关掉本窗口，回到推荐区（用户 2026-12-08 报「多跳一层画廊」）
+            if (fromRec) { fromRec = false; Close(); return; }
             // 从「我的下载」点卡片进来的详情页：返回应该回下载页，不是回卡片墙
             if (fromDowns)
             {
@@ -2190,6 +2197,7 @@ namespace Installer
             if (detail != null && detail.Visible)
             {
                 barDesc.Invalidate();
+                if (descFlow.Visible) barFlow.Invalidate();
                 if (cmtBox.Visible) barCmt.Invalidate();
             }
             if (anims.Count == 0) return;
@@ -3355,6 +3363,13 @@ namespace Installer
             Application.DoEvents();
             return "downsPage=" + downsPage.Bounds + " items=" + downsPage.ItemCountForTest();
 
+        }
+
+        /// <summary>主界面重扫/重建树之后叫一声：下载页的位置胶囊要按新库重算（2026-12-08）。</summary>
+        internal void RefreshDownsNow()
+        {
+            try { if (downsPage != null && downsPage.Visible) downsPage.RefreshPage(); }
+            catch { }
         }
 
         internal string DownsRowsForTest() { return downsPage.ItemsDumpForTest();
