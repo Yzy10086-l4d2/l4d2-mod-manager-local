@@ -271,9 +271,15 @@ namespace Installer
 
             cboSort.DropDownStyle = ComboBoxStyle.DropDownList;
             Theme.Dress(cboSort);
-            cboSort.Items.Add(new GalChoice { Label = "最多订阅", Sort = "mostsubscribed" });
+            // 2026-12-08 网友反馈「输入关键词找不到对应的 MOD」：以前搜索一律按趋势排，
+            // 冷门但对得上的 MOD 挤不进第一页。工坊只有 textsearch 这一档是按关键词命中的，加进来并默认选中；
+            // 没打字时它自动退回趋势（见 EffectiveSort），行为跟老版本一样。
+            cboSort.Items.Add(new GalChoice { Label = "最相关", Sort = "textsearch" });
+            // 2026-12-08 用户定：工坊网页压根没有「按订阅数」这一档，选了就是趋势 —— 把情况写在下拉里，别装成能用。
+            cboSort.Items.Add(new GalChoice { Label = "最多订阅（按趋势）", Sort = "mostsubscribed" });
             cboSort.Items.Add(new GalChoice { Label = "最高评价", Sort = "toprated" });
-            cboSort.Items.Add(new GalChoice { Label = "最新", Sort = "newestfirst" });
+            // 工坊网页只认 mostrecent；以前发的是 newestfirst，服务器不认、悄悄当成趋势 —— 顺手纠对
+            cboSort.Items.Add(new GalChoice { Label = "最新", Sort = "mostrecent" });
             cboSort.Items.Add(new GalChoice { Label = "趋势", Sort = "trend" });
             cboSort.SelectedIndex = 0;
             // 切排序 = 换了一批要看的 MOD，立即按新排序重搜。
@@ -626,7 +632,17 @@ namespace Installer
 
             int bx = W - m;
             segMode.SetBounds(bx - S(184), y, S(184), S(RH)); bx -= S(184) + S(8);
-            cboSort.SetBounds(bx - S(104), y, S(104), S(RH)); bx -= S(104) + S(8);
+            // 2026-12-08：标签改成「最多订阅（按趋势）」后比原来长一倍，写死 104 会把字切掉。
+            // 按最长的那条量宽度（FitW 返回设计值，26 = 下拉箭头 + 两侧留白），宽度跟着字走，以后改文案不用再对数字。
+            int sortW = S(104);
+            foreach (object o in cboSort.Items)
+            {
+                GalChoice gc = o as GalChoice;
+                if (gc == null) continue;
+                int w = S(Theme.FitW(gc.Label, Theme.UI, 0, 26));
+                if (w > sortW) sortW = w;
+            }
+            cboSort.SetBounds(bx - sortW, y, sortW, S(RH)); bx -= sortW + S(8);
             btnSearch.SetBounds(bx - S(68), y, S(68), S(RH)); bx -= S(68) + S(8);
             int qx = m + S(40) + S(150) + S(8);
             txtQuery.SetBounds(qx, y, Math.Max(S(120), bx - S(8) - qx), S(RH));
@@ -1018,6 +1034,20 @@ namespace Installer
         }
 
         /// <summary>
+        /// 下拉 + 输入框 → 这次真发给工坊的排序。
+        /// 「最相关」只在用户自己打了关键词时成立：按分类点进来（比如「近战」→ melee）文本没有可比性，
+        /// 硬按文本排会把一屏热门换成几个文件名碰巧带 melee 的包，所以退回趋势。
+        /// </summary>
+        private string EffectiveSort()
+        {
+            GalChoice s = cboSort.SelectedItem as GalChoice;
+            string sort = s == null ? "textsearch" : s.Sort;
+            if (string.Equals(sort, "textsearch", StringComparison.OrdinalIgnoreCase)
+                && txtQuery.Text.Trim().Length == 0) sort = "trend";
+            return sort;
+        }
+
+        /// <summary>
         /// 取一页。append=false 是换搜索（替换整面墙），append=true 是翻页（往后接）。
         ///
         /// 到底的判断靠「这一页返回的 id 不足 30 个」——原来用 items.Count >= 20 当「还有下一页」，
@@ -1043,8 +1073,7 @@ namespace Installer
             string tag = "";
             if (q.Length == 0 && c != null) { q = c.Query; tag = c.Tag; }   // 自己打字的搜索不带分类标签
             string[] alts = (q.Length > 0 && c != null && txtQuery.Text.Trim().Length == 0) ? (c.Aliases ?? new string[0]) : new string[0];
-            GalChoice s = cboSort.SelectedItem as GalChoice;
-            string sort = s == null ? "mostsubscribed" : s.Sort;
+            string sort = EffectiveSort();
 
             busy = true;
             busySince = DateTime.Now;
@@ -1197,8 +1226,7 @@ namespace Installer
             string q = txtQuery.Text.Trim();
             if (q.Length == 0 && c != null) q = c.Query;
             string[] altsP = (q.Length > 0 && c != null && txtQuery.Text.Trim().Length == 0) ? (c.Aliases ?? new string[0]) : new string[0];
-            GalChoice so = cboSort.SelectedItem as GalChoice;
-            string sort = so == null ? "mostsubscribed" : so.Sort;
+            string sort = EffectiveSort();
             int p = page + 1;
             prefetching = true;
 

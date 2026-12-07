@@ -2280,7 +2280,7 @@ namespace Installer
             StringBuilder u = new StringBuilder();
             u.Append("https://steamcommunity.com/workshop/browse/?appid=").Append(AppId);
             u.Append("&section=readytouseitems");
-            if (!string.IsNullOrEmpty(sort)) u.Append("&browsesort=").Append(sort);
+            u.Append("&browsesort=").Append(WebSort(sort, query));
             if (!string.IsNullOrEmpty(query)) u.Append("&searchtext=").Append(Uri.EscapeDataString(query));
             if (page > 1) u.Append("&p=").Append(page);
             return ParseBrowse(Get(u.ToString()));
@@ -2416,12 +2416,28 @@ namespace Installer
             }
         }
 
+        /// <summary>
+        /// 排序名 → 真正发给网页接口的 browsesort。
+        /// 2026-12-08 实测（appid=550，searchtext=ak47）：工坊网页认 trend / mostrecent / toprated / textsearch，
+        /// 不认的值一律悄悄退回 trend —— 以前「最新」发的是 newestfirst，「最多订阅」发的是 mostsubscribed，
+        /// 两个都落在这个坑里（选了什么都是趋势）。textsearch 就是工坊的「按关键词命中」那一档。
+        /// 没有关键词时 textsearch 没有意义，退回趋势。
+        /// </summary>
+        static string WebSort(string sort, string query)
+        {
+            string s = (sort ?? "").Trim();
+            if (s.Length == 0) return "trend";
+            if (string.Equals(s, "textsearch", StringComparison.OrdinalIgnoreCase))
+                return string.IsNullOrEmpty(query) ? "trend" : "textsearch";
+            if (string.Equals(s, "newestfirst", StringComparison.OrdinalIgnoreCase)) return "mostrecent";
+            return s;
+        }
         static List<WsItem> SearchByWeb(string query, string sort, int page, string tag)
         {
             StringBuilder u = new StringBuilder();
             u.Append("https://steamcommunity.com/workshop/browse/?appid=").Append(AppId);
             u.Append("&section=readytouseitems");
-            if (!string.IsNullOrEmpty(sort)) u.Append("&browsesort=").Append(sort);
+            u.Append("&browsesort=").Append(WebSort(sort, query));
             if (!string.IsNullOrEmpty(query)) u.Append("&searchtext=").Append(Uri.EscapeDataString(query));
             // 标签过滤比文本准：地图只有 Campaigns 标签、特感只有 Special Infected 标签，光靠文本词搜不准
             if (!string.IsNullOrEmpty(tag)) u.Append("&requiredtags%5B%5D=").Append(Uri.EscapeDataString(tag));
@@ -2977,10 +2993,14 @@ namespace Installer
         /// <summary>排序 → QueryFiles 的 query_type 枚举。有搜索词时按文本搜索，否则按热度/订阅。</summary>
         static int ApiQueryType(string sort, string query)
         {
+            // 2026-12-08：加了「最相关」= 文本命中那一档；没关键词时它没有意义，跟趋势一样处理。
+            if (string.Equals(sort, "textsearch", StringComparison.OrdinalIgnoreCase))
+                return string.IsNullOrEmpty(query) ? 3 : 11;
             if (!string.IsNullOrEmpty(query)) return 11;                      // RankedByTextSearch
             if (string.Equals(sort, "trend", StringComparison.OrdinalIgnoreCase)) return 3;   // RankedByTrend
             if (string.Equals(sort, "mostsubscribed", StringComparison.OrdinalIgnoreCase)) return 12;
             if (string.Equals(sort, "mostrecent", StringComparison.OrdinalIgnoreCase)) return 1;
+            if (string.Equals(sort, "newestfirst", StringComparison.OrdinalIgnoreCase)) return 1;   // 老名字，留着兼容
             return 3;
         }
 
@@ -5408,7 +5428,9 @@ namespace Installer
         {
             int bad = 0;
             // 用 SearchItems（浏览页直解）测 —— 这是画廊/列表的真实路径
-            List<WsItem> items = SearchItems(query, "mostsubscribed", 1);
+            // 2026-12-08：画廊默认排序已改成「最相关」(textsearch)，这个联网自检就跟着测真实默认值，
+            // 别再用 mostsubscribed —— 那个值工坊网页其实不认，测的是「趋势」。
+            List<WsItem> items = SearchItems(query, "textsearch", 1);
             Core.Log("INFO", "WSS 搜「" + query + "」第 1 页 = " + items.Count + " 个");
             if (items.Count < 5)
             {
@@ -5430,7 +5452,7 @@ namespace Installer
             }
 
             // 翻页：画廊现在是「往下滑就往后追加」，全靠这两点 —— 第 2 页取得到、且和第 1 页不重复。
-            List<WsItem> p2 = SearchItems(query, "mostsubscribed", 2);
+            List<WsItem> p2 = SearchItems(query, "textsearch", 2);
             Core.Log("INFO", "WSS 第 2 页 = " + p2.Count + " 个");
             if (p2.Count == 0)
             {
