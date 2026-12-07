@@ -2568,7 +2568,13 @@ namespace Installer
                 Image img;
                 bool anim = false;
                 WsAnim wa = null;
-                if (isMain) img = WsThumb.Load(it.Preview, it.Id, pw * 2, ph * 2);
+                if (isMain)
+                {
+                    // 主图也走帧袋：工坊主图本身是 GIF/动图时，以前只画第一帧（2026-12-08 用户报「根本不播」）
+                    wa = WsThumb.LoadAnimMain(it.Preview, it.Id, pw * 2, ph * 2);
+                    img = wa.Frames.Count > 0 ? wa.Frames[0] : null;
+                    anim = wa.IsAnim;
+                }
                 else
                 {
                     wa = WsThumb.LoadAnim(url, key, pw * 2, ph * 2);
@@ -2590,14 +2596,14 @@ namespace Installer
                 Ui(delegate()
                 {
                     if (token != detailToken || at != shotAt) { if (wa != null) wa.Dispose(); else got.Dispose(); return; }
-                    // 动图不能 Dispose：ImageAnimator 还挂着它，释放后一画就抛 GDI+ 一般性错误（12-03 真机复现）
+                    // 正在播的动图（帧袋归 PlayAnim 管）不要在这里 Dispose，换下一张时由 StopAnim 统一收
                     if (picHero.Image != null && !heroAnim) picHero.Image.Dispose();
                     picHero.Image = got;
                     heroAnim = a2;
                     if (wa != null && wa.IsAnim) PlayAnim(picHero, wa);   // 动图 WebP：大图上直接播
                     // 主图是动图时只挂角标、不盖说明文字（那段字会糊在图上）；其它格才提示
                     lblHeroHint.Visible = a2 && !isMain;
-                    if (a2) lblHeroHint.Text = Lang.S("（这是动图：这里只播第一帧，点图用浏览器看完整版）");
+                    if (a2) lblHeroHint.Text = Lang.S("（这是动图，正在播；点图用浏览器看原图）");
                     Workshop.WsShot cur = (shotAt >= 0 && shotAt < shots.Count) ? shots[shotAt] : null;
                     if (cur != null && a2) { cur.IsAnim = true; UpdateShotNav(); }
                 });

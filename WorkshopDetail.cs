@@ -569,29 +569,130 @@ namespace Installer
         /// 动图：能给出多帧就返回整袋（动图 WebP），给不出就退回单帧（LoadShot 那一路）。
         /// 只给单帧时 Frames 里也有一张，调用方不用判空两次。
         /// </summary>
-        internal static WsAnim LoadAnim(string url, string key, int maxW, int maxH)
+        internal static bool IsGif(byte[] d)
+        {
+            return d != null && d.Length > 6 && d[0] == 0x47 && d[1] == 0x49 && d[2] == 0x46;
+        }
+
+        /// <summary>
+        /// GIF 逐帧解成「已经缩好」的单帧位图（2026-12-08）。
+        /// 以前把 GIF 交给 PictureBox「自己动」，实际它只会停在第一帧 —— 这就是用户看到的「动图根本不播」。
+        /// 这里用 SelectActiveFrame 一帧帧取出来，和动图 WebP 走同一套换帧口袋，界面层不用分格式。
+        /// </summary>
+        internal static List<Image> DecodeGifFrames(byte[] data, int maxW, int maxH, out int[] delays)
+        {
+            delays = new int[0];
+            List<Image> got = new List<Image>();
+            if (!IsGif(data) || maxW <= 0 || maxH <= 0) return got;
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(data))
+                using (Image g = Image.FromStream(ms))
+                {
+                    int n = g.GetFrameCount(System.Drawing.Imaging.FrameDimension.Time);
+                    if (n <= 1) return got;
+                    List<int> ds = new List<int>();
+                    try
+                    {
+                        System.Drawing.Imaging.PropertyItem pi = g.GetPropertyItem(0x5100);
+                        int step = n > 0 ? pi.Len / n : 0;
+                        if (step >= 4)
+                            for (int k = 0; k < n; k++)
+                            {
+                                int v = BitConverter.ToInt32(pi.Value, k * step);
+                                ds.Add(v <= 0 ? 100 : v * 10);          // GIF 的延时单位是 1/100 秒
+                            }
+                    }
+                    catch { }
+                    double kk = Math.Min((double)maxW / g.Width, (double)maxH / g.Height);
+                    if (kk > 1) kk = 1;
+                    int w = Math.Max(1, (int)(g.Width * kk));
+                    int h = Math.Max(1, (int)(g.Height * kk));
+                    for (int i = 0; i < n; i++)
+                    {
+                        try
+                        {
+                            g.SelectActiveFrame(System.Drawing.Imaging.FrameDimension.Time, i);
+                            got.Add(Flatten(g, w, h));
+                        }
+                        catch { }
+                    }
+                    delays = ds.ToArray();
+                }
+            }
+            catch { got.Clear(); }
+            return got;
+        }
+
+        /// <summary>一份图片字节 → 帧袋（GIF 逐帧解、动图 WebP 走 WPF；都不成就返回空袋）。</summary>
+        static WsAnim FromData(byte[] data, int maxW, int maxH)
         {
             WsAnim a = new WsAnim();
-            byte[] data = Bytes(url, key, maxW, maxH);
-            if (data == null) return a;
+            if (data == null || data.Length < 64) return a;
+            if (IsGif(data))
+            {
+                int[] gd;
+                List<Image> gf = DecodeGifFrames(data, maxW, maxH, out gd);
+                if (gf.Count > 1)
+                {
+                    a.Frames = gf; a.Delays = gd; a.Kind = "gif";
+                    return a;
+                }
+                foreach (Image x in gf) { try { x.Dispose(); } catch { } }
+            }
             if (IsWebp(data))
             {
                 int[] delays = WebpDelays(data);
                 List<Image> frames = DecodeWpfFrames(data, maxW, maxH);
                 if (frames != null && frames.Count > 0)
                 {
-                    a.Frames = frames;
-                    a.Delays = delays;
-                    a.Kind = "webp";
+                    a.Frames = frames; a.Delays = delays; a.Kind = "webp";
                     return a;
                 }
             }
+            return a;
+        }
+
+        internal static WsAnim LoadAnim(string url, string key, int maxW, int maxH)
+        {
+            WsAnim a = new WsAnim();
+            byte[] data = Bytes(url, key, maxW, maxH);
+            a = FromData(data, maxW, maxH);
+            if (a.Frames.Count > 0) return a;
             bool anim = false;
             Image one = LoadShot(url, key, maxW, maxH, false, out anim);
             if (one != null)
             {
                 a.Frames.Add(one);
-                a.Kind = (data.Length > 3 && data[0] == 0x47 && data[1] == 0x49 && data[2] == 0x46) ? "gif" : "";
+                a.Kind = IsGif(data) ? "gif" : (IsWebp(data) ? "webp" : "");
+            }
+            return a;
+        }
+
+        /// <summary>
+        /// 主图（工坊预览封面）的帧袋：优先用已经落盘的原始字节，别为了播放再下一遍。
+        /// 以前主图走的是静态 Load()，主图本身是动图时只能看到第一帧。
+        /// </summary>
+        internal static WsAnim LoadAnimMain(string url, string id, int maxW, int maxH)
+        {
+            WsAnim a = new WsAnim();
+            byte[] data = RawOf(id);
+            if (data == null)
+            {
+                try
+                {
+                    data = WsNet.GetImage(Workshop.ThumbUrl(url, maxW, maxH), Ua);
+                    if (data != null) PutRaw(id, data);
+                }
+                catch { }
+            }
+            a = FromData(data, maxW, maxH);
+            if (a.Frames.Count > 0) return a;
+            Image one = Load(url, id, maxW, maxH);
+            if (one != null)
+            {
+                a.Frames.Add(one);
+                a.Kind = IsGif(data) ? "gif" : (IsWebp(data) ? "webp" : "");
             }
             return a;
         }
