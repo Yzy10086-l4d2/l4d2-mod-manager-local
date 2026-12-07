@@ -52,7 +52,9 @@ namespace Installer
         private readonly Panel descFlow = new Panel();
         private readonly List<Control> flowBlocks = new List<Control>();
         private string descRaw = "";        // 未清洗的原文：只有它还记得图在段落里的位置
-        private int flowW = 0;              // 上一次排版用的宽度，宽度变了要重排
+        private int flowW = 0;              // 可视宽度（不含滚动条），宽度变了要重排
+        private readonly Panel barFlow = new Panel();   // 图文混排正文的滚动条盖板：盖掉系统那条白条
+        private int flowContentH = 0;                   // 图文混排正文的总高（像素模型的滚动范围）
         private readonly System.Windows.Forms.Timer animTick = new System.Windows.Forms.Timer();
         private readonly Label lblHeroHint = new Label();      // 大图没加载出来时的说明（空白块看不出是没图还是坏了）
         private readonly FlatButton btnOpen = new FlatButton();
@@ -68,7 +70,7 @@ namespace Installer
         private readonly Label lblShotTag = new Label();        // 角标：动图 / 视频
         private readonly Label lblDepHead = new Label();        // 「配套 MOD（6）」
         private readonly Panel cmtBox = new Panel();            // 评论容器（和正文一个外观：面板 + 只读多行框）
-        private readonly TextBox txtCmt = new TextBox();
+        private readonly RichTextBox txtCmt = new RichTextBox();      // 评论要分「谁说的」和「说了什么」，纯文本框做不到
         private readonly Label lblCmtHead = new Label();        // 「玩家评论（320），已显示 10 条」
         private readonly FlatButton btnCmtMore = new FlatButton();   // 看更多评论
         private List<Workshop.WsComment> cmts = new List<Workshop.WsComment>();
@@ -344,8 +346,11 @@ namespace Installer
             {
                 using (Pen p = new Pen(Theme.CardEdge))
                     e2.Graphics.DrawRectangle(p, 0, 0, picHero.Width - 1, picHero.Height - 1);
+                if (picHero.Image == null) HeroGhost(e2.Graphics);   // 没图时画首字母，别留一整块空底
             };
             detail.Controls.Add(picHero);
+
+            // 说明文字挂成 picHero 的子控件（同下）：底色透明，叠在图片上也不挡字
 
             // 说明文字挂成 picHero 的子控件：父控件总把自己的子控件画在自己的图上面，
             // 不依赖 z-order，也不用 BringToFront（列表窗口那次用兄弟控件 + BringToFront 没生效）
@@ -407,6 +412,16 @@ namespace Installer
                     e2.Graphics.DrawRectangle(p, 0, 0, descBox.Width - 1, descBox.Height - 1);
             };
             descBox.Controls.Add(txtDesc);
+            // 滚动条：系统的那条在深色底上是白的，把文本框加宽让它的条落到容器外被裁掉，
+            // 右侧自己放一块 17px 的盖板，画 4px 细条并且能拖（见 BarDown / BarMove）。
+            barDesc.BackColor = Theme.Surface;
+            barDesc.Paint += delegate(object s2, PaintEventArgs e2) { PaintBarFor(e2.Graphics, barDesc, txtDesc); };
+            barDesc.MouseDown += delegate(object s2, MouseEventArgs e2) { BarDown(barDesc, txtDesc, e2); };
+            barDesc.MouseMove += delegate(object s2, MouseEventArgs e2) { BarMove(barDesc, txtDesc, e2); };
+            barDesc.MouseUp += delegate(object s2, MouseEventArgs e2) { BarUp(barDesc, txtDesc, e2); };
+            barDesc.MouseWheel += delegate(object s2, MouseEventArgs e2) { BarWheel(barDesc, txtDesc, e2); };
+            descBox.Controls.Add(barDesc);
+            barDesc.BringToFront();          // Add 会排到 z-order 末尾（最底层），不提到最上层就被文本框盖住
             // 动图心跳：40ms 一次，谁到点谁换帧。列表空时就是空转，代价可以忽略。
             animTick.Interval = 40;
             animTick.Tick += delegate { StepAnims(); };
@@ -415,6 +430,16 @@ namespace Installer
             descFlow.AutoScroll = true;
             descFlow.Visible = false;
             descBox.Controls.Add(descFlow);
+            // 同正文那套：面板加宽一个条宽，系统条被裁到容器外；右侧盖板自己画 4px 细条
+            barFlow.BackColor = Theme.Surface;
+            barFlow.Paint += delegate(object s2, PaintEventArgs e2) { PaintBarFor(e2.Graphics, barFlow, descFlow); };
+            barFlow.MouseDown += delegate(object s2, MouseEventArgs e2) { BarDown(barFlow, descFlow, e2); };
+            barFlow.MouseMove += delegate(object s2, MouseEventArgs e2) { BarMove(barFlow, descFlow, e2); };
+            barFlow.MouseUp += delegate(object s2, MouseEventArgs e2) { BarUp(barFlow, descFlow, e2); };
+            barFlow.MouseWheel += delegate(object s2, MouseEventArgs e2) { BarWheel(barFlow, descFlow, e2); };
+            barFlow.Visible = false;
+            descBox.Controls.Add(barFlow);
+            barFlow.BringToFront();
             descPics.BackColor = Theme.Surface;
             descPics.Visible = false;
             descBox.Controls.Add(descPics);
@@ -424,11 +449,14 @@ namespace Installer
             // 不自动翻页：一页 10 条、一页 HTML 15 万字符，只在用户点「看更多评论」时才继续抓。
             txtCmt.Multiline = true;
             txtCmt.ReadOnly = true;
-            txtCmt.ScrollBars = ScrollBars.Vertical;
+            txtCmt.ScrollBars = RichTextBoxScrollBars.Vertical;
             txtCmt.WordWrap = true;
             txtCmt.BorderStyle = BorderStyle.None;      // 边和留白交给外面的 cmtBox
             Theme.Dress(txtCmt);
-            txtCmt.Dock = DockStyle.Fill;
+            txtCmt.BackColor = Theme.Surface;        // 评论区跟正文同一个底色
+            txtCmt.ForeColor = Theme.Ink2;
+            txtCmt.DetectUrls = false;               // 评论里的链接不自动变蓝，免得和作者名抢颜色
+            txtCmt.Dock = DockStyle.None;      // 位置在 ApplyLayout 里按像素摆（右侧要给自绘滚动条留 17px）
             cmtBox.BackColor = Theme.Surface;
             cmtBox.Padding = new Padding(S(12), S(10), S(4), S(10));
             cmtBox.Paint += delegate(object s2, PaintEventArgs e2)
@@ -437,6 +465,14 @@ namespace Installer
                     e2.Graphics.DrawRectangle(p, 0, 0, cmtBox.Width - 1, cmtBox.Height - 1);
             };
             cmtBox.Controls.Add(txtCmt);
+            barCmt.BackColor = Theme.Surface;
+            barCmt.Paint += delegate(object s2, PaintEventArgs e2) { PaintBarFor(e2.Graphics, barCmt, txtCmt); };
+            barCmt.MouseDown += delegate(object s2, MouseEventArgs e2) { BarDown(barCmt, txtCmt, e2); };
+            barCmt.MouseMove += delegate(object s2, MouseEventArgs e2) { BarMove(barCmt, txtCmt, e2); };
+            barCmt.MouseUp += delegate(object s2, MouseEventArgs e2) { BarUp(barCmt, txtCmt, e2); };
+            barCmt.MouseWheel += delegate(object s2, MouseEventArgs e2) { BarWheel(barCmt, txtCmt, e2); };
+            cmtBox.Controls.Add(barCmt);
+            barCmt.BringToFront();
             cmtBox.Visible = false;
             detail.Controls.Add(cmtBox);
 
@@ -601,6 +637,208 @@ namespace Installer
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
         const int EM_SETCUEBANNER = 0x1501;
 
+        // ---- 详情页正文 / 评论的竖直滚动条（2026-12-08）----
+        // 系统的滚动条在深色底上是一条白轨，换窗口主题、打 DWM 深色标记都不管用（和树那边一个结论），
+        // 所以自己画：文本框加宽一个条宽，让它自己的条被容器裁掉；右侧盖板画细条，拖动时发 WM_VSCROLL。
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessage")]
+        private static extern IntPtr SendMsgInt(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+        const int WmVScroll = 0x0115;
+        const int SbLineUp = 0, SbLineDown = 1, SbPageUp = 2, SbPageDown = 3, SbThumbPos = 4;
+        const int EmGetLineCount = 0x00BA;
+        const int EmGetFirstVisibleLine = 0x00CE;
+
+        private readonly Panel barDesc = new Panel();
+        private readonly Panel barCmt = new Panel();
+        private Control barHost;
+        private Control barBox;
+        private int barGrabY, barStartFirst;
+
+        private static int TbLineH(Control tb)
+        {
+            try
+            {
+                Size s = TextRenderer.MeasureText("Ag", tb.Font, Size.Empty, TextFormatFlags.NoPadding);
+                return Math.Max(Dpi.S(10), s.Height);
+            }
+            catch { return Dpi.S(16); }
+        }
+
+        /// <summary>滚动条几何：track 顶/高、thumb 顶/高、可见行 / 总行 / 还能往上滚多少行。</summary>
+        private void BarGeom(Control host, Control tb, out int trackTop, out int trackH, out int thumbTop, out int thumbH,
+                             out int vis, out int total, out int cur, out int maxFirst)
+        {
+            trackTop = Dpi.S(3);
+            trackH = Math.Max(Dpi.S(20), host.Height - trackTop * 2);
+            thumbTop = trackTop; thumbH = trackH; vis = 1; total = 1; cur = 0; maxFirst = 0;
+            if (tb == null || !tb.IsHandleCreated || tb.Height <= 0) return;
+            if (tb is TextBoxBase)
+            {
+                total = (int)SendMsgInt(tb.Handle, EmGetLineCount, IntPtr.Zero, IntPtr.Zero);
+                cur = (int)SendMsgInt(tb.Handle, EmGetFirstVisibleLine, IntPtr.Zero, IntPtr.Zero);
+                int lineH = TbLineH(tb);
+                vis = Math.Max(1, tb.ClientSize.Height / lineH);
+                maxFirst = Math.Max(0, total - vis);
+            }
+            else
+            {
+                // 图文混排（面板）不是一行一行的，单位换成像素：内容总高 / 可视高 / 当前偏移
+                Panel pan = tb as Panel;
+                if (pan == null) return;
+                total = Math.Max(1, flowContentH);
+                vis = Math.Max(1, tb.ClientSize.Height);
+                cur = Math.Abs(pan.AutoScrollPosition.Y);
+                maxFirst = Math.Max(0, total - vis);
+            }
+            if (maxFirst <= 0) return;
+            thumbH = (int)Math.Min(trackH, Math.Max(Dpi.S(28), (long)trackH * vis / Math.Max(1, total)));
+            thumbTop = trackTop + (int)((long)(trackH - thumbH) * Math.Min(cur, maxFirst) / Math.Max(1, maxFirst));
+        }
+
+        private void PaintBarFor(Graphics g, Control host, Control tb)
+        {
+            int top, th, y, th2, vis, total, cur, maxF;
+            BarGeom(host, tb, out top, out th, out y, out th2, out vis, out total, out cur, out maxF);
+            if (maxF <= 0) return;
+            int x = host.Width - Dpi.S(6);
+            using (SolidBrush b = new SolidBrush(Theme.Line))
+                g.FillRectangle(b, x, top, Dpi.S(4), th);
+            using (SolidBrush b = new SolidBrush(Theme.Ink3))
+                g.FillRectangle(b, x, y, Dpi.S(4), th2);
+        }
+
+        /// <summary>滚到第几个单位：文本框是行号，图文混排是像素。</summary>
+        private void BarSeek(Control tb, int v)
+        {
+            if (tb == null || !tb.IsHandleCreated) return;
+            if (tb is TextBoxBase)
+            {
+                SendMsgInt(tb.Handle, WmVScroll, (IntPtr)((v << 16) | SbThumbPos), IntPtr.Zero);
+                return;
+            }
+            Panel pan = tb as Panel;
+            if (pan == null) return;
+            int maxY = Math.Max(0, flowContentH - tb.ClientSize.Height);
+            if (v < 0) v = 0;
+            if (v > maxY) v = maxY;
+            pan.AutoScrollPosition = new Point(0, v);
+        }
+
+        /// <summary>翻一屏：文本框发 PAGEUP/PAGEDOWN，图文混排按可视高的八成推。</summary>
+        private void BarPage(Control tb, bool down)
+        {
+            if (tb == null || !tb.IsHandleCreated) return;
+            if (tb is TextBoxBase)
+            {
+                SendMsgInt(tb.Handle, WmVScroll, (IntPtr)(down ? SbPageDown : SbPageUp), IntPtr.Zero);
+                return;
+            }
+            Panel pan = tb as Panel;
+            if (pan == null) return;
+            int cur = Math.Abs(pan.AutoScrollPosition.Y);
+            BarSeek(tb, cur + (down ? 1 : -1) * Math.Max(Dpi.S(20), tb.ClientSize.Height * 8 / 10));
+        }
+
+        /// <summary>滚一格（滚轮）：文本框一行，图文混排 60 像素。</summary>
+        private void BarStep(Control tb, bool down, int times)
+        {
+            if (tb == null || !tb.IsHandleCreated) return;
+            Panel pan = tb as Panel;
+            for (int i = 0; i < times; i++)
+            {
+                if (tb is TextBoxBase)
+                {
+                    SendMsgInt(tb.Handle, WmVScroll, (IntPtr)(down ? SbLineDown : SbLineUp), IntPtr.Zero);
+                    continue;
+                }
+                if (pan == null) return;
+                int cur = Math.Abs(pan.AutoScrollPosition.Y);
+                BarSeek(tb, cur + (down ? 1 : -1) * Dpi.S(60));
+            }
+        }
+
+        private void BarDown(Control host, Control tb, MouseEventArgs e)        {
+            if (e.Button != MouseButtons.Left) return;
+            int top, th, y, th2, vis, total, cur, maxF;
+            BarGeom(host, tb, out top, out th, out y, out th2, out vis, out total, out cur, out maxF);
+            if (maxF <= 0) return;
+            if (e.Y >= y && e.Y <= y + th2)
+            {
+                barHost = host;
+                barBox = tb;
+                barGrabY = e.Y;
+                barStartFirst = cur;
+                host.Capture = true;
+            }
+            else
+            {
+                // 点轨道 = 翻一屏
+                BarPage(tb, e.Y >= y);
+                host.Invalidate();
+            }
+        }
+
+        private void BarMove(Control host, Control tb, MouseEventArgs e)
+        {
+            if (barHost != host || barBox != tb) return;
+            int top, th, y, th2, vis, total, cur, maxF;
+            BarGeom(host, tb, out top, out th, out y, out th2, out vis, out total, out cur, out maxF);
+            int travel = Math.Max(1, th - th2);
+            int target = barStartFirst + (int)((long)(e.Y - barGrabY) * maxF / travel);
+            if (target < 0) target = 0;
+            if (target > maxF) target = maxF;
+            BarSeek(tb, target);
+            host.Invalidate();
+        }
+
+        private void BarUp(Control host, Control tb, MouseEventArgs e)
+        {
+            if (barHost != host) return;
+            barHost = null;
+            barBox = null;
+            if (host.Capture) host.Capture = false;
+            host.Invalidate();
+        }
+
+        private void BarWheel(Control host, Control tb, MouseEventArgs e)
+        {
+            int times = Math.Abs(e.Delta) >= 120 ? 3 : 1;
+            BarStep(tb, e.Delta < 0, times);
+            host.Invalidate();
+        }
+
+        /// <summary>自检用：把正文往下滚几行，验证自绘条和文本框真的联上了（两张小窗图的滑块位置应不同）。</summary>
+        internal void ScrollDescForTest(int lines)
+        {
+            if (txtDesc == null || !txtDesc.IsHandleCreated) return;
+            int n2 = Math.Abs(lines);
+            for (int i = 0; i < n2; i++)
+                SendMsgInt(txtDesc.Handle, WmVScroll, (IntPtr)(lines > 0 ? SbLineDown : SbLineUp), IntPtr.Zero);
+            barDesc.Invalidate();
+        }
+
+        /// <summary>自检用：造一段带 [img] 的长原文，把图文混排逼出来（图故意给个假地址，取不到会自动退出，只剩文字块）。
+        /// 目的有两个：一是看块间距和换行，二是那条系统白滚动条有没有被自绘条盖掉。</summary>
+        internal void FlowForTest()
+        {
+            if (detailItem == null) return;
+            string body = "第一段：这段是原文正文，用来确认图文混排的块与块之间、文字块自己的行距是不是正常。";
+            for (int i = 2; i <= 9; i++)
+                body += "\n\n第" + i.ToString() + "段：再补一段够长的说明文字，把内容撑到超出正文框的高度，右侧滚动条才有机会出场；"
+                    + "顺便验证长句在这一栏宽度下的折行位置对不对、右边会不会被条压住。";
+            descRaw = body + "\n\n[img]https://x.invalid/nothere.png[/img]\n\n尾部一段：图片块的位置就在这里，取不到会自己退出，退出后上下两段应当重新贴紧。";
+            descPicUrls.Clear();
+            descPicUrls.Add("https://x.invalid/nothere.png");
+            showZh = false;
+            RenderDesc();
+        }
+
+        /// <summary>自检用：图文混排往下推几十像素，验证自绘条和面板真的联上了。</summary>
+        internal void ScrollFlowForTest(int px)
+        {
+            if (!descFlow.Visible) return;
+            BarSeek(descFlow, Math.Abs(descFlow.AutoScrollPosition.Y) + px);
+            barFlow.Invalidate();
+        }
         /// <summary>自检窗口不激活：Show() 时不要把用户正在用的窗口切走。</summary>
         protected override bool ShowWithoutActivation
         {
@@ -680,7 +918,8 @@ namespace Installer
             int heroW = Math.Min(dw * 46 / 100, heroBoxH * 16 / 9);
             heroW = Math.Max(S(200), Math.Min(heroW, dw - S(260)));
             picHero.SetBounds(0, 0, heroW, heroBoxH);
-            lblHeroHint.SetBounds(0, 0, picHero.ClientSize.Width, picHero.ClientSize.Height);   // 子控件坐标：相对 picHero
+            // 小字只占底下一条：整块盖住的话，首字母大字没地方站（12-08 跟右栏详情统一）
+            lblHeroHint.SetBounds(Dpi.S(8), Math.Max(0, picHero.ClientSize.Height - Dpi.S(26)), Math.Max(Dpi.S(16), picHero.ClientSize.Width - Dpi.S(16)), Dpi.S(22));
 
             // 缩略条：放不下就「开窗」—— 只摆当前能站下的几张，靠左右箭头走。
             // 不用 AutoScroll：WinForms 的原生滚动条是白的，在深色界面上像一块贴纸（12-03 真机看到）。
@@ -790,9 +1029,18 @@ namespace Installer
             int dpadL = S(12), dpadT = S(10), dpadB = S(10);
             int dinnerW = Math.Max(S(80), dw - dpadL - S(4));
             int txtH = SnapLines(txtDesc, descH - dpadT - dpadB - (picH > 0 ? picH + S(6) : 0), 0);
-            txtDesc.SetBounds(dpadL, dpadT, dinnerW, Math.Max(S(40), txtH));
-            descFlow.SetBounds(dpadL, dpadT, dinnerW, Math.Max(S(40), txtH));
-            if (descFlow.Visible && Math.Abs(dinnerW - flowW) > S(8)) BuildDescFlow();   // 窗宽变了才重排，别每次布局都重建
+            int sbW = SystemInformation.VerticalScrollBarWidth;
+            int tbH0 = Math.Max(S(40), txtH);
+            // 文本框加宽 sbW：它自己的滚动条正好落到 descBox 右边界外被裁掉，文本宽度不变
+            txtDesc.SetBounds(dpadL, dpadT, dw - dpadL, tbH0);
+            barDesc.SetBounds(dw - sbW, dpadT, sbW, tbH0);
+            // 面板加宽一个条宽，它自己的系统滚动条正好落到 descBox 外被裁掉（同正文文本框那套）
+            descFlow.SetBounds(dpadL, dpadT, dinnerW + sbW, tbH0);
+            barFlow.SetBounds(dw - sbW, dpadT, sbW, tbH0);
+            barFlow.Visible = descFlow.Visible && tbH0 > S(40);
+            bool flowNeed = descFlow.Visible && flowW > 0 && Math.Abs(dinnerW - flowW) > S(8);
+            flowW = dinnerW;
+            if (flowNeed) BuildDescFlow();   // 窗宽变了才重排，别每次布局都重建
             descPics.Visible = picH > 0;
             if (picH > 0)
             {
@@ -810,6 +1058,9 @@ namespace Installer
                 lblCmtHead.SetBounds(0, cy, Math.Max(S(120), dw - S(116)), S(18));
                 btnCmtMore.SetBounds(Math.Max(0, dw - S(104)), cy - S(2), S(104), S(22));
                 cmtBox.SetBounds(0, cy + S(20), dw, cmtBoxH);
+                int cbH0 = Math.Max(S(20), SnapLines(txtCmt, cmtBox.ClientSize.Height, S(20)));   // 取整行，别在底边露半个字
+                txtCmt.SetBounds(S(12), S(10), dw - S(12), cbH0);
+                barCmt.SetBounds(dw - sbW, S(10), sbW, cbH0);
             }
 
             // 返回收进右上角那颗键之后，底排从 0 起排（2026-12-04）
@@ -1497,6 +1748,7 @@ namespace Installer
             heroAnim = false;
             lblHeroHint.Visible = true;
             lblHeroHint.Text = it.Preview.Length == 0 ? "（这个物品没有预览图）" : "（正在加载预览图…）";
+            picHero.Invalidate();   // 首字母大字跟着新标题重画
 
             // 正文与译文：这里只读缓存，绝不自动翻译 —— 免费翻译接口按天限量，
             // 翻一张卡片就烧一次额度，真要看长介绍时反而没得看了。要译文得用户点按钮。
@@ -1778,6 +2030,31 @@ namespace Installer
         /// 正文图文内联：按原文里 [img] / &lt;img src&gt; 出现的位置切段，文字一块、图一块，竖着堆。
         /// 图还没回来先占 90 高的空位，回来按真实比例撑开再重排（顺序永远跟原文一致）。
         /// </summary>
+        /// <summary>大图没出来时的占位：底色块 + 居中首字母大字 + 底下一行小字说明，跟主界面右栏详情同一套。</summary>
+        private void HeroGhost(Graphics g)
+        {
+            int w = picHero.ClientSize.Width, h = picHero.ClientSize.Height;
+            if (w < Dpi.S(40) || h < Dpi.S(40)) return;
+            string title = lblTitle.Text;
+            string ch = "";
+            for (int i = 0; i < title.Length; i++)
+            {
+                if (System.Char.IsLetterOrDigit(title[i])) { ch = title.Substring(i, 1); break; }   // 括号、问号之类不拿来当首字母
+            }
+            if (ch.Length == 0) return;
+            float fh = Math.Max(20f, h / 4f);
+            using (Font f = new Font(Theme.UIBold.FontFamily, fh, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (SolidBrush b = new SolidBrush(Theme.Ink3))
+            {
+                using (StringFormat sf = StringFormat.GenericTypographic.Clone() as StringFormat)
+                {
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString(ch, f, b, new RectangleF(0, 0, w, h - Dpi.S(28)), sf);
+                }
+            }
+        }
+
         private void BuildDescFlow()
         {
             if (detailItem == null) return;
@@ -1792,8 +2069,7 @@ namespace Installer
             }
             flowBlocks.Clear();
 
-            int w = Math.Max(S(160), descFlow.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(4));
-            flowW = descFlow.ClientSize.Width;
+            int w = Math.Max(S(160), flowW - SystemInformation.VerticalScrollBarWidth - S(4));
             string raw = descRaw;
             string id = detailItem.Id;
             Regex re = new Regex(@"\[img\]([^\]]*)\[/img\]|<img[^>]*?src\s*=\s*[""']([^""']+)[""'][^>]*>",
@@ -1875,7 +2151,7 @@ namespace Installer
                 {
                     if (pb.IsDisposed) { wa.Dispose(); return; }
                     pb.Image = first;
-                    int nw = Math.Min(Math.Max(S(160), descFlow.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(4)), S(420));
+                    int nw = Math.Min(Math.Max(S(160), flowW - SystemInformation.VerticalScrollBarWidth - S(4)), S(420));
                     int nh = (int)Math.Round((double)nw * fh / Math.Max(1, fw));
                     if (nh > S(360)) { nh = S(360); nw = (int)Math.Round((double)nh * fw / Math.Max(1, fh)); }
                     pb.Width = nw;
@@ -1898,16 +2174,24 @@ namespace Installer
                 Control c = flowBlocks[i];
                 if (c.IsDisposed) continue;
                 int h = c.Height;
-                int w = c is Label ? Math.Max(S(160), descFlow.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - S(4)) : c.Width;
+                int w = c is Label ? Math.Max(S(160), flowW - SystemInformation.VerticalScrollBarWidth - S(4)) : c.Width;
                 c.SetBounds(0, y, w, h);
                 if (c is Label) c.Height = h;      // 文本块高度按建块时的宽度算好的
                 y += h + gap;
             }
+            flowContentH = y;
+            descFlow.AutoScrollMinSize = new Size(0, Math.Max(0, y));
         }
 
         /// <summary>心跳：给每一格扣时间，到点换下一帧（帧归 WsAnim 所有，界面只借用，不 Dispose）。</summary>
         private void StepAnims()
         {
+            // 自绘滚动条要跟着文本框走：40ms 看一眼，只有详情页露着才算
+            if (detail != null && detail.Visible)
+            {
+                barDesc.Invalidate();
+                if (cmtBox.Visible) barCmt.Invalidate();
+            }
             if (anims.Count == 0) return;
             for (int i = anims.Count - 1; i >= 0; i--)
             {
@@ -2345,7 +2629,7 @@ namespace Installer
         // ---------------------------------------------------------- 下载单个
 
         /// <summary>框高按整行对齐：不然底部永远露半行字，看着像被裁了。</summary>
-        private static int SnapLines(TextBox tb, int h, int padding)
+        private static int SnapLines(Control tb, int h, int padding)
         {
             try
             {
@@ -2366,26 +2650,72 @@ namespace Installer
             catch { h = cmts.Count * S(64); }
             return h + S(20);      // 面板上下内边距
         }
-        /// <summary>评论渲染：作者 · 时间，换行正文，条与条之间空一行。纯文本，不另抓头像（多一次下载，收益不值）。</summary>
+        /// <summary>评论渲染：每条分三段颜色 —— 作者名白粗、时间小灰、正文缩进两格灰白，条与条之间空一行。
+        /// 原来全塞一个字号一种颜色，读者分不清哪句是名字、哪句是他说的（2026-12-08 用户反馈）。</summary>
         private void RenderComments()
         {
-            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            txtCmt.Clear();
             for (int i = 0; i < cmts.Count; i++)
             {
                 Workshop.WsComment c = cmts[i];
-                sb.Append(c.Author.Length > 0 ? c.Author : "（匿名）");
-                if (c.Time > 0) sb.Append("　·　").Append(CmtTime(c.Time));
-                sb.AppendLine();
-                sb.AppendLine(c.Text.Length > 0 ? c.Text : "（这条没有文字）");
-                sb.AppendLine();
+                string who = c.Author.Length > 0 ? c.Author : Lang.S("（匿名）");
+                txtCmt.SelectionStart = txtCmt.TextLength;
+                txtCmt.SelectionLength = 0;
+                txtCmt.SelectionFont = Theme.UIBold;
+                txtCmt.SelectionColor = Theme.Ink;
+                txtCmt.AppendText(who);
+                if (c.Time > 0)
+                {
+                    txtCmt.SelectionStart = txtCmt.TextLength;
+                    txtCmt.SelectionLength = 0;
+                    txtCmt.SelectionFont = Theme.UISmall;
+                    txtCmt.SelectionColor = Theme.Ink3;
+                    txtCmt.AppendText("　·　" + CmtTime(c.Time));
+                }
+                txtCmt.SelectionStart = txtCmt.TextLength;
+                txtCmt.SelectionLength = 0;
+                txtCmt.SelectionFont = Theme.UI;
+                txtCmt.SelectionColor = Theme.Ink2;
+                string body = c.Text.Length > 0 ? c.Text.Replace("\r\n", "\n").Replace("\n", "\n　　") : Lang.S("（这条没有文字）");
+                txtCmt.AppendText("\n　　" + body + "\n\n");
             }
-            txtCmt.Text = sb.ToString();
             try { txtCmt.SelectionStart = 0; txtCmt.SelectionLength = 0; } catch { }
             if (cmtTotal > cmts.Count && cmts.Count > 0)
                 lblCmtHead.Text = Lang.F("玩家评论（{0}），已显示 {1} 条", cmtTotal, cmts.Count);
             else
                 lblCmtHead.Text = Lang.F("玩家评论（{0}）", cmts.Count);
             ApplyLayout();
+        }
+
+        /// <summary>自检用：塞三条假评论（含一条匿名、一条多行），看「作者 / 时间 / 正文」三层分不分得开。不联网。</summary>
+        internal void FakeCommentsForTest()
+        {
+            cmts.Clear();
+            Workshop.WsComment a = new Workshop.WsComment();
+            a.Author = "NoobPlayer";
+            a.Time = 1712345678;
+            a.Text = "这条 vpk 放到 addons 就能用，记得在附加工具栏里勾上。";
+            Workshop.WsComment b = new Workshop.WsComment();
+            b.Author = "AK_addict";
+            b.Time = 1712349999;
+            b.Text = "弹道手感跟原版很接近，但换弹音效有点闷。\n第二行测试折行和两格缩进对不对齐。";
+            Workshop.WsComment c = new Workshop.WsComment();
+            c.Author = "";
+            c.Time = 1712355555;
+            c.Text = "（匿名评论：没有名字时显示成什么样）";
+            cmts.Add(a);
+            cmts.Add(b);
+            cmts.Add(c);
+            cmtTotal = cmts.Count;
+            RenderComments();
+        }
+
+        /// <summary>自检收尾：把假评论撤掉，免得后面的截图（空态等）被它影响。</summary>
+        internal void ClearCommentsForTest()
+        {
+            cmts.Clear();
+            cmtTotal = 0;
+            RenderComments();
         }
 
         /// <summary>Steam 给的 data-timestamp 是 unix 秒，按本机时区显示。</summary>
@@ -3194,11 +3524,18 @@ namespace Installer
                 w.Tags = i % 2 == 0 ? "模型 · 角色" : "vscript · 玩法";
                 w.Url = "https://example.invalid/" + i + ".vpk";
                 w.Preview = "sample://" + i;      // 有这个标记才会铺样例色块，空的就是真·空态
+                // 12-08：样本描述故意写长 —— 1180x780 下正文要能滚，自绘滚动条才有机会出场
                 w.Desc = "[h1]" + name + "[/h1]\n[b]English description sample.[/b] "
                        + "This is what the author wrote on the workshop page, several lines long, "
                        + "so the detail page has something to wrap and scroll.\n\n"
                        + "[list][*]First feature line\n[*]Second feature line\n[*]Third feature line[/list]\n\n"
-                       + "Credits and notes go here.";
+                       + "Credits and notes go here.\n\n"
+                       + "Section 2: installation notes, version history and compatibility remarks.\n"
+                       + "[list][*]Drop the .vpk into addons\n[*]Enable it in the addon list\n[*]Restart the game[/list]\n\n"
+                       + "Section 3: known issues, performance notes, and extra paragraphs so the "
+                       + "description is long enough to need a scrollbar at 1180x780.\n\n"
+                       + "Section 4: thanks to the original authors and contributors. "
+                       + "This sample text is deliberately long; real workshop pages are often longer.";
                 items.Add(w);
             }
             // 最后一条模拟「没有预览图 / 没有介绍 / 没有直链」的脏数据，专门用来验空态

@@ -2733,6 +2733,39 @@ namespace Installer
                 Application.DoEvents();
                 Application.DoEvents();
                 Shot(f, "gallery-detail");
+                // 12-08：小窗下正文一定会滚，自绘滚动条只有这种情况才露出来，补一张（小窗逻辑见 900x620 兜底）
+                f.ClientSize = Dpi.Sz(900, 560);
+                Application.DoEvents();
+                Application.DoEvents();
+                Shot(f, "gallery-detail-small");
+                // 再滚六行截一张：自绘条的滑块位置应当挪下去，说明 WM_VSCROLL 真的带着文本框走了
+                f.ScrollDescForTest(6);
+                Application.DoEvents();
+                Application.DoEvents();
+                Shot(f, "gallery-detail-small-scrolled");
+                f.ScrollDescForTest(-6);
+                f.ClientSize = Dpi.Sz(1180, 780);
+                Application.DoEvents();
+                // 评论三层（作者 / 时间 / 正文）分不分得开：塞三条假评论拍一张
+                f.FakeCommentsForTest();
+                Application.DoEvents();
+                Application.DoEvents();
+                Shot(f, "gallery-detail-comments");
+                f.ClearCommentsForTest();
+                // 图文混排正文（带 [img] 的那种）也有自绘条：逼出来拍大窗 + 小窗 + 滚动后
+                f.FlowForTest();
+                Application.DoEvents();
+                Application.DoEvents();
+                Application.DoEvents();
+                Shot(f, "gallery-detail-flow");
+                f.ClientSize = Dpi.Sz(900, 560);
+                Application.DoEvents();
+                Shot(f, "gallery-detail-flow-small");
+                f.ScrollFlowForTest(140);
+                Application.DoEvents();
+                Shot(f, "gallery-detail-flow-small-scrolled");
+                f.ClientSize = Dpi.Sz(1180, 780);
+                Application.DoEvents();
                 // 第三条：脏数据（没有预览图 / 没有介绍 / 没有直链）的空态，看占位文案会不会缺
                 f.ShowDetailForTest(int.MaxValue);
                 Application.DoEvents();

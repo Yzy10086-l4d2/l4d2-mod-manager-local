@@ -277,13 +277,22 @@ namespace Installer
             else if (title.Length > 0)
             {
                 using (SolidBrush b2 = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(b2, thumb);
+                // 无图时给一枚大字首字母，比只在正中写「包内无图」更像一张封面
+                string ch0 = title.Substring(0, 1);
+                using (Font bf = new Font(Theme.UIBold.FontFamily, Math.Max(14f, ih / 5f), FontStyle.Bold))
+                using (SolidBrush bb = new SolidBrush(Theme.Ink3))
+                {
+                    SizeF bsz = g.MeasureString(ch0, bf);
+                    g.DrawString(ch0, bf, bb, thumb.X + (thumb.Width - bsz.Width) / 2,
+                                 thumb.Y + (thumb.Height - bsz.Height) / 2 - Dpi.S(8));
+                }
                 string tag = hint.Length > 0 ? hint : "包内无图";
                 using (Font f = new Font(Theme.UISmall.FontFamily, 8.5f))
                 using (SolidBrush b2 = new SolidBrush(Theme.Ink3))
                 {
                     SizeF sz = g.MeasureString(tag, f);
                     g.DrawString(tag, f, b2, thumb.X + (thumb.Width - sz.Width) / 2,
-                                 thumb.Y + (thumb.Height - sz.Height) / 2);
+                                 thumb.Bottom - sz.Height - Dpi.S(8));
                 }
             }
 
@@ -308,7 +317,7 @@ namespace Installer
                 TextRenderer.DrawText(g, title, tf, new Rectangle(tx, y, tw, titleH),
                     Theme.Ink, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak
                     | TextFormatFlags.NoPrefix);
-                y += titleH + Dpi.S(8);
+                y += titleH + Dpi.S(12);
             }
 
             if (chips.Length > 0) y = PaintChips(g, y, tw, tx) + Dpi.S(12);
@@ -383,9 +392,23 @@ namespace Installer
         /// </summary>
         private int PaintInfo(Graphics g, int y, int tx, int tw)
         {
-            int labelW = Dpi.S(64);
             int gap = Dpi.S(8);
             int rowH = Dpi.S(22);
+            // 标签列按最长的一条量：四字标签（改了什么 / 游戏里叫）不会再挤到值上
+            int labelW = Dpi.S(48);
+            {
+                string[] labs = info.Replace("\r\n", "\n").Split('\n');
+                for (int li = 0; li < labs.Length; li++)
+                {
+                    string ln = labs[li] == null ? "" : labs[li].Trim();
+                    int tb = ln.IndexOf('\t');
+                    if (tb <= 0) continue;
+                    Size lw = TextRenderer.MeasureText(g, ln.Substring(0, tb).Trim(), Theme.UISmall,
+                        Size.Empty, TextFormatFlags.NoPadding);
+                    if (lw.Width + Dpi.S(4) > labelW) labelW = lw.Width + Dpi.S(4);
+                }
+                if (labelW > Dpi.S(88)) labelW = Dpi.S(88);
+            }
             bool noteStarted = false;
             string[] lines = info.Replace("\r\n", "\n").Split('\n');
             for (int i = 0; i < lines.Length; i++)
@@ -395,7 +418,7 @@ namespace Installer
                 int tab = line.IndexOf('\t');
                 if (tab < 0)
                 {
-                    if (!noteStarted) { noteStarted = true; y += Dpi.S(6); }   // 说明文字和键值对之间留一口气
+                    if (!noteStarted) { noteStarted = true; y += Dpi.S(10); }   // 说明文字和键值对之间留一口气
                     Size noteNeed = TextRenderer.MeasureText(g, line, Theme.UISmall, new Size(tw, int.MaxValue),
                         TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
                     TextRenderer.DrawText(g, line, Theme.UISmall, new Rectangle(tx, y, tw, noteNeed.Height),
@@ -408,14 +431,30 @@ namespace Installer
                 string value = line.Substring(tab + 1).Trim();
                 int vx = tx + labelW + gap;
                 int valueW = Math.Max(Dpi.S(24), tw - labelW - gap);
-                Size need = TextRenderer.MeasureText(g, value, Theme.UI, new Size(valueW, int.MaxValue),
-                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-                int height = Math.Max(rowH, need.Height);
+                // 文件名最长，硬折会把名字从中间劈开（「Dragon(AK47).vpk」单独掉到下一行）；
+                // 这一行改用小一号字 + 单行省略，版式不会被撑歪
+                bool fileRow = label == Lang.S("文件");
+                Font vf = Theme.UI;
+                Color vc = Theme.Ink;
+                TextFormatFlags vflags = TextFormatFlags.Left | TextFormatFlags.Top
+                    | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
+                int height = rowH;
+                if (fileRow)
+                {
+                    vf = Theme.UISmall;
+                    vc = Theme.Ink2;
+                    vflags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter
+                        | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+                }
+                else
+                {
+                    Size need = TextRenderer.MeasureText(g, value, vf, new Size(valueW, int.MaxValue),
+                        TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                    height = Math.Max(rowH, need.Height);
+                }
                 TextRenderer.DrawText(g, label, Theme.UISmall, new Rectangle(tx, y, labelW, height), Theme.Ink3,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g, value, Theme.UI, new Rectangle(vx, y, valueW, height),
-                    Theme.Ink, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak
-                    | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, value, vf, new Rectangle(vx, y, valueW, height), vc, vflags);
                 y += height;
             }
             return y;
