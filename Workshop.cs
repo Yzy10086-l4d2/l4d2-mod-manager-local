@@ -36,6 +36,9 @@ namespace Installer
 
         public string State = "待下载";
         public bool DetailsLoaded;          // 详情接口是否已补全（浏览页只有短介绍）
+
+        /// <summary>Steam 工坊自己的星级（1-5）与评分人数（2026-12-08）。0 = 没拿到。</summary>
+        public int Stars, Votes;
     }
 
     /// <summary>
@@ -2464,7 +2467,7 @@ namespace Installer
             if (at < 0) return outp;
             int i = json.IndexOf('[', at);
             if (i < 0) return outp;
-            int depth = 0, end = -1;
+            int start = i, depth = 0, end = -1;
             bool inStr = false, esc = false;
             for (; i < json.Length; i++)
             {
@@ -2487,7 +2490,7 @@ namespace Installer
             if (end < 0) return outp;
 
             // results 数组本体不含 "publishedfiledetails" 键，包一层借 SplitObjects 拆条目
-            string arr = json.Substring(i, end - i + 1);
+            string arr = json.Substring(start, end - start + 1);   // 这里必须是 start：for 循环把 i 推到 end 了
             List<string> objs = SplitObjects("{\"x\":" + arr + "}", "x");
             foreach (string ob in objs)
             {
@@ -2504,9 +2507,142 @@ namespace Installer
                 it.Views = JNum(ob, "views");
                 it.Tags = TagsOf(ob);
                 it.Desc = JStr(ob, "short_description");     // 短介绍兜底，全文在点开时按需补
+                it.Stars = (int)JNum(ob, "star_rating");     // 网页内嵌 JSON 才有，详情接口不回
+                it.Votes = (int)JNum(ob, "total_votes");
                 outp.Add(it);
             }
+            RememberRatings(outp);
             return outp;
+        }
+
+        // ---------------------------------------------------------- 评分（Steam 星级）
+        // 详情接口（GetPublishedFileDetails）根本不回评分，只有浏览/搜索页的转义 JSON 里带
+        // star_rating / total_votes。抓到就记一份在本机，「我的下载」里没打开过网页的条目也能显示上次那份。
+        static readonly Dictionary<string, int[]> ratingCache = new Dictionary<string, int[]>(StringComparer.Ordinal);   // id ＞ [星, 票]
+        static bool ratingLoaded;
+        static readonly object ratingGate = new object();
+
+        static string RatingFile()
+        {
+            try { return Path.Combine(Core.LogDir, "workshop-rating.tsv"); } catch { return null; }
+        }
+
+        static void LoadRatings()
+        {
+            string f = RatingFile();
+            if (string.IsNullOrEmpty(f)) return;
+            try
+            {
+                if (!File.Exists(f)) return;
+                foreach (string ln in File.ReadAllLines(f, Encoding.UTF8))
+                {
+                    string[] p = ln.Split('\t');
+                    if (p.Length < 3) continue;
+                    int st, vo;
+                    if (!int.TryParse(p[1], out st) || !int.TryParse(p[2], out vo)) continue;
+                    if (st < 1 || st > 5) continue;
+                    ratingCache[p[0]] = new int[] { st, vo };
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>把一批带星级的条目记下来。追加写、末行为准，不整份重写。</summary>
+        static void RememberRatings(List<WsItem> items)
+        {
+            if (items == null || items.Count == 0) return;
+            StringBuilder add = new StringBuilder();
+            lock (ratingGate)
+            {
+                if (!ratingLoaded) { LoadRatings(); ratingLoaded = true; }
+                foreach (WsItem it in items)
+                {
+                    if (it == null || it.Id.Length == 0 || it.Stars < 1 || it.Stars > 5) continue;
+                    int[] old = null;
+                    ratingCache.TryGetValue(it.Id, out old);
+                    if (old != null && old[0] == it.Stars && old[1] == it.Votes) continue;
+                    ratingCache[it.Id] = new int[] { it.Stars, it.Votes };
+                    add.Append(it.Id).Append('\t').Append(it.Stars).Append('\t').Append(it.Votes).Append("\r\n");
+                }
+            }
+            if (add.Length == 0) return;
+            string f = RatingFile();
+            if (string.IsNullOrEmpty(f)) return;
+            try { File.AppendAllText(f, add.ToString(), Encoding.UTF8); } catch { }
+        }
+
+        /// <summary>取本机记下的星级；没有返回 0（0 表示不知道，界面不画）。</summary>
+        public static int StarsOf(string id, out int votes)
+        {
+            votes = 0;
+            if (string.IsNullOrEmpty(id)) return 0;
+            lock (ratingGate)
+            {
+                if (!ratingLoaded) { LoadRatings(); ratingLoaded = true; }
+                int[] v;
+                if (!ratingCache.TryGetValue(id, out v)) return 0;
+                votes = v[1];
+                return v[0];
+            }
+        }
+
+        /// <summary>给没有星级的老条目补一次评分（下载页后台补星用）；补不到返回 0。
+        /// 先按标题在工坊搜一次：浏览页的 JSON 一定带 star_rating，而且一页 30 条能顺手记一批；
+        /// 标题搜不到（改过名/搜不准）才退回详情页碰运气（部分详情页是新版 SSR，带评分）。</summary>
+        internal static int BackfillRating(string id, string title, out int votes)
+        {
+            votes = 0;
+            if (string.IsNullOrEmpty(id)) return 0;
+            int have = StarsOf(id, out votes);
+            if (have > 0) return have;                 // 已经记过，别再抓网页
+            if (!string.IsNullOrEmpty(title))
+            {
+                try
+                {
+                    List<WsItem> got = SearchItems(title, "textsearch", 1, null);
+                    foreach (WsItem g in got)
+                    {
+                        if (g.Id != id) continue;
+                        votes = g.Votes;
+                        return g.Stars;                // ParseBrowseItems 已顺手写进本机缓存
+                    }
+                }
+                catch { }
+            }
+            WsItem tmp = new WsItem();
+            tmp.Id = id;
+            if (!FillRatingFromPage(tmp)) return 0;
+            votes = tmp.Votes;
+            return tmp.Stars;
+        }
+
+        /// <summary>详情页里也内嵌同一段 JSON。抓得到就补上（已抓过的评论页缓存直接命中，不额外花请求）。</summary>
+        internal static bool FillRatingFromPage(WsItem it)
+        {
+            if (it == null || it.Id.Length == 0 || it.Stars > 0) return false;
+            string html = null;
+            try { html = FetchItemPage(it.Id); } catch { }
+            if (string.IsNullOrEmpty(html)) return false;
+            int st = 0, vo = 0;
+            foreach (Match m in Regex.Matches(html, "star_rating[\\\\\"]*:[\\\\\"]*(\\d+)"))
+            {
+                // 详情页会带侧栏别的物品：往回 6000 字里最近的 publishedfileid 必须就是这条
+                int from = Math.Max(0, m.Index - 6000);
+                string seg = html.Substring(from, m.Index - from);
+                int fid = seg.LastIndexOf("publishedfileid", StringComparison.Ordinal);
+                if (fid < 0) continue;
+                if (seg.Substring(fid).IndexOf(it.Id, StringComparison.Ordinal) < 0) continue;
+                int.TryParse(m.Groups[1].Value, out st);
+                int after = Math.Min(html.Length, m.Index + 6000);
+                Match tv = Regex.Match(html.Substring(m.Index, after - m.Index), "total_votes[\\\\\"]*:[\\\\\"]*(\\d+)");
+                if (tv.Success) int.TryParse(tv.Groups[1].Value, out vo);
+                break;
+            }
+            if (st < 1 || st > 5) return false;
+            it.Stars = st;
+            it.Votes = vo;
+            RememberRatings(new List<WsItem>(new WsItem[] { it }));
+            return true;
         }
 
         internal static List<string> ParseBrowse(string html)
@@ -3538,6 +3674,9 @@ namespace Installer
                     it.Views = JNum(o, "views");
                     it.Creator = JStr(o, "creator");
                     it.Tags = TagsOf(o);
+                    int rv0 = 0;
+                    it.Stars = StarsOf(id, out rv0);    // 详情接口不带评分，用本机记下的那份兜底
+                    it.Votes = rv0;
                     if (res != 1) it.Note = "物品不存在或已删除";
                     it.DetailsLoaded = true;
                     outp.Add(it);

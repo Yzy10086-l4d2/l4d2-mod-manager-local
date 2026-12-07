@@ -1669,8 +1669,8 @@ namespace Installer
         {
             if (it == null) return;
             lblTitle.Text = it.Title.Length > 0 ? it.Title : "(无标题)";
-            string meta = "";
-            if (it.Subs > 0) meta += "订阅 " + WsText.Compact(it.Subs);
+            string meta = it.Stars > 0 ? Theme.Stars(it.Stars) + (it.Votes > 0 ? "  " + WsText.Compact(it.Votes) + " 人评分" : "") : "";
+            if (it.Subs > 0) meta += (meta.Length > 0 ? "  ·  " : "") + "订阅 " + WsText.Compact(it.Subs);
             if (it.Updated > 0) meta += (meta.Length > 0 ? "  ·  " : "") + "更新 " + WsText.Ago(it.Updated);
             if (it.Size > 0) meta += (meta.Length > 0 ? "  ·  " : "") + Core.Human(it.Size);
             if (it.IsCollection) meta += (meta.Length > 0 ? "  ·  " : "") + "这是合集";
@@ -1876,6 +1876,17 @@ namespace Installer
                             if (cmtTotal < cmts.Count) cmtTotal = cmts.Count;
                             RenderComments();
                         }
+                    });
+                }
+                // 星级：详情页 JSON 也带一份。抓得到就补，抓不到（没网/页面挂）就保持浏览页那份
+                bool gotStars = false;
+                if (!it.IsCollection) { try { gotStars = Workshop.FillRatingFromPage(it); } catch { } }
+                if (gotStars)
+                {
+                    Ui(delegate()
+                    {
+                        if (token != detailToken || detailItem != it) return;
+                        FillHead(it);
                     });
                 }
                 if (!it.DetailsLoaded && !it.IsCollection)

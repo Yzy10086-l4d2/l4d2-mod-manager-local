@@ -8148,6 +8148,21 @@ namespace Installer
                 }
                 catch { }
 
+                // Steam 星级（2026-12-08）：封面左下角，暗底金字，和左上角的「喜爱」星分开
+                try
+                {
+                    if (items[i].Stars > 0)
+                    {
+                        string st5 = Theme.Stars(items[i].Stars);
+                        SizeF sw5 = g.MeasureString(st5, Theme.UIBold);
+                        RectangleF sf5 = new RectangleF(r.X + Dpi.S(3), r.Bottom - sw5.Height, sw5.Width + Dpi.S(4), sw5.Height);
+                        using (SolidBrush sb5 = new SolidBrush(Color.FromArgb(185, 10, 12, 16))) g.FillRectangle(sb5, sf5);
+                        using (SolidBrush sb6 = new SolidBrush(Theme.Gold))
+                            g.DrawString(st5, Theme.UIBold, sb6, sf5.X + Dpi.S(2), sf5.Y);
+                    }
+                }
+                catch { }
+
                 // 状态角标：判定只走 WsState，卡片只负责画（2026-11-30）
                 try
                 {

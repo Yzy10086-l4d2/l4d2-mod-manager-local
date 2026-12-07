@@ -340,6 +340,7 @@ namespace Installer
             bool owned = DownloadedIds.Contains(it.Id);
             bool on = CheckMode && (CheckedIds.Contains(it.Id) || (CheckInstalled && owned));
             return (it.Title ?? "") + "\u0001" + it.Subs + "\u0001" + it.Size + "\u0001" + (it.IsCollection ? "1" : "0")
+                 + "\u0001" + it.Stars
                  + "\u0001" + (owned ? "1" : "0") + "\u0001" + (UpdatedIds.Contains(it.Id) ? "1" : "0")
                  + "\u0001" + (CheckMode ? "1" : "0") + "\u0001" + (on ? "1" : "0")
                  + "\u0001" + (ThumbOf(it.Id) != null ? "1" : "0");
@@ -849,6 +850,19 @@ namespace Installer
                 TextRenderer.DrawText(g, (it.Preview.Length == 0 && !LoadingHint) ? "无预览图" : "加载中…",
                     Theme.UISmall, ir, Theme.Ink3,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+
+            // Steam 星级（2026-12-08）：图区左下角压一层半透明底，浅色封面上也认得清
+            if (it.Stars > 0)
+            {
+                string st5 = Theme.Stars(it.Stars);
+                Size sz5 = TextRenderer.MeasureText(st5, Theme.UIBold);
+                Rectangle sr5 = new Rectangle(ir.X + Dpi.S(6), ir.Bottom - sz5.Height - Dpi.S(6), sz5.Width + Dpi.S(8), sz5.Height);
+                using (GraphicsPath sp5 = Theme.Round(sr5, Dpi.S(4)))
+                using (SolidBrush sb5 = new SolidBrush(Color.FromArgb(180, 10, 12, 16)))
+                    g.FillPath(sb5, sp5);
+                TextRenderer.DrawText(g, st5, Theme.UIBold, sr5, Theme.Gold,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
 
             int ty = ir.Bottom + Dpi.S(6);

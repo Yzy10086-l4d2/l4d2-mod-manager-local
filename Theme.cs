@@ -229,6 +229,18 @@ namespace Installer
         public static Color DangerHover { get { return pal.DangerHover; } }
         public static Color DangerDown { get { return pal.DangerDown; } }
         public static Color Warn { get { return pal.Warn; } }
+
+        /// <summary>评分星色（2026-12-08）：只给 Steam 星级用，别当警告色使。三套底盘共用。</summary>
+        public static readonly Color Gold = Color.FromArgb(248, 198, 78);
+
+        /// <summary>五星串：亮 n 颗、暗 5-n 颗；n 不在 1-5 返回空串（没评分就不画）。</summary>
+        public static string Stars(int n)
+        {
+            if (n < 1 || n > 5) return "";
+            string s = "";
+            for (int i = 0; i < 5; i++) s += i < n ? "★" : "☆";
+            return s;
+        }
         public static Color Ok { get { return pal.Ok; } }
         // 信息蓝：表示「这里有可叠加的东西」，中性提示，不用红
         public static Color Info { get { return pal.Info; } }

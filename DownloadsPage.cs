@@ -604,6 +604,49 @@ namespace Installer
             UpdateDetail();
             LayoutPage();          // 筛选条 / 右栏按钮的显隐刚变过，位置要跟着重排
             rows.Invalidate();
+            StartRatingBackfill();     // 本机没记过星级的老下载，后台按标题搜一次补评分（12-08 加）
+        }
+
+        // 评分补抓：没星级的条目一次最多补 12 条（够铺一屏），拿到一条刷一次列表。
+        // 记在静态集合里，来回切页不会把同一批 ID 反复抓；网络不通整批跳过。
+        static readonly HashSet<string> ratingTried = new HashSet<string>(StringComparer.Ordinal);
+        static readonly object ratingTriedGate = new object();
+        bool ratingWorker;
+
+        private void StartRatingBackfill()
+        {
+            if (ratingWorker || WsNet.IsOffline) return;
+            List<WsDownload> need = new List<WsDownload>();
+            lock (ratingTriedGate)
+            {
+                for (int i = 0; i < data.Count && need.Count < 12; i++)
+                {
+                    string id = data[i].Id;
+                    if (id.Length == 0) continue;
+                    int v0;
+                    if (Workshop.StarsOf(id, out v0) > 0) continue;
+                    if (!ratingTried.Add(id)) continue;
+                    need.Add(data[i]);
+                }
+            }
+            if (need.Count == 0) return;
+            ratingWorker = true;
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    foreach (WsDownload d1 in need)
+                    {
+                        if (IsDisposed) break;
+                        int v1;
+                        try { Workshop.BackfillRating(d1.Id, d1.Title, out v1); } catch { }
+                        try { BeginInvoke((MethodInvoker)delegate() { if (!IsDisposed) rows.Invalidate(); }); } catch { break; }
+                    }
+                }
+                finally { ratingWorker = false; }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         // ---------- 自绘列表 ----------
@@ -698,7 +741,10 @@ namespace Installer
                     string slotTxt = SlotTextOf(d);
                     slotSeg = " · " + Lang.S("位置") + " " + (slotTxt.Length > 0 ? slotTxt : Lang.S("未归类"));
                 }
-                string meta = SizeTextOf(st, d) + " · " + MetaText(st, d) + WorkshopDownloads.ParentText(d.Id) + slotSeg;
+                int stv = 0;
+                int sts = Workshop.StarsOf(d.Id, out stv);     // 详情接口不回评分：用浏览/详情页记下的那份
+                string starSeg = sts > 0 ? Theme.Stars(sts) + (stv > 0 ? " " + WsText.Compact(stv) : "") + " · " : "";
+                string meta = starSeg + SizeTextOf(st, d) + " · " + MetaText(st, d) + WorkshopDownloads.ParentText(d.Id) + slotSeg;
                 TextRenderer.DrawText(g, meta, Theme.UISmall, new Rectangle(cx, y + S(42), avail, S(18)), Theme.Ink3,
                     TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 if (d.Running || d.Paused)

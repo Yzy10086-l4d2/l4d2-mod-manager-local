@@ -2300,6 +2300,8 @@ namespace Installer
         {
             for (int i = 0; i < 200 && !Ready; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
             for (int i = 0; i < 8; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(80); }
+            // 推荐区是联网异步填的：多给 3 秒再拍，否则截图里永远是骨架（12-08 加，只为截图）
+            for (int i = 0; i < 60; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
             // 只剩深色一套：MAINLIGHT 截浅色那套已经不存在，文件名也不再带 -light 后缀
             Shot(this, "main");
             if (overviewWindow != null && !overviewWindow.IsDisposed) overviewWindow.Close();
