@@ -220,7 +220,7 @@ namespace Installer
             if (accept == null || cancel == null) return "保存/取消控件无效";
             if (pages == null || pages.Length < 2 || segTab == null) return "设置页没有顶栏选项卡";
             if (content.Bottom > footer.Top) return "设置正文被固定页脚遮住";
-            if (footer.Bottom > ClientSize.Height) return "设置页脚跑出窗口";
+            if (footer.Bottom > ClientSize.Height) return "设置页脚跑出窗口（客户区 " + ClientSize + "，页脚 " + footer.Bounds + "）";
             if (accept.Parent != footer || cancel.Parent != footer) return "保存/取消没有固定在页脚";
             if (accept.Bottom > footer.ClientSize.Height || cancel.Bottom > footer.ClientSize.Height)
                 return "保存/取消超出页脚";
@@ -993,6 +993,28 @@ namespace Installer
         private static void OpenUrl(string url)
         {
             try { Process.Start(url); } catch { }
+        }
+
+        /// <summary>
+        /// 12-08：自绘窗框 + 分页容器下，Anchor 的自动重排实测靠不住 ——
+        /// 把窗口从构造时的高度拉到 620×520，页脚和正文仍留在旧位置（layoutself 一直红）。
+        /// 改成尺寸一变就自己摆一遍，公式与构造时完全一致，不改变默认外观。
+        /// </summary>
+        private void RelayoutChrome()
+        {
+            if (footer != null)
+            {
+                int fh = Math.Min(80, Math.Max(0, ClientSize.Height));
+                footer.SetBounds(0, ClientSize.Height - fh, ClientSize.Width, fh);
+            }
+            if (content != null)
+                content.SetBounds(0, 48, ClientSize.Width, Math.Max(120, ClientSize.Height - 128));
+        }
+
+        protected override void OnClientSizeChanged(EventArgs e)
+        {
+            base.OnClientSizeChanged(e);
+            RelayoutChrome();
         }
 
         private void BuildFooter()
