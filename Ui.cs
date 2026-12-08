@@ -2764,6 +2764,7 @@ namespace Installer
                     Core.Log("INFO", "GALSHOT 缩略条居中 " + f.ShotWindowForTest(6));
                     // 2026-12-08 用户报「点了正文/评论区，滚轮就不滚了」：先记一条真实消息路径的结果
                     Core.Log("INFO", "GALSHOT 滚轮探针 " + f.WheelProbeForTest());
+                    Core.Log("INFO", "GALSHOT 正文框滚轮 " + f.WheelOnTextProbe());
                     for (int k4 = 0; k4 < 140; k4++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }   // 缩略图要联网，给 7 秒
                     Shot(f, "gallery-detail-shotmid");
                     // 2026-12-08 用户：有些动图在详情页不动 —— 切到动图那张时把帧袋状态记下来

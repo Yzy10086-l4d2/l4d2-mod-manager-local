@@ -60,6 +60,7 @@ namespace Installer
         private readonly Panel readScroll = new Panel();
         private readonly Panel barRead = new Panel();
         private int readContentH;                       // 阅读区内容总高（像素模型的滚动范围）
+        private int wheelTextTakes;                   // 正文/评论框把滚轮转给阅读区的次数（自检用）
         private int descFullH;                          // 正文全文高度（不再裁，靠外层滚）
         private string descMeasureSrc;                  // 上一次量正文用的文本 + 宽度 + 结果（避免每帧全量测量）
         private int descMeasureW, descMeasureH;
@@ -515,6 +516,29 @@ namespace Installer
             detail.Controls.Add(barRead);
             barRead.BringToFront();
             readScroll.Controls.Add(descBox);
+            // 2026-12-08（用户报「点一下正文或评论，滚轮就不动了」）：正文框是 TextBox、评论框是 RichTextBox，
+            // ScrollBars 都设成 None 来藏白条 —— 代价是它们自己把滚轮吞掉，不再往父容器冒泡，
+            // 而阅读区（readScroll）的滚动就靠这条冒泡链。所以光标压在这两个框上时，替它们滚阅读区。
+            MouseEventHandler wheelToRead = delegate(object s2, MouseEventArgs e2)
+            {
+                HandledMouseEventArgs ha = e2 as HandledMouseEventArgs;
+                if (ha != null) ha.Handled = true;      // 保持「父容器不要跟着再滚一次」
+                if (readScroll == null || !readScroll.Visible) return;
+                wheelTextTakes++;
+                BarStep(readScroll, e2.Delta < 0, Math.Abs(e2.Delta) >= 120 ? 3 : 1);
+                barRead.Invalidate();
+            };
+            txtDesc.MouseWheel += wheelToRead;
+            // 大图、缩略条、按钮行这些地方不在阅读区里，滚轮往上冒泡到详情面板时也转给阅读区
+            detail.MouseWheel += delegate(object s2, MouseEventArgs e2)
+            {
+                HandledMouseEventArgs ha2 = e2 as HandledMouseEventArgs;
+                if (ha2 != null) ha2.Handled = true;
+                if (readScroll == null || !readScroll.Visible) return;
+                BarStep(readScroll, e2.Delta < 0, Math.Abs(e2.Delta) >= 120 ? 3 : 1);
+                barRead.Invalidate();
+            };
+            txtCmt.MouseWheel += wheelToRead;
 
             // 玩家评论（2026-12-03 用户要的）：正文下面全宽一块，样式和正文一致（同一个面板 + 只读多行框）。
             // 不自动翻页：一页 10 条、一页 HTML 15 万字符，只在用户点「看更多评论」时才继续抓。
@@ -3905,6 +3929,45 @@ namespace Installer
         /// （Post 才经过 Application 的消息循环，PreFilterMessage 才拦得到；SendMessage 走不到滤网）。
         /// 三个数字：滚前 / 消息滚后 / 直接调自绘条滚后 —— 分开「消息没接管」和「接管了但位置被拉回」。
         /// </summary>
+        /// <summary>
+        /// 自检：把滚轮直接投给「正文框」自己的窗口过程（SendMessage，故意绕过消息滤网），
+        /// 用来分辨「消息根本没到」和「文本框自己吞掉了」这两种「点一下就不滚」。
+        /// </summary>
+        internal string WheelOnTextProbe()
+        {
+            if (readScroll == null || !readScroll.Visible) return "阅读区不可见";
+            if (txtDesc == null || !txtDesc.Visible) return "正文框不可见（图文混排模式）";
+            int before = Math.Abs(readScroll.AutoScrollPosition.Y);
+            int takes0 = wheelTextTakes;
+            // 内容短于视口时本来就没得滚，测不出链路；这里临时把滚动范围放大假一段长内容，
+            // 测完立刻还原（不碰正文、不碰截图）
+            int keepCH = readContentH;
+            int keepMin = readScroll.AutoScrollMinSize.Height;
+            bool mock = keepMin <= readScroll.Height + S(2);
+            if (mock)
+            {
+                readContentH = readScroll.Height + S(800);
+                readScroll.AutoScrollMinSize = new Size(0, readContentH);
+                Application.DoEvents();
+            }
+            Point scr = txtDesc.PointToScreen(new Point(S(6), S(6)));
+            int d = -120;
+            IntPtr wp = (IntPtr)(((long)d & 0xFFFF) << 16);
+            long lpv = (((long)scr.Y & 0xFFFF) << 16) + ((long)scr.X & 0xFFFF);
+            IntPtr lp = (IntPtr)lpv;
+            SendMsgInt(txtDesc.Handle, WM_MOUSEWHEEL, wp, lp);
+            Application.DoEvents();
+            int after = Math.Abs(readScroll.AutoScrollPosition.Y);
+            int takes1 = wheelTextTakes;
+            if (mock)
+            {
+                readContentH = keepCH;
+                readScroll.AutoScrollMinSize = new Size(0, keepMin);
+                Application.DoEvents();
+            }
+            return "正文框上滚轮 前=" + before + " 后=" + after + " 转给阅读区=" + (takes1 - takes0)
+                + " 次 原内容高=" + keepCH + " 视口高=" + readScroll.Height + (mock ? "（内容短，已临时放大量程）" : "");
+        }
         internal string WheelProbeForTest()
         {
             if (readScroll == null || !readScroll.Visible) return "阅读区不可见";
