@@ -1498,6 +1498,7 @@ namespace Installer
             string[] alts = (q.Length > 0 && c != null && txtQuery.Text.Trim().Length == 0) ? (c.Aliases ?? new string[0]) : new string[0];
             string sort = EffectiveSort();
             int days = EffectiveDays();
+            grid.SortMode = sort;   // 卡片底部那行数字跟着排序换（最高评价写星级+评分人数，最新发布写几天前）
 
             busy = true;
             busySince = DateTime.Now;
@@ -1652,6 +1653,7 @@ namespace Installer
             string[] altsP = (q.Length > 0 && c != null && txtQuery.Text.Trim().Length == 0) ? (c.Aliases ?? new string[0]) : new string[0];
             string sort = EffectiveSort();
             int days = EffectiveDays();
+            grid.SortMode = sort;   // 卡片底部那行数字跟着排序换（最高评价写星级+评分人数，最新发布写几天前）
             int p = page + 1;
             prefetching = true;
 
@@ -4220,9 +4222,31 @@ namespace Installer
             string catLabel = "全部物品";
             GalChoice cc = cboCat.SelectedItem as GalChoice;
             if (cc != null) catLabel = cc.Label;
+            // 顺手拍一张：验收「卡片底部数字跟着排序换」要看真图，不看推断
+            Application.DoEvents();
+            try { grid.HideSkeleton(); } catch { }
+            try { grid.Invalidate(); } catch { }
+            Application.DoEvents();
+            // 缩略图是一张一张下来的，单张容易拍到骨架；连拍 3 张（间隔 2.2 秒）挑真正出图的验收。
+            for (int gp = 0; gp < 3; gp++)
+            {
+                System.Threading.Thread.Sleep(2200);
+                Application.DoEvents();
+                try { grid.Invalidate(); this.Update(); } catch { }
+                Application.DoEvents();
+                try
+                {
+                    System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(Width, Height);
+                    DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, Width, Height));
+                    string pth = System.IO.Path.Combine(Core.LogDir, "galprobe-" + EffectiveSort() + (gp == 0 ? "" : "-" + gp) + ".png");
+                    bmp.Save(pth, System.Drawing.Imaging.ImageFormat.Png);
+                    bmp.Dispose();
+                }
+                catch { }
+            }
             string s = "GALPROBE [" + catLabel + "|" + EffectiveSort() + "|" + EffectiveDays() + "天] 卡片=" + grid.Items.Count;
             int n = grid.Items.Count < 6 ? grid.Items.Count : 6;
-            for (int i = 0; i < n; i++) s += "\r\n    " + grid.Items[i].Id + "  订" + grid.Items[i].Subs + "  " + grid.Items[i].Title;
+            for (int i = 0; i < n; i++) s += "\r\n    " + grid.Items[i].Id + "  订" + grid.Items[i].Subs + "  ★" + grid.Items[i].Stars + " 票" + grid.Items[i].Votes + "  " + grid.Items[i].Title;
             return s;
         }
 

@@ -2326,6 +2326,16 @@ namespace Installer
                 try { Core.Log("WARN", "带时间范围的搜索只能走网页，这次没拿到，退回不带时间窗的结果"); } catch { }
                 days = 0;
             }
+            // 2026-12-08 实测：接口（QueryFiles）带 requiredtags 会被忽略 —— 同一串参数，
+            // 网页 requiredtags[]=Campaigns 回来的是地图/脚本，接口回来的是全站热门（Anchovy replaces Rochelle…）。
+            // 所以只要带分类标签，就强制走网页浏览页，跟官方同一套结果；失败才退回接口（标签可能不准）。
+            if (!string.IsNullOrEmpty(tag))
+            {
+                List<WsItem> byTag = null;
+                try { byTag = SearchByWeb(query, sort, page, tag, days); } catch { byTag = null; }
+                if (byTag != null && byTag.Count > 0) return byTag;
+                try { Core.Log("WARN", "带分类标签的搜索只能走网页，这次没拿到，退回接口结果（标签可能不准）"); } catch { }
+            }
 
             bool webAlive = !WsNet.IsOffline && (!WsNet.SteamProbed || WsNet.SteamRouteAlive);
             bool apiAlive = !WsNet.ApiOffline;
@@ -3028,6 +3038,11 @@ namespace Installer
                 }
             }
 
+            // 2026-12-08 用户口径：分类是 3 个词拼出来的，官方排序只管「每个词那一页内部有序」，
+            // 拼起来照样乱。所以合并后就地按所选排序重排一次，整批用同一根标尺从高到低。
+            // 「最相关」不重排：那个次序本来就是词命中程度，重排反而错。
+            if (pageStep == 0 && merged.Count > 1) SortLocally(merged, sort);
+
             // 把这次查询的规模写进日志：以后「刷不出来 / 全英文」能直接看数字，不用猜
             StringBuilder sb = new StringBuilder();
             sb.Append("REC[").Append(query).Append("] 主=").Append(primaryCount);
@@ -3036,6 +3051,41 @@ namespace Installer
             Core.Log("INFO", sb.ToString());
 
             return merged.Count > 0 ? merged : got;
+        }
+        /// <summary>分类浏览合并后按所选排序就地重排：订阅/星级/票/时间这些数字响应里本来就有。
+        /// 「最相关」（textsearch）不动。</summary>
+        internal static void SortLocally(List<WsItem> list, string sort)
+        {
+            if (list == null || list.Count < 2) return;
+            string so = (sort ?? "").Trim().ToLowerInvariant();
+            if (so.Length == 0 || so == "textsearch") return;
+            list.Sort(delegate(WsItem a, WsItem b)
+            {
+                if (a == null) return 1;
+                if (b == null) return -1;
+                if (so == "toprated")
+                {
+                    if (a.Stars != b.Stars) return b.Stars - a.Stars;
+                    if (a.Votes != b.Votes) return b.Votes - a.Votes;
+                    if (a.Subs != b.Subs) return a.Subs < b.Subs ? 1 : -1;
+                    return 0;
+                }
+                if (so == "mostrecent")
+                {
+                    if (a.Created != b.Created) return a.Created < b.Created ? 1 : -1;
+                    return 0;
+                }
+                if (so == "lastupdated")
+                {
+                    if (a.Updated != b.Updated) return a.Updated < b.Updated ? 1 : -1;
+                    return 0;
+                }
+                // 最热门 / 最多订阅：订阅多的在前，订阅一样再看票
+                if (a.Subs != b.Subs) return a.Subs < b.Subs ? 1 : -1;
+                if (a.Votes != b.Votes) return b.Votes - a.Votes;
+                return 0;
+            });
+            Core.Log("INFO", "LOCALSORT[" + so + "] n=" + list.Count + " 首条=" + list[0].Id + " 订" + list[0].Subs + " ★" + list[0].Stars + " 票" + list[0].Votes);
         }
 
         /// <summary>

@@ -19,6 +19,9 @@ namespace Installer
     /// </summary>
     internal sealed class WsCardGrid : Control
     {
+        /// <summary>当前墙按哪一档排（趋势 / 最高评价 / 最新发布 / 最近更新）：卡片底部那行数字跟着换，
+        /// 否则「最高评价」下写订阅数、订阅数忽高忽低，看着像排序乱了（2026-12-08 用户选 A）。</summary>
+        internal string SortMode = "trend";
         const int ThumbW = 480;        // 统一按这个尺寸下载，缩放交给 DrawImage，窗口拉伸不用重下
         const int ThumbH = 270;
 
@@ -1143,7 +1146,22 @@ namespace Installer
                 TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
             string meta = "";
-            if (it.Subs > 0) meta += "订阅 " + WsText.Compact(it.Subs);
+            string sm = (SortMode ?? "").Trim();
+            if (string.Equals(sm, "toprated", StringComparison.OrdinalIgnoreCase) && it.Stars > 0)
+            {
+                // 最高评价：亮出评分依据（几颗星 + 多少人评过）。接口路拿不到星级时退订阅数。
+                meta = Theme.Stars(it.Stars);
+                if (it.Votes > 0) meta += " · " + WsText.Compact(it.Votes) + " 人评分";
+            }
+            else if (string.Equals(sm, "mostrecent", StringComparison.OrdinalIgnoreCase) && it.Created > 0)
+            {
+                meta = "发布 " + WsText.Ago(it.Created);
+            }
+            else if (string.Equals(sm, "lastupdated", StringComparison.OrdinalIgnoreCase) && it.Updated > 0)
+            {
+                meta = "更新 " + WsText.Ago(it.Updated);
+            }
+            else if (it.Subs > 0) meta = "订阅 " + WsText.Compact(it.Subs);
             if (it.Size > 0) meta += (meta.Length > 0 ? "  ·  " : "") + Core.Human(it.Size);
             if (meta.Length == 0) meta = it.IsCollection ? "合集" : "ID " + it.Id;
             bool owned = DownloadedIds.Contains(it.Id);
