@@ -2766,6 +2766,8 @@ namespace Installer
                     Core.Log("INFO", "GALSHOT 滚轮探针 " + f.WheelProbeForTest());
                     for (int k4 = 0; k4 < 140; k4++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }   // 缩略图要联网，给 7 秒
                     Shot(f, "gallery-detail-shotmid");
+                    // 2026-12-08 用户：有些动图在详情页不动 —— 切到动图那张时把帧袋状态记下来
+                    Core.Log("INFO", "GALSHOT 动图探针 " + f.DetailProbe());
                     f.ShotWindowForTest(0);
                     // 评论翻页自检：真点一次「看更多评论」，看条数有没有涨（2026-12-03）
                     int cmtBefore = f.CommentCount;

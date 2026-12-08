@@ -1,5 +1,21 @@
  更新日志
 
+## v0.7.11（2026-12-08）第八批：报错 + 动图不播 + 滚轮划不动（三件事同一个根）
+
+**问题**（用户原话：「现在程序老是报错，有些动图在详情页不动，鼠标滚轮也划不动页面」）。日志 `log-20261208-090022.txt` 09:00:53 / 09:00:54 仍是 `WmShowWindow → PictureBox.Animate → ImageAnimator.CanAnimate → get_FrameDimensionsList` 的「参数无效」。
+
+**根因（三条一回事）**：
+1. 上一批只清了大图和缩略条，但 `detail` 上还挂着别处的 PictureBox —— 正文内联图（`descPics`）、配套/合集封面（`depList`、`collList`）。露出详情页那一刻照样踩到已 Dispose 的旧图，于是继续报错。
+2. 这个异常在 `detail.Visible = true` 抛出，把 `ShowDetail` 后面「重排（`ApplyLayout`）→ 设 `AutoScrollMinSize` → 渲染正文」整段打断：滚动范围没更新，于是**滚轮划不动**；内容也停在上一条。
+3. 动图不播是另一条路径：没有图集、或图集还没回来时，主图走的是普通 `WsThumb.Load`，GIF/动图 WebP 只会停在第一帧、不进帧袋。
+
+**改法**（`WorkshopGalleryForm.cs`）：
+- 新增 `DetachDetailImages(root)`：露出详情页之前，**递归**把整棵控件树上所有 PictureBox 的图摘掉（先 `StopAnim` 收帧袋，再 `Image=null` + `Dispose`），大图/缩略条/正文内联图/封面全覆盖；`ShowDetail` 里那一串单独清图换成它。
+- 主图兜底改成 `WsThumb.LoadAnimMain` + `PlayAnim`：是动图就挂帧袋并提示「这是动图，正在播」，不再是只第一帧。
+- 自检：`--galdetail` 切到动图那张后记 `GALSHOT 动图探针`（帧袋数/帧号/heroAnim）。
+
+**验证**：build 51 文件 0 错 0 警，exe sha `0ABFE02BCAA7214C062C6DE34490D732CDE44C8057857450F8B8E824E953CC3A`；十组自检全 exit=0；`--galdetail=3272172037,3849201743,3850256120` 连开三条 **FAIL 0 条**；动图那张探针 `at=6 tag=动图 anims=1 anim0=70 heroAnim=True heroIdx=70`（帧袋在跑，帧号已推进）；滚轮探针 `阅读区内接管=True(0→180) 大图上接管=True(180→360)`。
+
 ## v0.7.11（2026-12-08）第七批：点一下详情页就滚不动（只认阅读区矩形，别处没有兜底）
 
 **问题**（用户原话：「我不小心点击到了 mod 详情或者评论区，就发现鼠标滚动不了了」）：详情页里鼠标只要不在阅读区矩形内（停在大图、缩略条、右栏、按钮行、甚至正文右侧的空白上），滚轮就完全没反应；点一下这些地方之后，鼠标留在原地，看起来就是「点过之后滚不动了」。

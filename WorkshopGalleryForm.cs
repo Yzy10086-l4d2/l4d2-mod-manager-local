@@ -1835,9 +1835,8 @@ namespace Installer
             // 露出详情页那一刻，大图和缩略条还挂着上一条的图（动图帧袋还在往 picHero 贴帧，
             // 帧被 Dispose 之后就成了失效 Image）。异常把下面整段刷新打断，界面就停在上一条，
             // 所以先摘动画、清图，最后才让 detail 露出来。
-            StopAnim(picHero);
+            DetachDetailImages(detail);
             heroAnim = false;
-            if (picHero.Image != null) { Image oldHero = picHero.Image; picHero.Image = null; try { oldHero.Dispose(); } catch { } }
             ResetShots();
             host.Visible = false;
             detail.Visible = true;
@@ -2089,16 +2088,32 @@ namespace Installer
                         BuildShotBar();
                     });
                 }
-                Image img = WsThumb.Load(it.Preview, it.Id, pw * 2, ph * 2);   // 放大上限翻倍，小图也能铺满，Zoom 负责等比
+                // 2026-12-08 用户报「有些动图在详情页不动」：这段兜底以前走普通 Load，GIF/动图 WebP 只会停在第一帧。
+                // 改成和缩略条同一套帧袋，回来直接挂上播。
+                WsAnim waMain = it.Preview.Length > 0 ? WsThumb.LoadAnimMain(it.Preview, it.Id, pw * 2, ph * 2) : null;
+                Image img = (waMain != null && waMain.Frames.Count > 0) ? waMain.Frames[0] : null;
                 Ui(delegate()
                 {
-                    if (token != detailToken) { if (it.Preview.Length > 0) DetailBusy(false); if (img != null) img.Dispose(); return; }
+                    if (token != detailToken)
+                    {
+                        if (it.Preview.Length > 0) DetailBusy(false);
+                        if (waMain != null) waMain.Dispose();
+                        return;
+                    }
                     if (it.Preview.Length > 0) DetailBusy(false);    // 大图这格完成
                     if (img != null)
                     {
-                        if (picHero.Image != null) picHero.Image.Dispose();
+                        if (picHero.Image != null) { Image o3 = picHero.Image; picHero.Image = null; try { o3.Dispose(); } catch { } }
                         picHero.Image = img;
-                        lblHeroHint.Visible = false;
+                        bool isAnim = waMain != null && waMain.IsAnim;
+                        heroAnim = isAnim;
+                        if (isAnim)
+                        {
+                            PlayAnim(picHero, waMain);
+                            lblHeroHint.Visible = true;
+                            lblHeroHint.Text = Lang.S("（这是动图，正在播；点图用浏览器看原图）");
+                        }
+                        else lblHeroHint.Visible = false;
                     }
                     else if (it.Preview.Length > 0) lblHeroHint.Text = Lang.S("（预览图加载失败，先在浏览器里看）");
                 });
@@ -2356,6 +2371,30 @@ namespace Installer
         }
 
         /// <summary>让一个格子播动图：先摘掉它原来挂的，再挂新的。</summary>
+        /// <summary>
+        /// 详情页露出之前，把整棵控件树上挂着的旧图全部摘掉（大图、缩略条、正文内联图、配套/合集封面）。
+        /// 2026-12-08 报错根因：detail.Visible=true 的那一刻，只要还有 PictureBox 挂着上一条的图、
+        /// 而那张图已经被 Dispose，WinForms 在 WmShowWindow 里做动图检查就会抛「参数无效」，
+        /// 异常把 ShowDetail 后面整段（重排/正文/评论）打断 —— 于是报错、内容停在上一条、滚轮也滚不动。
+        /// </summary>
+        private void DetachDetailImages(Control root)
+        {
+            if (root == null) return;
+            for (int i = root.Controls.Count - 1; i >= 0; i--)
+            {
+                Control c = root.Controls[i];
+                if (c == null) continue;
+                PictureBox pb = c as PictureBox;
+                if (pb != null)
+                {
+                    StopAnim(pb);
+                    Image old = pb.Image;
+                    if (old != null) { pb.Image = null; try { old.Dispose(); } catch { } }
+                }
+                if (c.Controls.Count > 0) DetachDetailImages(c);
+            }
+        }
+
         private void PlayAnim(PictureBox pb, WsAnim a)
         {
             if (pb == null || a == null || !a.IsAnim) return;
