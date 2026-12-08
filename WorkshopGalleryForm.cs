@@ -1528,7 +1528,7 @@ namespace Installer
                     atEnd = fresh.Count == 0;                       // 真到底：这一页一条新的都没有
                     autoDone = idCount < PageSize || atEnd;         // 这页不满 30：自动滚动到此为止，后面交给用户点
                     // 12-05：到底与否留个数字痕迹，下次「翻不了页」直接看日志，不用猜
-                    Core.Log("INFO", "SEARCH 第 " + p + " 页 接口给=" + idCount + " 去重后=" + fresh.Count + " 页上限=" + PageSize + " 到底=" + (atEnd ? "是" : "否") + " 自动停=" + (autoDone ? "是" : "否"));
+                    Core.Log("INFO", "SEARCH[" + sort + "] 第 " + p + " 页 接口给=" + idCount + " 去重后=" + fresh.Count + " 页上限=" + PageSize + " 到底=" + (atEnd ? "是" : "否") + " 自动停=" + (autoDone ? "是" : "否"));
                     pagesLoaded = append ? pagesLoaded + 1 : 1;
 
                     retryPage = 0;

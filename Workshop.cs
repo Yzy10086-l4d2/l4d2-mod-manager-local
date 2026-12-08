@@ -3146,15 +3146,25 @@ namespace Installer
         /// <summary>排序 → QueryFiles 的 query_type 枚举。有搜索词时按文本搜索，否则按热度/订阅。</summary>
         static int ApiQueryType(string sort, string query)
         {
-            // 2026-12-08：加了「最相关」= 文本命中那一档；没关键词时它没有意义，跟趋势一样处理。
-            if (string.Equals(sort, "textsearch", StringComparison.OrdinalIgnoreCase))
-                return string.IsNullOrEmpty(query) ? 3 : 11;
-            if (!string.IsNullOrEmpty(query)) return 11;                      // RankedByTextSearch
-            if (string.Equals(sort, "trend", StringComparison.OrdinalIgnoreCase)) return 3;   // RankedByTrend
-            if (string.Equals(sort, "mostsubscribed", StringComparison.OrdinalIgnoreCase)) return 12;
-            if (string.Equals(sort, "mostrecent", StringComparison.OrdinalIgnoreCase)) return 1;
-            if (string.Equals(sort, "newestfirst", StringComparison.OrdinalIgnoreCase)) return 1;   // 老名字，留着兼容
-            return 3;
+            // 2026-12-08 晚实测（appid=550，search_text=ak47）：
+            //   query_type=1  首条全是 2026-12-07 的新包                   → 按发布时间
+            //   query_type=0  首条都是 AK47 皮肤、每个几千订阅             → 按投票/评分
+            //   query_type=11 首条是文本命中的包                          → 文本相关
+            //   query_type=3  AK47 相关、按趋势                           → 趋势
+            //   query_type=9  带 search_text 时**忽略关键词**，直接给全站订阅榜
+            //                 （3.38M 订阅的 xdReanimsBase 排第一）→ 订阅榜只能在无关键词时用
+            // 以前这里有一句「有关键词就 return 11」，等于「最新 / 评分 / 订阅 / 趋势」全塌成文本相关，
+            // 用户看到的就是「怎么改排序都是同一批」。现在每档各自映射，关键词只决定过滤，不再抢排序。
+            bool hasQ = !string.IsNullOrEmpty(query);
+            string s = (sort ?? "").Trim();
+            if (s.Length == 0) s = "trend";
+            if (string.Equals(s, "textsearch", StringComparison.OrdinalIgnoreCase)) return hasQ ? 11 : 3;   // 最相关（没词没意义）
+            if (string.Equals(s, "mostrecent", StringComparison.OrdinalIgnoreCase)) return 1;              // 最新
+            if (string.Equals(s, "newestfirst", StringComparison.OrdinalIgnoreCase)) return 1;             // 老名字，留着兼容
+            if (string.Equals(s, "toprated", StringComparison.OrdinalIgnoreCase)) return 0;                // 最高评价（按投票）
+            // 订阅榜只在没关键词时成立；带关键词就退回趋势，和网页端（不认 mostsubscribed，实测退 trend）口径一致。
+            if (string.Equals(s, "mostsubscribed", StringComparison.OrdinalIgnoreCase)) return hasQ ? 3 : 9;
+            return 3;                                                                                      // 趋势
         }
 
         /// <summary>

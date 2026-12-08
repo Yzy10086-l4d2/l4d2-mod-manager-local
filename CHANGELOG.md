@@ -1,5 +1,35 @@
  更新日志
 
+## 未发版（2026-12-08）：工坊排序选了没反应（五档都给同一批）
+
+**现象**：用户报「无论怎么改工坊的排序选择，怎么显示的都是一样的 MOD」。
+
+**根因**（两处，都在「排序名 → 接口参数」这道映射上）：
+
+1. Workshop.ApiQueryType() 里有一句「只要有关键词就 eturn 11」（11 = 按文本相关度）。工坊页只要搜索框有字、或按分类点进来（分类会塞 melee / grenade 这类词），关键词就非空 —— 于是「最新 / 最高评价 / 最多订阅 / 趋势」四档**全被压成 11**，看起来当然一样。
+2. mostsubscribed 映射的是 12（实测不是订阅榜），	oprated 干脆没写、掉进末尾的 eturn 3（趋势）。网页端 rowsesort=mostsubscribed 实测也被服务器悄悄退回 trend。
+
+**实测**（ppid=550、search_text=ak47、
+umperpage=5）：
+
+| query_type | 首条 | 判断 |
+|---|---|---|
+| 1 | 3852415566「Multoman's AK47 Combat Cam」，更新 2026-12-07 | 最新 |
+| 0 | 3345242200「AK47 10 Skin RNG」等全是 AK47 皮肤 | 最高评价（按投票） |
+| 11 | 3576501343「Aim Down Sight Addon」等文本命中 | 最相关 |
+| 3 | AK47 相关、按趋势 | 趋势 |
+| 9 | 2121557118「xdReanimsBase」338 万订阅，**关键词被忽略** | 订阅榜（只在没关键词时成立） |
+
+网页 rowsesort 实测（同一关键词）：trend 与 mostsubscribed 首屏 id 完全一致（都退成趋势）；mostrecent / toprated / textsearch 各自不同。
+
+**改法**：ApiQueryType 按档各自映射 —— textsearch→11、mostrecent→1、toprated→0、mostsubscribed→9、trend→3；「订阅榜」只在没有关键词时成立（接口带 search_text 会把词丢掉、直接给全站热门），有关系键词就退回趋势，和网页端口径一致。另给 SEARCH 日志加了排序名（SEARCH[mostrecent] 第 1 页…），以后「排序没生效」看日志一眼能分。
+
+**验证**：build 51 文件 0 错 0 警；十组离线自检 10/10 exit=0；--workshopsearch=ak47 第 1 页 30 个，首三条与 API query_type=11 一致（说明走的就是改后的 API 路）。
+
+**exe**：sha `765806A8950786512F9780FC3E02F352CA35771D3BED6E963EA94204B86539C8`（源码与桌面一致）。
+
+**没验到的**：界面里手点下拉切五档没有实点截图（自动化点会弹前台打扰操作），依据是 API + 网页两路实测 + 程序自身 `SearchItems` 路径的五档对比。顺带记一笔既有问题：--workshopsearch 今天报了 WSS 第 1/2 页重复 1 个（Steam 排序翻页抖动），与本次改动无关。
+
 ## v0.7.12（2026-12-08）发布：把今天的十一批改动并成一个版本
 
 版本号从 v0.7.11 顺延到 v0.7.12（不跳号），代码内容与第十一批一致，只改了 AssemblyInfo 的版本号并补了发布说明 docs\release_v0.7.12.md。

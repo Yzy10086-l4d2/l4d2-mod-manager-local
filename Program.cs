@@ -645,11 +645,12 @@ namespace Installer
                     string[] parts = q0.Split('|');
                     string q = parts[0].Trim();
                     string tg = parts.Length > 1 ? parts[1].Trim() : "";
+                    string srt = parts.Length > 2 ? parts[2].Trim() : "trend";   // 第三段可选：排序名，验「排序到底有没有生效」用
                     if (q.Length == 0 && tg.Length == 0) continue;
                     System.Collections.Generic.List<WsItem> got = null;
-                    try { got = Workshop.SearchItems(q, "trend", 1, tg); } catch (Exception ex) { Console.WriteLine("PROBE [" + q + "|" + tg + "] → ERR " + ex.Message); continue; }
-                    Console.WriteLine("PROBE [" + q + "|" + tg + "] → " + (got == null ? "null" : got.Count + " 条"));
-                    if (got != null) for (int i = 0; i < got.Count && i < 3; i++) Console.WriteLine("    " + got[i].Title);
+                    try { got = Workshop.SearchItems(q, srt, 1, tg); } catch (Exception ex) { Console.WriteLine("PROBE [" + q + "|" + tg + "] → ERR " + ex.Message); continue; }
+                    Console.WriteLine("PROBE [" + q + "|" + tg + "|" + srt + "] → " + (got == null ? "null" : got.Count + " 条"));
+                    if (got != null) for (int i = 0; i < got.Count && i < 3; i++) Console.WriteLine("    " + got[i].Id + "  " + got[i].Title);
                 }
                 return 0;
             }
