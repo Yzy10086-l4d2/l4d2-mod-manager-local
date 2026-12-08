@@ -32,13 +32,19 @@ namespace Installer
         private readonly HashSet<string> cacheTried = new HashSet<string>(StringComparer.Ordinal);
         private readonly object gate = new object();   // imgs / pending / queue 共用：跨线程读写必须同一把锁
         private int hover = -1;
-        // 悬停才播：卡片默认只画第一帧（省内存），鼠标停到哪张就解哪张的动图帧，
-        // 40ms 换一帧只重画那一格。离开卡片立刻释放，不对整墙解帧。
-        private WsAnim hAnim;
-        private int hFrame;
-        private int hLeft;
-        private int hAnimToken;
-        private readonly System.Windows.Forms.Timer hTick = new System.Windows.Forms.Timer();
+        // 画面内的动图自动播（2026-12-08 用户定）：只解“当前视口里”的卡片帧，滚出画面立刻释放；
+        // 不给整墙一次性解帧，也不靠鼠标悬停触发。一帧只重画对应的那一格。
+        private readonly Dictionary<string, WsAnim> vAnim = new Dictionary<string, WsAnim>(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> vFrame = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> vLeft = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly HashSet<string> vVisible = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> vLoading = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> vNoAnim = new HashSet<string>(StringComparer.Ordinal);   // 静态图：查过一次就别再查
+        private readonly Queue<string> vQueue = new Queue<string>();
+        private readonly object vGate = new object();
+        private int vWorkerOn;
+        private int vToken;
+        private readonly System.Windows.Forms.Timer aTick = new System.Windows.Forms.Timer();
         // 卡片位图缓存：每张卡渲染一次成位图，滚动/重绘时只贴图。
         // 没有它，每次滚一格要把可见的十几张卡全部现场重画（圆角路径 + 图片裁切 + 两段
         // WordBreak 文字排版），这就是滚动发卡/卡顿的主因。
@@ -137,8 +143,8 @@ namespace Installer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             BackColor = Theme.Bg;
             enterTimer.Interval = 16;                       // 60fps，动画更顺
-            hTick.Interval = 40;
-            hTick.Tick += delegate { StepHoverAnim(); };
+            aTick.Interval = 40;
+            aTick.Tick += delegate { StepViewAnims(); };
             enterTimer.Tick += delegate
             {
                 Invalidate();
@@ -155,7 +161,7 @@ namespace Installer
         {
             items = list == null ? new List<WsItem>() : list;
             hover = -1;
-            StopHoverAnim();
+            StopAllAnims();
             nearRow = -1;
             skeletonFit = false;
             SkeletonCount = 0;
@@ -492,63 +498,129 @@ namespace Installer
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) StopHoverAnim();
+            if (disposing) StopAllAnims();
             base.Dispose(disposing);
         }
 
-        /// <summary>悬停卡换到别的卡：先把上一张的帧袋收掉，别攒内存。</summary>
-        private void StopHoverAnim()
+        /// <summary>清掉所有正在播的卡片帧（换列表 / 关窗用）。</summary>
+        private void StopAllAnims()
         {
-            hAnimToken++;
-            if (hTick.Enabled) hTick.Stop();
-            if (hAnim != null) { hAnim.Dispose(); hAnim = null; }
+            vToken++;
+            if (aTick.Enabled) aTick.Stop();
+            foreach (WsAnim a in vAnim.Values) if (a != null) a.Dispose();
+            vAnim.Clear(); vFrame.Clear(); vLeft.Clear();
+            vVisible.Clear(); vLoading.Clear(); vNoAnim.Clear();
+            lock (vGate) vQueue.Clear();
         }
 
-        /// <summary>鼠标停在哪张就解哪张的动图；解不出多帧就什么也不做（静态图照旧）。</summary>
-        private void StartHoverAnim(int i)
+        /// <summary>
+        /// 每帧画完对一次账：只让“当前视口里”的动图排队解帧；滚出画面的立刻释放。
+        /// 静态图查一次记进 vNoAnim，之后不再碰磁盘。
+        /// </summary>
+        private void SyncViewportAnims(int top, int viewH)
         {
-            StopHoverAnim();
-            if (i < 0 || i >= items.Count) return;
-            WsItem it = items[i];
-            if (it == null || string.IsNullOrEmpty(it.Preview)) return;
-            string url = it.Preview;
-            string id = it.Id;
-            int token = hAnimToken;
-            Thread t = new Thread(delegate()
+            if (SampleMode || items.Count == 0) { if (vAnim.Count > 0) StopAllAnims(); return; }
+            List<string> want = new List<string>();
+            for (int i = 0; i < items.Count; i++)
             {
+                Rectangle r = CardRect(i);
+                if (r.Bottom < top - Dpi.S(40) || r.Top > top + viewH + Dpi.S(40)) continue;
+                WsItem it = items[i];
+                if (it == null || string.IsNullOrEmpty(it.Preview)) continue;
+                want.Add(it.Id);
+            }
+            vVisible.Clear();
+            for (int i = 0; i < want.Count; i++) vVisible.Add(want[i]);
+
+            // 滚出去的帧袋马上收，别攒内存
+            List<string> drop = null;
+            foreach (KeyValuePair<string, WsAnim> kv in vAnim)
+                if (!vVisible.Contains(kv.Key)) { if (drop == null) drop = new List<string>(); drop.Add(kv.Key); }
+            if (drop != null)
+            {
+                for (int i = 0; i < drop.Count; i++)
+                {
+                    WsAnim a;
+                    if (vAnim.TryGetValue(drop[i], out a) && a != null) a.Dispose();
+                    vAnim.Remove(drop[i]); vFrame.Remove(drop[i]); vLeft.Remove(drop[i]);
+                }
+            }
+
+            bool add = false;
+            for (int i = 0; i < want.Count; i++)
+            {
+                string id = want[i];
+                if (vAnim.ContainsKey(id) || vLoading.Contains(id) || vNoAnim.Contains(id)) continue;
+                if (ThumbOf(id) == null) continue;                    // 封面还没到位，等它到了下一帧再查
+                if (!WsThumb.IsAnimCached(id)) { vNoAnim.Add(id); continue; }
+                vLoading.Add(id);
+                lock (vGate) vQueue.Enqueue(id);
+                add = true;
+            }
+            if (add && vWorkerOn == 0)
+            {
+                vWorkerOn = 1;
+                Thread th = new Thread(AnimWorker);
+                th.IsBackground = true;
+                th.Priority = ThreadPriority.BelowNormal;
+                th.Start();
+            }
+            if (vAnim.Count > 0 && !aTick.Enabled) aTick.Start();
+        }
+
+        /// <summary>单线程排队解帧：同时解十二张 GIF 会把 CPU 顶满，按顺序来。</summary>
+        private void AnimWorker()
+        {
+            while (true)
+            {
+                string id = null;
+                lock (vGate)
+                {
+                    if (vQueue.Count == 0) { vWorkerOn = 0; return; }
+                    id = vQueue.Dequeue();
+                }
+                int token = vToken;
                 WsAnim a = null;
-                try { a = WsThumb.LoadAnimMain(url, id, Dpi.S(320), Dpi.S(200)); }
+                try { a = WsThumb.LoadAnimMain("", id, Dpi.S(300), Dpi.S(180)); }
                 catch { }
-                if (a == null) return;
                 try
                 {
                     BeginInvoke((MethodInvoker)delegate()
                     {
-                        if (token != hAnimToken || hover < 0) { a.Dispose(); return; }
-                        if (!a.IsAnim) { a.Dispose(); return; }
-                        hAnim = a;
-                        hFrame = 0;
-                        hLeft = a.Delay(0);
-                        if (!hTick.Enabled) hTick.Start();
-                        if (hover >= 0) Invalidate(CardRect(hover));
+                        vLoading.Remove(id);
+                        if (token != vToken || !vVisible.Contains(id)) { if (a != null) a.Dispose(); return; }
+                        if (a == null || !a.IsAnim) { if (a != null) a.Dispose(); vNoAnim.Add(id); return; }
+                        if (vAnim.ContainsKey(id)) { a.Dispose(); return; }
+                        vAnim[id] = a;
+                        vFrame[id] = 0;
+                        vLeft[id] = a.Delay(0);
+                        if (!aTick.Enabled) aTick.Start();
                     });
                 }
-                catch { a.Dispose(); }
-            });
-            t.IsBackground = true;
-            t.Priority = ThreadPriority.BelowNormal;
-            t.Start();
+                catch { if (a != null) a.Dispose(); }
+            }
         }
 
-        /// <summary>心跳：只重画当前悬停的那一格。</summary>
-        private void StepHoverAnim()
+        /// <summary>心跳：只重画真正换了帧的那几格。</summary>
+        private void StepViewAnims()
         {
-            if (hover < 0 || hAnim == null || hAnim.Frames.Count < 2) { if (hTick.Enabled) hTick.Stop(); return; }
-            hLeft -= hTick.Interval;
-            if (hLeft > 0) return;
-            hFrame = (hFrame + 1) % hAnim.Frames.Count;
-            hLeft = hAnim.Delay(hFrame);
-            if (hover >= 0) Invalidate(CardRect(hover));
+            if (vAnim.Count == 0) { if (aTick.Enabled) aTick.Stop(); return; }
+            foreach (KeyValuePair<string, WsAnim> kv in vAnim)
+            {
+                WsAnim a = kv.Value;
+                if (a == null || a.Frames.Count < 2) continue;
+                int left = 0;
+                vLeft.TryGetValue(kv.Key, out left);
+                left -= aTick.Interval;
+                if (left > 0) { vLeft[kv.Key] = left; continue; }
+                int idx = 0;
+                vFrame.TryGetValue(kv.Key, out idx);
+                idx = (idx + 1) % a.Frames.Count;
+                vFrame[kv.Key] = idx;
+                vLeft[kv.Key] = a.Delay(idx);
+                for (int i = 0; i < items.Count; i++)
+                    if (items[i] != null && items[i].Id == kv.Key) { Invalidate(CardRect(i)); break; }
+            }
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -559,7 +631,6 @@ namespace Installer
             if (hit != hover)
             {
                 hover = hit;
-                if (hit >= 0) StartHoverAnim(hit); else StopHoverAnim();
                 Cursor = (hit >= 0 || overFooter) ? Cursors.Hand : Cursors.Default;
                 Invalidate();
             }
@@ -568,7 +639,7 @@ namespace Installer
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (hover != -1) { hover = -1; StopHoverAnim(); Invalidate(); }
+            if (hover != -1) { hover = -1; Invalidate(); }
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -686,6 +757,7 @@ namespace Installer
             DrawFooter(g, top, viewH);
             DrawMoreHint(g, top, viewH);
             QueueVisible(top, viewH);
+            SyncViewportAnims(top, viewH);
             CheckNearEnd(top, viewH);
         }
 
@@ -815,14 +887,17 @@ namespace Installer
         }
 
         /// <summary>
-        /// 悬停动图盖在缓存位图上：缓存里那张是第一帧，这里只补图区 + 星星，
+        /// 动图盖在缓存位图上：缓存里那张是第一帧，这里只补图区 + 星星，
         /// 标题/订阅数仍用缓存（不用每 40ms 重排一遍文字）。
         /// </summary>
-        private void PaintHoverFrame(Graphics g, Rectangle r, WsItem it)
+        private void PaintAnimFrame(Graphics g, Rectangle r, WsItem it)
         {
-            if (hAnim == null || hAnim.Frames.Count < 2) return;
-            if (hFrame < 0 || hFrame >= hAnim.Frames.Count) hFrame = 0;
-            Image fr = hAnim.Frames[hFrame];
+            WsAnim a = null;
+            if (!vAnim.TryGetValue(it.Id, out a) || a == null || a.Frames.Count < 2) return;
+            int idx = 0;
+            vFrame.TryGetValue(it.Id, out idx);
+            if (idx < 0 || idx >= a.Frames.Count) idx = 0;
+            Image fr = a.Frames[idx];
             if (fr == null) return;
             int areaH = Math.Max(1, r.Height - (cardH - imgH));
             Rectangle ir = new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, areaH);
@@ -883,7 +958,7 @@ namespace Installer
                 }
             }
 
-            if (hot && alpha >= 200 && hAnim != null) PaintHoverFrame(g, r, it);
+            if (alpha >= 200 && vAnim.ContainsKey(it.Id)) PaintAnimFrame(g, r, it);
             // 边框现场画（悬停高亮是易变状态，不进缓存）
             using (GraphicsPath p = Theme.Round(r, Theme.CardR))
             using (Pen pen = new Pen(Color.FromArgb(Math.Min(255, alpha + 40), hot ? Theme.Accent : Theme.CardEdge)))

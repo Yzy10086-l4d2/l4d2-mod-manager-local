@@ -409,6 +409,7 @@ namespace Installer
             txtIn.BackColor = Theme.SurfaceAlt;
             txtIn.ForeColor = Theme.Ink;
             txtIn.Font = Theme.Mono;
+            HookFileDrop(txtIn);
             pnlTake.Controls.Add(txtIn);
 
             btnParse = new FlatButton();
@@ -512,6 +513,11 @@ namespace Installer
             btnTabTake.Plain = page != 1;
             btnTabMake.Invalidate();
             btnTabTake.Invalidate();
+            if (page == 1 && lblMiss != null && txtIn.Text.Length == 0 && grid.Items.Count == 0)
+            {
+                lblMiss.Text = "把分享码粘到上面的框里点「解析」，或者直接把 .txt 文件拖进这个框。";
+                lblMiss.ForeColor = Theme.Ink3;
+            }
             LayoutAll();
         }
 
@@ -645,15 +651,42 @@ namespace Installer
             Apply(refs);
         }
 
+        /// <summary>把一个控件变成“能收 .txt 文件”的投递区（输入框和结果区都挂了）。</summary>
+        private void HookFileDrop(Control c)
+        {
+            if (c == null) return;
+            c.AllowDrop = true;
+            c.DragEnter += delegate(object s, DragEventArgs e)
+            {
+                if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy;
+                else e.Effect = DragDropEffects.None;
+            };
+            c.DragDrop += delegate(object s, DragEventArgs e)
+            {
+                try
+                {
+                    string[] fs = (string[])e.Data.GetData(DataFormats.FileDrop);
+                    if (fs != null && fs.Length > 0) LoadCodeFile(fs[0]);
+                }
+                catch (Exception ex) { lblMiss.Text = "读文件失败：" + ex.Message; lblMiss.ForeColor = Theme.Accent; }
+            };
+        }
+
         private void LoadFromFile()
         {
             OpenFileDialog d = new OpenFileDialog();
             d.Filter = "分享码文件 (*.txt)|*.txt|所有文件 (*.*)|*.*";
             d.Title = "选一个分享码文件";
             if (d.ShowDialog(this) != DialogResult.OK) return;
+            LoadCodeFile(d.FileName);
+        }
+
+        /// <summary>读一个分享码文件（对话框选的和拖进框里的走同一条路）。</summary>
+        private void LoadCodeFile(string file)
+        {
             try
             {
-                string body = File.ReadAllText(d.FileName, Encoding.UTF8);
+                string body = File.ReadAllText(file, Encoding.UTF8);
                 StringBuilder sb = new StringBuilder();
                 foreach (string line in body.Split('\n'))
                 {
@@ -661,6 +694,7 @@ namespace Installer
                     if (s.Length == 0 || s.StartsWith("#")) continue;
                     sb.Append(s);
                 }
+                SwitchPage(1);
                 txtIn.Text = sb.ToString();
                 ParseCode(sb.ToString());
             }
@@ -680,14 +714,15 @@ namespace Installer
             }
             grid.CheckedIds.Clear();
             grid.DownloadedIds.Clear();
-            grid.LoadingHint = wsItems.Count > 0;
-            grid.SetItems(wsItems);
+            // 解析期间先铺骨架（和工坊搜索一样带扫光），别让人对着空白猜“到底点了没有”
+            grid.SetItems(new List<WsItem>());
+            grid.ShowSkeleton(wsItems.Count);
             host.Relayout();
             lblMiss.Text = wsItems.Count == 0
                 ? "这段码里全是本地包，工坊上下不了，只能让对方自己找。"
                 : (localNames.Count == 0 ? "" : "工坊上找不到（" + localNames.Count + " 个）：" + JoinNames());
-            lblStat.Text = wsItems.Count == 0 ? "" : "正在向工坊核对这 " + wsItems.Count + " 个 MOD…";
-            UpdateStat();
+            lblStat.Text = wsItems.Count == 0 ? "" : "正在解析：向工坊核对这 " + wsItems.Count + " 个 MOD…";
+            if (wsItems.Count == 0) UpdateStat();
             if (wsItems.Count > 0) FetchDetails();
         }
 
@@ -741,7 +776,13 @@ namespace Installer
                                 break;
                             }
                         }
-                        if (got.Count == 0) miss = "工坊没返回数据（可能是断网/被限流），卡片先空着。";
+                        if (got.Count == 0)
+                        {
+                            miss = "工坊没返回数据（可能是断网/被限流），一个都没拿到，稍后重试。";
+                            grid.SetItems(new List<WsItem>());
+                            grid.ShowSkeleton(0);
+                        }
+                        else grid.SetItems(wsItems);
                         grid.LoadingHint = false;
                         grid.RefreshCards();
                         grid.PrimeThumbs(wsItems);
@@ -976,8 +1017,11 @@ namespace Installer
             {
                 txtIn.Text = txtCode.Text;
                 ParseCode(txtCode.Text);
-                DateTime until = DateTime.Now.AddSeconds(2.5);      // 给工坊一点时间回标题/封面
+                ShotPage(this, "share-parsing.png");   // 解析刚点下：骨架扫光要拍得到
+                DateTime until = DateTime.Now.AddSeconds(8);      // 给工坊一点时间回标题/封面
                 while (DateTime.Now < until) { Application.DoEvents(); Thread.Sleep(50); }
+                for (int wi = 0; wi < 16; wi++) { Application.DoEvents(); Thread.Sleep(50); }   // 卡片淡入走完再拍
+                Refresh(); Application.DoEvents(); Thread.Sleep(520); Application.DoEvents();
             }
             ShotPage(this, "share-take.png");
             Close();
