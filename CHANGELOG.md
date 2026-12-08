@@ -4,7 +4,9 @@
 
 版本号从 v0.7.11 顺延到 v0.7.12（不跳号），代码内容与第十一批一致，只改了 AssemblyInfo 的版本号并补了发布说明 docs\release_v0.7.12.md。
 
-**验证**：build 51 文件 0 错 0 警；十组自检 10/10 exit=0；exe 文件版本 0.7.12.0；桌面 exe 与源码 exe sha 一致 `E9A12AA3E24214DDB7D2D6A6889B3B84EAF356C46958A2AD7F62F85FBCD048A5`。
+**验证**：build 51 文件 0 错 0 警；十组自检 10/10 exit=0；exe 文件版本 0.7.12.0；桌面 exe 与源码 exe sha 一致 `814336F26CA03191B027755298ECF17967C8F7CA76A4D22B4D6EE1A69EF2EA21`。
+
+**CI 复跑（修一次假红）**：0.7.12 的 tag 构建首次红在 --layoutself，日志只有一行 FAIL LAYOUT 停稳 320ms 没等到确认（hits=0，got=-99）。根因是 HoverGate.Verify() 把等待写死成 320ms，而 CI 跑在 wine 下、50ms 定时器会晚跳。改成 PumpUntil(700, …) 条件等待（确认到就提前结束、超时才判红），**产品逻辑没动**（DwellMs 仍是 220ms）。本地十组自检重跑 10/10 exit=0，日志 LAYOUT 悬停确认：停稳才换 / 穿过不换 / 离开不换。exe sha `814336F26CA03191B027755298ECF17967C8F7CA76A4D22B4D6EE1A69EF2EA21`（源码与桌面一致）。
 
 ## v0.7.11（2026-12-08）第十一批：卡片墙上缺星的 MOD 后台慢慢补（用户选的 B）
 

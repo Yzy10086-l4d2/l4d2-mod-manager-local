@@ -201,8 +201,9 @@ namespace Installer
             {
                 Point pt = new Point(10, 10);
                 g.Move(0, pt);
-                Pump(320);
-                if (hits != 1 || got != 0) return "停稳 320ms 没等到确认（hits=" + hits + "，got=" + got + "）";
+                if (!PumpUntil(700, delegate { return hits == 1; }))
+                    return "停稳 700ms 没等到确认（hits=" + hits + "，got=" + got + "）";
+                if (got != 0) return "停稳后确认的项不对（got=" + got + "）";
 
                 g.Move(1, new Point(pt.X + 30, pt.Y));
                 g.Move(2, new Point(pt.X + 60, pt.Y));
@@ -216,11 +217,25 @@ namespace Installer
                 if (hits != 1) return "鼠标离开后仍换了详情（hits=" + hits + "）";
 
                 g.Move(4, new Point(pt.X + 120, pt.Y));
-                Pump(320);
-                if (hits != 2 || got != 4) return "停下后再悬停没换详情（hits=" + hits + "，got=" + got + "）";
+                if (!PumpUntil(700, delegate { return hits == 2; }))
+                    return "停下后再悬停没换详情（hits=" + hits + "，got=" + got + "）";
+                if (got != 4) return "停下后确认的项不对（got=" + got + "）";
                 return null;
             }
             finally { g.Dispose(); }
+        }
+
+        /// <summary>自检用：转消息循环，直到条件成立或超时。慢机器（wine / CI）的定时器会晚跳，别把等待写死成 320ms。</summary>
+        private static bool PumpUntil(int ms, Func<bool> cond)
+        {
+            int end = Environment.TickCount + ms;
+            while (Environment.TickCount < end)
+            {
+                Application.DoEvents();
+                if (cond()) return true;
+                System.Threading.Thread.Sleep(10);
+            }
+            return cond();
         }
 
         /// <summary>自检用：转一会儿消息循环，让 50ms 定时器真的跳。</summary>
