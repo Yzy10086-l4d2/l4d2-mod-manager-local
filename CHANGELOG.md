@@ -1,5 +1,17 @@
  更新日志
 
+## v0.7.11（2026-12-08）第六批：缩略条超过 6 张时，切到后面的图看不到（选中格不移动窗口）
+
+**问题**（用户原话：「预览图片不是有很多吗。有些超过了 6 张，点击显示哪张图片时，应该让显示的图片在图片列表的中间。这样才可以选中 6 张以后的图片」）：缩略条是「开窗」式（只摆条宽能站下的 6 格，左右箭头翻），但 `SetShot` 只换选中格，窗口只在整页 `ApplyLayout` 时才夹边 —— 滚动到第 7 张以后，选中格常常在窗口外，点不到后面的图。
+
+**改法**（`WorkshopGalleryForm.cs`）：
+- 新增 `ScrollShotWindow(cap)`：选中格尽量居中（左边留 `(cap-1)/2` 格），头几张贴左、末几张贴右 —— 用户问的「前三张和最后三张不用这样处理」正是边界夹住后自然的结果；`SetShot` 每次切格都调它，`ApplyLayout` 里原来那套「夹边」也改成调同一个方法（只留一处算法）。
+- 选中格描一圈主色（`Theme.Accent` 2px）并 `Invalidate`，原来只靠 `BackColor` 微差，深色底上几乎看不出选中谁。
+- 缩略格还没下到图时画序号（`TextRenderer` 居中，`Theme.Ink3`），不再是空灰块 —— 一眼能认出这是第 8/9/10 张，点了也能切。
+- 自检：新增 `ShotWindowForTest(i)` + `--galdetail` 里切到第 7 张记窗口并拍 `gallery-detail-shotmid.png`。
+
+**验证**：build 51 文件 0 错 0 警，exe sha `B4D114599F22EBA48F39DF 0F55FDA139BE5CF00E24218D5E017C5D24DF252C56`；十组自检全 exit=0；真机 MOD 3272172037 共 11 张，切第 7 张日志「共=11 选=6 窗起=4 窗格=6」（窗口显示第 5~10 张，选中第 7 张落在中间），截图 `gallery-detail-shotmid.png`。
+
 ## v0.7.11（2026-12-08）第五批：点开第二个 MOD 仍显示第一个（详情页切换被异常打断）
 
 **问题**（用户原话：「点开第二个 mod 详情页时还是第一个 mod 的详情页？旧的页面显示逻辑是不是还没有删除干净，我打开的一瞬间感觉还是看到了旧页面」）。日志 `log-20261208-083027.txt` 里 08:31:20、08:31:21 两条 `FAIL 界面异常: System.ArgumentException: 参数无效。`，堆栈是 `WmShowWindow → PictureBox.Animate → ImageAnimator.CanAnimate → Image.get_FrameDimensionsList`。

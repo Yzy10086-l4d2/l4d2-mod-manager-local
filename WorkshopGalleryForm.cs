@@ -1029,13 +1029,9 @@ namespace Installer
             int cap = hasShots ? Math.Max(1, heroW / S(74)) : 0;      // 一格 68 宽 + 6 间隙
             if (hasShots)
             {
-                if (shotAt < shotFirst) shotFirst = shotAt;
-                if (shotAt > shotFirst + cap - 1) shotFirst = shotAt - cap + 1;
-                if (shotFirst < 0) shotFirst = 0;
-                if (shotFirst > shots.Count - cap) shotFirst = Math.Max(0, shots.Count - cap);
-                for (int k = 0; k < shotBar.Controls.Count; k++)
-                    shotBar.Controls[k].Visible = (k >= shotFirst && k < shotFirst + cap);
-                EnsureThumbFill(shotFirst, cap);
+                // 2026-12-08 用户：切到第 7 张以后时，选中格要落在缩略条中间，前后才点得到；
+                // 头几张/尾几张放不下就贴边（自然就处理了「前三张和最后三张」）
+                ScrollShotWindow(cap);
             }
             lblShotTag.SetBounds(Math.Max(0, heroW - S(58)), Math.Max(0, heroBoxH - S(26)), S(52), S(20));   // 贴在大图右下
             lblShotTag.Visible = hasShots && lblShotTag.Text.Length > 0;
@@ -2612,7 +2608,23 @@ namespace Installer
                 pb.BackColor = Theme.SurfaceAlt;
                 pb.Cursor = Cursors.Hand;
                 int idx = i;
+                pb.Tag = i;
                 pb.Click += delegate { SetShot(idx); };
+                // 2026-12-08：第 7 张以后的格子要能点 —— 选中格描一圈主色；
+                // 图还没下来时画个序号，免得一片空灰看不出这是第几张
+                pb.Paint += delegate(object so, PaintEventArgs pe)
+                {
+                    PictureBox box = so as PictureBox;
+                    if (box == null || box.Tag == null) return;
+                    int at = (int)box.Tag;
+                    if (box.Image == null)
+                        TextRenderer.DrawText(pe.Graphics, (at + 1).ToString(), Theme.UISmall,
+                            new Rectangle(0, 0, box.Width, box.Height), Theme.Ink3,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    if (at == shotAt)
+                        using (Pen pn = new Pen(Theme.Accent, 2))
+                            pe.Graphics.DrawRectangle(pn, 1, 1, box.Width - 3, box.Height - 3);
+                };
                 shotBar.Controls.Add(pb);
             }
             UpdateShotNav();
@@ -2660,6 +2672,32 @@ namespace Installer
             t.Start();
         }
 
+        /// <summary>
+        /// 缩略条开窗：选中格尽量居中，头尾放不下就贴边（cap 传 0 表示按当前宽度自己算）。
+        /// 每格 68 宽 + 6 间隙（S(74)），窗口格数 = 条宽 / 74。
+        /// </summary>
+        private void ScrollShotWindow(int cap)
+        {
+            if (shotBar == null || shots.Count == 0 || !shotBar.Visible) return;
+            if (cap <= 0) cap = Math.Max(1, shotBar.Width / S(74));
+            int maxFirst = Math.Max(0, shots.Count - cap);
+            int want = shotAt - (cap - 1) / 2;        // 居中：选中格左边留 (cap-1)/2 格
+            if (want < 0) want = 0;                   // 前三张：贴左，不硬居中
+            if (want > maxFirst) want = maxFirst;     // 末三张：贴右，不留空位
+            shotFirst = want;
+            for (int k = 0; k < shotBar.Controls.Count; k++)
+                shotBar.Controls[k].Visible = (k >= shotFirst && k < shotFirst + cap);
+            EnsureThumbFill(shotFirst, cap);
+        }
+
+        /// <summary>自检：切到第 i 张，回报开了哪一段窗（验「6 张以后点得到」）。</summary>
+        internal string ShotWindowForTest(int i)
+        {
+            SetShot(i);
+            int cap = Math.Max(1, shotBar.Width / S(74));
+            return "共=" + shots.Count + " 选=" + shotAt + " 窗起=" + shotFirst + " 窗格=" + cap;
+        }
+
         /// <summary>切到第 i 格（越界绕回去）。第 0 格是主图，其它格按需下载。</summary>
         private void SetShot(int i)
         {
@@ -2668,6 +2706,7 @@ namespace Installer
             if (i >= shots.Count) i = 0;
             shotAt = i;
             UpdateShotNav();
+            ScrollShotWindow(0);          // 切格的同时把窗口挪到「选中格居中」，否则滚过第 6 张就点不到后面的
             LoadShotImage(i);
         }
 
@@ -2681,7 +2720,7 @@ namespace Installer
             for (int k = 0; k < shotBar.Controls.Count; k++)
             {
                 PictureBox pb = shotBar.Controls[k] as PictureBox;
-                if (pb != null) pb.BackColor = (k == shotAt) ? Theme.CardEdge : Theme.SurfaceAlt;
+                if (pb != null) { pb.BackColor = (k == shotAt) ? Theme.CardEdge : Theme.SurfaceAlt; pb.Invalidate(); }
             }
         }
 
