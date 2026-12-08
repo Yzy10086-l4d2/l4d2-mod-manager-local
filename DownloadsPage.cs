@@ -1107,7 +1107,10 @@ namespace Installer
             btnPause.Text = sel != null && sel.Paused ? Lang.S("继续") : Lang.S("暂停");
             btnCancel.Visible = down;
             btnLocate.Visible = onDisk;
-            btnDelete.Visible = onDisk;
+            // 2026-12-08 用户反馈「下载管理的异常项目不能删除」：失败/缺件记录在磁盘上根本没有文件，
+            // 原来这颗按钮跟 FileOf 一起消失，异常条目就永远留在列表里。文件不在时改叫「移除这条记录」。
+            btnDelete.Visible = has && !down;
+            btnDelete.Text = Lang.S(onDisk ? "从磁盘删除" : "移除这条记录");
             foreach (FlatButton b in new FlatButton[] { btnAgain, btnPause, btnCancel, btnLocate, btnDelete })
                 b.Enabled = b.Visible;
             LayoutButtons();
@@ -1603,11 +1606,132 @@ namespace Installer
             lblStatus.Text = Lang.S("已取消");
         }
 
+        /// <summary>
+        /// 移除记录时能顺手清掉的残留文件（2026-12-08 用户定：不能只摘记录、把坏包留在游戏目录里）。
+        /// 只认三种：记录里的原路径、它的 *.part 临时件、按工坊 ID 命名的 vpk。别的文件一律不碰。
+        /// </summary>
+        private static List<string> ResidueOf(WsDownload d)
+        {
+            List<string> res = new List<string>();
+            if (d == null) return res;
+            try
+            {
+                if (!string.IsNullOrEmpty(d.Path))
+                {
+                    if (File.Exists(d.Path)) res.Add(d.Path);
+                    string dir = Path.GetDirectoryName(d.Path);
+                    string name = Path.GetFileName(d.Path);
+                    if (!string.IsNullOrEmpty(dir) && name.Length > 0)
+                    {
+                        try
+                        {
+                            foreach (string f in Directory.GetFiles(dir, name + "*.part"))
+                                if (!res.Contains(f)) res.Add(f);
+                        }
+                        catch { }
+                    }
+                }
+                string id = d.Id == null ? "" : d.Id;
+                if (id.Length > 0)
+                {
+                    WsState.Info st = WsState.Of(id);
+                    if (!string.IsNullOrEmpty(st.File) && File.Exists(st.File) && !res.Contains(st.File)) res.Add(st.File);
+                    try
+                    {
+                        string dd = Workshop.DestDir();
+                        if (!string.IsNullOrEmpty(dd))
+                        {
+                            string idv = Path.Combine(dd, id + ".vpk");
+                            if (File.Exists(idv) && !res.Contains(idv)) res.Add(idv);
+                            // 项目自己的 workshop 子目录（扫库日志里出现过 addons\workshop\<id>.vpk）也认一份
+                            string idw = Path.Combine(Path.Combine(dd, "workshop"), id + ".vpk");
+                            if (File.Exists(idw) && !res.Contains(idw)) res.Add(idw);
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return res;
+        }
+
+        /// <summary>自检用：只算「移除记录时能定位到哪些残留」，一个文件都不删。</summary>
+        internal string ResidueProbeForTest(string id)
+        {
+            WsDownload d = new WsDownload();
+            d.Id = id == null ? "" : id;
+            List<string> res = ResidueOf(d);
+            string s = "残留探针 id=" + d.Id + " 找到 " + res.Count + " 个：";
+            foreach (string f in res)
+            {
+                long len = 0;
+                try { len = new FileInfo(f).Length; } catch { }
+                s += " " + Path.GetFileName(f) + "(" + Core.Human(len) + ")";
+            }
+            return s;
+        }
+
         private void DeleteFile()
         {
             WsDownload d = Sel();
+            if (d == null) return;
             string file = FileOf(d);
-            if (file.Length == 0) return;
+            if (file.Length == 0)
+            {
+                // 磁盘上找不到这条记录对应的文件（失败 / 缺件 / 早就删过的）：移除记录时，
+                // 能定位到的残留（原路径、*.part 临时件、按工坊 ID 命名的 vpk）一起删掉，别把坏包留在游戏目录里白占位置。
+                List<string> res = ResidueOf(d);
+                string ask;
+                if (res.Count == 0)
+                {
+                    ask = "磁盘上已经找不到这个文件了，把这条记录从列表里移掉？";
+                }
+                else
+                {
+                    ask = "移除这条记录时，磁盘上这些留下的文件会自动一起删掉（不用你再手动清）：\r\n\r\n";
+                    int shown = 0;
+                    foreach (string f in res)
+                    {
+                        if (shown >= 3) { ask += "  · …还有 " + (res.Count - 3) + " 个\r\n"; break; }
+                        long len = 0;
+                        try { len = new FileInfo(f).Length; } catch { }
+                        ask += "  · " + Path.GetFileName(f) + "（" + Core.Human(len) + "）\r\n";
+                        shown++;
+                    }
+                    ask += "\r\n继续移除？";
+                }
+                if (MessageBox.Show(this, ask, "移除记录", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+                int gone = 0;
+                foreach (string f in res)
+                {
+                    try { File.Delete(f); gone++; } catch { }
+                    try
+                    {
+                        foreach (string side in Work.Sides(f))
+                        {
+                            try { File.Delete(side); } catch { }
+                        }
+                    }
+                    catch { }
+                }
+                try
+                {
+                    string addons = Path.Combine(Path.Combine(Core.Cfg.GameRoot, "left4dead2"), "addons");
+                    foreach (string f in res)
+                    {
+                        string here = Path.GetDirectoryName(f);
+                        if (here != null && string.Equals(Path.GetFullPath(here).TrimEnd('\\'),
+                                Path.GetFullPath(addons).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                            AddonList.Remove(Core.Cfg.GameRoot, new string[] { Path.GetFileName(f) });
+                    }
+                }
+                catch { }
+                if (!string.IsNullOrEmpty(d.Id)) { try { Workshop.ForgetDownloaded(d.Id); } catch { } }
+                try { WorkshopDownloads.Remove(d); } catch { }
+                try { if (owner != null) owner.AfterDownloadDeleted(d.Id); } catch { }
+                lblStatus.Text = res.Count > 0 ? ("已移除记录，并删掉残留 " + gone + " 个文件") : "已移除记录";
+                return;
+            }
             if (MessageBox.Show(this, "把这个文件删掉？", "从磁盘删除", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
             try
             {

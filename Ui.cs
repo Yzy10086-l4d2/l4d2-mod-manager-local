@@ -2634,6 +2634,7 @@ namespace Installer
                     g2.ShowDownsForTest();
                     Application.DoEvents();
                     bad += AuditLayout(g2, "我的下载页");
+                    Core.Log("INFO", "DOWNS " + g2.ResidueProbeForTest("3787239937"));
                     g2.Close();
                 }
                 using (KeyGuideForm kg = new KeyGuideForm(""))

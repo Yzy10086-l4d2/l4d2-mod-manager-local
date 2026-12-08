@@ -160,6 +160,7 @@ namespace Installer
         public void SetItems(List<WsItem> list)
         {
             items = list == null ? new List<WsItem>() : list;
+            Workshop.FillStarsFromCache(items);      // 搜索 JSON 没带评分时用本机记下的那份补
             hover = -1;
             StopAllAnims();
             nearRow = -1;
@@ -203,6 +204,7 @@ namespace Installer
         {
             if (more == null || more.Count == 0) return;
             items.AddRange(more);
+            Workshop.FillStarsFromCache(more);       // 同上：新翻一页也补
             hover = -1;
             skeletonFit = false;
             SkeletonCount = 0;

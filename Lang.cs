@@ -359,6 +359,7 @@ namespace Installer
             Add(d, "已取消下载（没下完的临时文件已删除）", "Download canceled (the unfinished temp file is deleted)");
             Add(d, "打开所在位置", "Show in folder");
             Add(d, "从磁盘删除", "Delete from disk");
+            Add(d, "移除这条记录", "Remove this record");
             Add(d, "用默认", "Use default");
             Add(d, "打开文件夹", "Open folder");
             Add(d, "保存到", "Save to");

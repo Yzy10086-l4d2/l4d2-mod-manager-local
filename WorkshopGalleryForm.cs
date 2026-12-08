@@ -1795,6 +1795,7 @@ namespace Installer
         private void FillHead(WsItem it)
         {
             if (it == null) return;
+            Workshop.FillStarsFromCache(it);          // 接口/网页都没给评分时，用本机记下的那份
             lblTitle.Text = it.Title.Length > 0 ? it.Title : "(无标题)";
             // 2026-12-08 用户：星级和评分人数不够显眼 —— 从灰色信息行里拆出来，单独一行金色五星 + 人数。
             lblStars.Visible = it.Stars > 0;
@@ -4152,6 +4153,12 @@ namespace Installer
         /// <summary>自检用：直接打开第 index 个的详情页。超出范围就取最后一个（方便专门去看脏数据那条）。</summary>
         /// <summary>自检用：拿一个真实物件（接口查来的）直接打开它的详情页。</summary>
         /// <summary>自检探针：配套/合集清单到底有没有布局出来。</summary>
+        /// <summary>自检用：下载页「移除记录时会清掉哪些残留（只算清单，不删）」。</summary>
+        internal string ResidueProbeForTest(string id)
+        {
+            if (downsPage == null) return "下载页没建";
+            return downsPage.ResidueProbeForTest(id);
+        }
         internal string DetailProbe()
         {
             try

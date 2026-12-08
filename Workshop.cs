@@ -2572,6 +2572,23 @@ namespace Installer
         }
 
         /// <summary>取本机记下的星级；没有返回 0（0 表示不知道，界面不画）。</summary>
+        /// <summary>
+        /// 显示端兜底（2026-12-08 用户报「看不到 MOD 的评分星级」）：详情接口里没有评分，
+        /// 网页内嵌 JSON 又常常抓不到（主站一不通就只有 0），这里用本机记下的那份填上，
+        /// 只要这个 ID 以前抓到过，就一定显示得出星级。
+        /// </summary>
+        internal static void FillStarsFromCache(WsItem it)
+        {
+            if (it == null || it.Stars > 0 || it.Id == null || it.Id.Length == 0) return;
+            int v0 = 0;
+            int s0 = StarsOf(it.Id, out v0);
+            if (s0 > 0) { it.Stars = s0; it.Votes = v0; }
+        }
+        internal static void FillStarsFromCache(List<WsItem> list)
+        {
+            if (list == null) return;
+            for (int i = 0; i < list.Count; i++) FillStarsFromCache(list[i]);
+        }
         public static int StarsOf(string id, out int votes)
         {
             votes = 0;
