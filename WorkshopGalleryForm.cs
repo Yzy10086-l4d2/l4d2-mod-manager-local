@@ -138,6 +138,7 @@ namespace Installer
         private readonly TextBox txtQuery = new TextBox();
         // 搜索框占位提示走系统 cue banner，见 SetQueryCue()
         private readonly ComboBox cboSort = new ComboBox();
+        private readonly ComboBox cboDays = new ComboBox();   // 时间范围（对齐 Steam 的日期筛选）
         private readonly FlatButton btnSearch = new FlatButton();
         private readonly Segmented segMode = new Segmented();   // 「创意工坊 | 我的下载」两段（原来是同一颗按钮来回切）
         private readonly FlatButton btnFav = new FlatButton();     // 喜爱 / 已喜爱
@@ -295,11 +296,11 @@ namespace Installer
             // 没打字时它自动退回趋势（见 EffectiveSort），行为跟老版本一样。
             cboSort.Items.Add(new GalChoice { Label = "最相关", Sort = "textsearch" });
             // 2026-12-08 用户定：工坊网页压根没有「按订阅数」这一档，选了就是趋势 —— 把情况写在下拉里，别装成能用。
-            cboSort.Items.Add(new GalChoice { Label = "最多订阅（按趋势）", Sort = "mostsubscribed" });
+            cboSort.Items.Add(new GalChoice { Label = "最热门", Sort = "trend" });
             cboSort.Items.Add(new GalChoice { Label = "最高评价", Sort = "toprated" });
             // 工坊网页只认 mostrecent；以前发的是 newestfirst，服务器不认、悄悄当成趋势 —— 顺手纠对
-            cboSort.Items.Add(new GalChoice { Label = "最新", Sort = "mostrecent" });
-            cboSort.Items.Add(new GalChoice { Label = "趋势", Sort = "trend" });
+            cboSort.Items.Add(new GalChoice { Label = "最新发布", Sort = "mostrecent" });
+            cboSort.Items.Add(new GalChoice { Label = "最近更新", Sort = "lastupdated" });
             cboSort.SelectedIndex = 0;
             // 切排序 = 换了一批要看的 MOD，立即按新排序重搜。
             // 以前这里没挂事件：下拉值变了、卡片墙一动不动，用户得再点一次「搜索」或翻页才生效（2026-11-22 用户反馈）。
@@ -310,6 +311,23 @@ namespace Installer
                 DoSearch(1);
             };
             Controls.Add(cboSort);
+            // 时间范围（对齐 Steam 工坊的日期筛选，取值实测：7 / 30 / 90 / 180 / 365 天；0 = 全部时间）
+            cboDays.DropDownStyle = ComboBoxStyle.DropDownList;
+            Theme.Dress(cboDays);
+            cboDays.Items.Add("全部时间");
+            cboDays.Items.Add("一周内");
+            cboDays.Items.Add("一月内");
+            cboDays.Items.Add("三个月内");
+            cboDays.Items.Add("半年内");
+            cboDays.Items.Add("一年内");
+            cboDays.SelectedIndex = 0;
+            cboDays.SelectedIndexChanged += delegate
+            {
+                if (!ready) return;
+                if (busy) { pendingSort = true; return; }   // 和切排序一样：在途这页作废，回来按新范围重搜
+                DoSearch(1);
+            };
+            Controls.Add(cboDays);
 
             // 启动后自动查一次更新（2026-12-01 用户要求）：界面不再留「检查更新」按钮
 
@@ -1000,6 +1018,13 @@ namespace Installer
                 if (w > sortW) sortW = w;
             }
             cboSort.SetBounds(bx - sortW, y, sortW, S(RH)); bx -= sortW + S(8);
+            int daysW = S(104);
+            foreach (object o in cboDays.Items)
+            {
+                int w = S(Theme.FitW(o.ToString(), Theme.UI, 0, 26));
+                if (w > daysW) daysW = w;
+            }
+            cboDays.SetBounds(bx - daysW, y, daysW, S(RH)); bx -= daysW + S(8);
             btnSearch.SetBounds(bx - S(68), y, S(68), S(RH)); bx -= S(68) + S(8);
             int qx = m + S(40) + S(150) + S(8);
             txtQuery.SetBounds(qx, y, Math.Max(S(120), bx - S(8) - qx), S(RH));
@@ -1014,6 +1039,7 @@ namespace Installer
             bool dm = downsMode;
             lblCat.Visible = !dm; cboCat.Visible = !dm; txtQuery.Visible = !dm; btnSearch.Visible = !dm;
             cboSort.Visible = !dm;
+            cboDays.Visible = !dm;
             // 翻页条和「已加载 N 个」是卡片墙自己的东西：详情页是一屏独立页面，不挂这一行（12-04）
             bool wallBar = !dm && !(detail != null && detail.Visible);
             btnTop.Visible = wallBar; lblStatus.Visible = wallBar;
@@ -1421,6 +1447,20 @@ namespace Installer
         /// 「最相关」只在用户自己打了关键词时成立：按分类点进来（比如「近战」→ melee）文本没有可比性，
         /// 硬按文本排会把一屏热门换成几个文件名碰巧带 melee 的包，所以退回趋势。
         /// </summary>
+        /// <summary>时间范围下拉 → 天数（0 = 全部时间）。</summary>
+        private int EffectiveDays()
+        {
+            switch (cboDays.SelectedIndex)
+            {
+                case 1: return 7;
+                case 2: return 30;
+                case 3: return 90;
+                case 4: return 180;
+                case 5: return 365;
+                default: return 0;
+            }
+        }
+
         private string EffectiveSort()
         {
             GalChoice s = cboSort.SelectedItem as GalChoice;
@@ -1457,6 +1497,7 @@ namespace Installer
             if (q.Length == 0 && c != null) { q = c.Query; tag = c.Tag; }   // 自己打字的搜索不带分类标签
             string[] alts = (q.Length > 0 && c != null && txtQuery.Text.Trim().Length == 0) ? (c.Aliases ?? new string[0]) : new string[0];
             string sort = EffectiveSort();
+            int days = EffectiveDays();
 
             busy = true;
             busySince = DateTime.Now;
@@ -1476,7 +1517,7 @@ namespace Installer
                 try
                 {
                     int pc;
-                    got = Workshop.SearchWithAliases(q, alts, sort, p, tag, 2, out pc);   // 主词 + 最多 2 个备选，按 ID 合并
+                    got = Workshop.SearchWithAliases(q, alts, sort, p, tag, 2, 0, days, out pc);   // 主词 + 最多 2 个备选，按 ID 合并
                     idCount = pc;                                  // 翻页「到底」只看主查询那页的条数
                 }
                 catch (Exception ex) { err = ex.Message; }
@@ -1528,7 +1569,7 @@ namespace Installer
                     atEnd = fresh.Count == 0;                       // 真到底：这一页一条新的都没有
                     autoDone = idCount < PageSize || atEnd;         // 这页不满 30：自动滚动到此为止，后面交给用户点
                     // 12-05：到底与否留个数字痕迹，下次「翻不了页」直接看日志，不用猜
-                    Core.Log("INFO", "SEARCH[" + sort + "] 第 " + p + " 页 接口给=" + idCount + " 去重后=" + fresh.Count + " 页上限=" + PageSize + " 到底=" + (atEnd ? "是" : "否") + " 自动停=" + (autoDone ? "是" : "否"));
+                    Core.Log("INFO", "SEARCH[" + sort + (days > 0 ? "|" + days + "天" : "") + "] 第 " + p + " 页 接口给=" + idCount + " 去重后=" + fresh.Count + " 页上限=" + PageSize + " 到底=" + (atEnd ? "是" : "否") + " 自动停=" + (autoDone ? "是" : "否"));
                     pagesLoaded = append ? pagesLoaded + 1 : 1;
 
                     retryPage = 0;
@@ -1610,6 +1651,7 @@ namespace Installer
             if (q.Length == 0 && c != null) q = c.Query;
             string[] altsP = (q.Length > 0 && c != null && txtQuery.Text.Trim().Length == 0) ? (c.Aliases ?? new string[0]) : new string[0];
             string sort = EffectiveSort();
+            int days = EffectiveDays();
             int p = page + 1;
             prefetching = true;
 
@@ -1621,7 +1663,7 @@ namespace Installer
                 {
                     // 预扫也走统一入口：有 key 走 API、没有就落来源，别再单独去啃被墙的网页
                     int pcp;
-                    got = Workshop.SearchWithAliases(q, altsP, sort, p, null, 2, out pcp);
+                    got = Workshop.SearchWithAliases(q, altsP, sort, p, null, 2, 0, days, out pcp);
                 }
                 catch (Exception ex) { err = ex.Message; }
 

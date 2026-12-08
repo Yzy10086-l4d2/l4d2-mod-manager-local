@@ -1,16 +1,15 @@
- 更新日志
+﻿ 更新日志
 
 ## 未发版（2026-12-08）：工坊排序选了没反应（五档都给同一批）
 
-**现象**：用户报「无论怎么改工坊的排序选择，怎么显示的都是一样的 MOD」。
+**现象**：用户报「无论怎么改工坊的排序选择，显示的都是一样的 MOD」。
 
 **根因**（两处，都在「排序名 → 接口参数」这道映射上）：
 
-1. Workshop.ApiQueryType() 里有一句「只要有关键词就 eturn 11」（11 = 按文本相关度）。工坊页只要搜索框有字、或按分类点进来（分类会塞 melee / grenade 这类词），关键词就非空 —— 于是「最新 / 最高评价 / 最多订阅 / 趋势」四档**全被压成 11**，看起来当然一样。
-2. mostsubscribed 映射的是 12（实测不是订阅榜），	oprated 干脆没写、掉进末尾的 eturn 3（趋势）。网页端 rowsesort=mostsubscribed 实测也被服务器悄悄退回 trend。
+1. Workshop.ApiQueryType() 里有一句「只要有关键词就 return 11」（11 = 按文本相关度）。工坊页只要搜索框有字、或按分类点进来（分类会塞 melee / grenade 这类词），关键词就非空 —— 于是「最新 / 最高评价 / 最多订阅 / 趋势」四档全被压成 11，看起来当然一样。
+2. mostsubscribed 映射的是 12（实测不是订阅榜），toprated 干脆没写、掉进末尾的 return 3（趋势）。网页端 browsesort=mostsubscribed 实测也被服务器悄悄退回 trend。
 
-**实测**（ppid=550、search_text=ak47、
-umperpage=5）：
+**实测**（appid=550、search_text=ak47、numperpage=5）：
 
 | query_type | 首条 | 判断 |
 |---|---|---|
@@ -18,18 +17,61 @@ umperpage=5）：
 | 0 | 3345242200「AK47 10 Skin RNG」等全是 AK47 皮肤 | 最高评价（按投票） |
 | 11 | 3576501343「Aim Down Sight Addon」等文本命中 | 最相关 |
 | 3 | AK47 相关、按趋势 | 趋势 |
-| 9 | 2121557118「xdReanimsBase」338 万订阅，**关键词被忽略** | 订阅榜（只在没关键词时成立） |
+| 9 | 2121557118「xdReanimsBase」338 万订阅，关键词被忽略 | 订阅榜（只在没关键词时成立） |
 
-网页 rowsesort 实测（同一关键词）：trend 与 mostsubscribed 首屏 id 完全一致（都退成趋势）；mostrecent / toprated / textsearch 各自不同。
+网页 browsesort 实测（同一关键词）：trend 与 mostsubscribed 首屏 id 完全一致（都退成趋势）；mostrecent / toprated / textsearch 各自不同。
 
-**改法**：ApiQueryType 按档各自映射 —— textsearch→11、mostrecent→1、toprated→0、mostsubscribed→9、trend→3；「订阅榜」只在没有关键词时成立（接口带 search_text 会把词丢掉、直接给全站热门），有关系键词就退回趋势，和网页端口径一致。另给 SEARCH 日志加了排序名（SEARCH[mostrecent] 第 1 页…），以后「排序没生效」看日志一眼能分。
+**五档真机对比**（--wsprobe=ak47||排序，走程序自己的 SearchItems 路径，每档 30 条，只列首条）：
+
+| 排序 | 首条 |
+|---|---|
+| trend | 3849452402「COD:MW26 Cronen Osprey Kill Order replace AK47」 |
+| mostrecent | 3852415566「Multoman's AK47 Combat Camo replace Rural AK47」 |
+| toprated | 3345242200「AK47 10 Skin RNG」 |
+| textsearch | 3576501343「Aim Down Sight Addon [VScript]」 |
+| mostsubscribed | 3849452402（= 趋势，有关键词时按设计退趋势） |
+
+四档首条各不相同 —— 排序确实生效。为了让这条能复验，顺手给 --wsprobe 加了可选第三段排序名（--wsprobe=词|标签|排序），还是同一个入口，不新增命令。
+
+**改法**：ApiQueryType 按档各自映射 —— textsearch→11、mostrecent→1、toprated→0、mostsubscribed→9、trend→3；订阅榜只在没有关键词时成立（接口带 search_text 会把词丢掉、直接给全站热门），有关系键词就退回趋势，和网页端口径一致。另给 SEARCH 日志加了排序名（SEARCH[mostrecent] 第 1 页…），以后「排序没生效」看日志一眼能分。
 
 **验证**：build 51 文件 0 错 0 警；十组离线自检 10/10 exit=0；--workshopsearch=ak47 第 1 页 30 个，首三条与 API query_type=11 一致（说明走的就是改后的 API 路）。
 
-**exe**：sha `765806A8950786512F9780FC3E02F352CA35771D3BED6E963EA94204B86539C8`（源码与桌面一致）。
+**exe**：sha 765806A8950786512F9780FC3E02F352CA35771D3BED6E963EA94204B86539C8（源码与桌面一致）。
 
-**没验到的**：界面里手点下拉切五档没有实点截图（自动化点会弹前台打扰操作），依据是 API + 网页两路实测 + 程序自身 `SearchItems` 路径的五档对比。顺带记一笔既有问题：--workshopsearch 今天报了 WSS 第 1/2 页重复 1 个（Steam 排序翻页抖动），与本次改动无关。
+## 未发版（2026-12-08）：排序对齐 Steam 官方四档，并补「时间范围」
 
+**起因**：用户问「Steam 自带的有几个排序？我当前的 Steam 页面已经展示出来了」，并选了 A 方案（对齐官方），追加一句「还有可选择的时间限度」。
+
+**取证**（不靠记忆，直接从 Steam 网页前端的 JS 里挖）：官方工坊浏览页的排序下拉只有四档 —— 最热门 trend / 最高评价 toprated / 最新发布 mostrecent / 最近更新 lastupdated（本地化键 Workshop_BrowseSort_MostPopular / TopRated / MostRecent / LastUpdated）；时间档位是 7 / 30 / 90 / 180 / 365 天（一周 / 一月 / 三月 / 半年 / 一年），URL 参数名 days。旧下拉五项里「最多订阅」官方没有、「趋势」其实就是官方的「最热门」，「最相关」官方下拉里没有（只在搜索时用），缺的是「最近更新」。
+
+**改法**：
+
+1. 下拉改成官方四档 + 最相关（最相关只在有关键词时才有意义，没词自动按最热门走，和老版行为一致）：最相关 / 最热门 / 最高评价 / 最新发布 / 最近更新。
+2. 排序右边加一个「时间范围」下拉：全部时间 / 一周内 / 一月内 / 三个月内 / 半年内 / 一年内，对应 days 7 / 30 / 90 / 180 / 365，切成 0 就不带这个参数。
+3. Workshop.SearchItems 加可选参数 days，SearchByWeb / SearchByApi / RaceSearch 三层都往下传，URL 里按 days>0 才拼 &days=；缓存键也带上 days，不然换时间档会读到上一档的缓存。
+4. 「最近更新」Steam 接口的 query_type 里没有按更新时间排的档，只能走网页路（browsesort=lastupdated），所以这一档特判强制走网页。
+5. SearchWithAliases 从 6 参扩到 8 参（多 pageStep / days），保留 6 参与 7 参两个老调用口，外部旧调用（Program.cs、CatTree.cs）不用动。
+6. 日志从 SEARCH[排序] 变成 SEARCH[排序|N天]，翻页与时间档一起能看出来。
+
+**验证**：
+
+| 排序 | 不带时间范围首条 | days=7 首条 | days=30 首条 |
+|---|---|---|---|
+| 最热门 trend | 3849452402 COD:MW26 Cronen Osprey | 3755122732 AK47 enhancement | 3841473697 AK-47 But Grenade Launcher |
+| 最新发布 mostrecent | 3852415566 Multoman's AK47 Combat Camo | — | — |
+| 最高评价 toprated | 3345242200 AK47 10 Skin RNG | — | — |
+| 最近更新 lastupdated | 3370410843 Vanilla+ Weapon Re-balance | — | — |
+
+四档首条各不相同，两个时间档首条也跟着变，说明排序和天数都真的传到 Steam 了（--wsprobe 入口加了可选第四段天数：--wsprobe=词|标签|排序|天数，还是同一个入口）。
+
+**验收数字**：build 51 文件 0 错 0 警；十组离线自检 10/10 exit=0（treeself / layoutself / recogself / addonself / dupself / safeself / workshopself / launchself / gallerself / imgself）；真机图 gallery.png（1180 宽）顶部行顺序为 分类 → 搜索框 → 搜索 → 全部时间 → 最相关 → 创意工坊/我的下载，不重叠。
+
+**没验到的**：① 「最近更新」只能走网页路，网页端不通时这一档会退成搜索失败（其余四档照旧走接口/赛马，不受影响）；② 窗口缩到最小 900 宽时搜索框会被压到约 178px（按布局公式算的，没截到 900 宽的列表页真机图）。
+
+**exe**：sha 417DE72719937E20C4B114455FF3A09A307320DBDE04E1CC007B6621A13EE44C（源码编译产物）。
+
+**没验到的**：界面里手点下拉切五档没有实点截图（自动化点会弹前台打扰操作），依据是 API + 网页两路实测 + 程序自身 SearchItems 路径的五档对比。顺带记一笔既有问题：--workshopsearch 今天报了 WSS 第 1/2 页重复 1 个（Steam 排序翻页抖动），与本次改动无关。
 ## v0.7.12（2026-12-08）发布：把今天的十一批改动并成一个版本
 
 版本号从 v0.7.11 顺延到 v0.7.12（不跳号），代码内容与第十一批一致，只改了 AssemblyInfo 的版本号并补了发布说明 docs\release_v0.7.12.md。

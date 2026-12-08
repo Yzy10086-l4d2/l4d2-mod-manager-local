@@ -2301,10 +2301,10 @@ namespace Installer
         static int searchWebMs = -1;
         static DateTime searchRaceAt = DateTime.MinValue;
 
-        internal static List<WsItem> SearchItems(string query, string sort, int page, string tag = null)
+        internal static List<WsItem> SearchItems(string query, string sort, int page, string tag = null, int days = 0)
         {
             if (!Core.Cfg.SteamEnabled) throw new InvalidOperationException("Steam 来源已在「来源」里关闭");
-            if (!HasApiKey) return SearchByWeb(query, sort, page, tag);
+            // 「最近更新」在 QueryFiles 里没有对应档（枚举里只有发布时间），只能走网页的 browsesort=lastupdated
 
             bool webAlive = !WsNet.IsOffline && (!WsNet.SteamProbed || WsNet.SteamRouteAlive);
             bool apiAlive = !WsNet.ApiOffline;
@@ -2316,7 +2316,7 @@ namespace Installer
 
             if (needRace)
             {
-                List<WsItem> raced = RaceSearch(query, sort, page, tag);
+                List<WsItem> raced = RaceSearch(query, sort, page, tag, days);
                 if (raced != null && raced.Count > 0) return raced;
             }
 
@@ -2327,7 +2327,7 @@ namespace Installer
                 try
                 {
                     Stopwatch sw = Stopwatch.StartNew();
-                    List<WsItem> viaWeb = SearchByWeb(query, sort, page, tag);
+                    List<WsItem> viaWeb = SearchByWeb(query, sort, page, tag, days);
                     sw.Stop();
                     if (viaWeb != null && viaWeb.Count > 0)
                     {
@@ -2341,7 +2341,7 @@ namespace Installer
             try
             {
                 Stopwatch sw = Stopwatch.StartNew();
-                List<WsItem> viaApi = SearchByApi(query, sort, page, tag);
+                List<WsItem> viaApi = SearchByApi(query, sort, page, tag, days);
                 sw.Stop();
                 if (viaApi != null && viaApi.Count > 0)
                 {
@@ -2360,7 +2360,7 @@ namespace Installer
             if (!preferWeb && !WsNet.IsOffline)
             {
                 Stopwatch sw = Stopwatch.StartNew();
-                List<WsItem> viaWeb = SearchByWeb(query, sort, page, tag);
+                List<WsItem> viaWeb = SearchByWeb(query, sort, page, tag, days);
                 sw.Stop();
                 if (viaWeb != null && viaWeb.Count > 0) searchWebMs = (int)sw.ElapsedMilliseconds;
                 return viaWeb;
@@ -2369,7 +2369,7 @@ namespace Installer
         }
 
         /// <summary>API 与网页并发赛马：谁先拿到非空结果就立刻返回，后回来的顺手更新秒表。</summary>
-        static List<WsItem> RaceSearch(string query, string sort, int page, string tag)
+        static List<WsItem> RaceSearch(string query, string sort, int page, string tag, int days)
         {
             searchRaceAt = DateTime.Now;
             object box = new object();
@@ -2380,7 +2380,7 @@ namespace Installer
             {
                 Stopwatch sw = Stopwatch.StartNew();
                 List<WsItem> r = null;
-                try { r = SearchByApi(query, sort, page, tag); } catch { }
+                try { r = SearchByApi(query, sort, page, tag, days); } catch { }
                 sw.Stop();
                 bool ok = r != null && r.Count > 0;
                 if (ok) { searchApiMs = (int)sw.ElapsedMilliseconds; WsNet.MarkApiAlive(); }
@@ -2397,7 +2397,7 @@ namespace Installer
             {
                 Stopwatch sw = Stopwatch.StartNew();
                 List<WsItem> r = null;
-                try { r = SearchByWeb(query, sort, page, tag); } catch { }
+                try { r = SearchByWeb(query, sort, page, tag, days); } catch { }
                 sw.Stop();
                 bool ok = r != null && r.Count > 0;
                 if (ok) searchWebMs = (int)sw.ElapsedMilliseconds;
@@ -2435,7 +2435,7 @@ namespace Installer
             if (string.Equals(s, "newestfirst", StringComparison.OrdinalIgnoreCase)) return "mostrecent";
             return s;
         }
-        static List<WsItem> SearchByWeb(string query, string sort, int page, string tag)
+        static List<WsItem> SearchByWeb(string query, string sort, int page, string tag, int days)
         {
             StringBuilder u = new StringBuilder();
             u.Append("https://steamcommunity.com/workshop/browse/?appid=").Append(AppId);
@@ -2444,6 +2444,7 @@ namespace Installer
             if (!string.IsNullOrEmpty(query)) u.Append("&searchtext=").Append(Uri.EscapeDataString(query));
             // 标签过滤比文本准：地图只有 Campaigns 标签、特感只有 Special Infected 标签，光靠文本词搜不准
             if (!string.IsNullOrEmpty(tag)) u.Append("&requiredtags%5B%5D=").Append(Uri.EscapeDataString(tag));
+            if (days > 0) u.Append("&days=").Append(days);
             if (page > 1) u.Append("&p=").Append(page);
             string html = Get(u.ToString());
             List<WsItem> outp = ParseBrowseItems(html);
@@ -2926,17 +2927,23 @@ namespace Installer
         /// </summary>
         internal static List<WsItem> SearchWithAliases(string query, string[] aliases, string sort, int page, string tag, int maxAlt, out int primaryCount)
         {
-            return SearchWithAliases(query, aliases, sort, page, tag, maxAlt, 0, out primaryCount);
+            return SearchWithAliases(query, aliases, sort, page, tag, maxAlt, 0, 0, out primaryCount);
         }
 
         /// <summary>
         /// 同上，但 pageStep > 0 时每条备选换一页（1..3 循环）。
         /// 目的：三批结果来自不同页，不会一整屏都是同一批热门里的同风格作品。
         /// </summary>
+        /// <summary>老调用口（PageStep 有值、不带时间范围）：转给带 days 的实现，days = 0。</summary>
         internal static List<WsItem> SearchWithAliases(string query, string[] aliases, string sort, int page, string tag, int maxAlt, int pageStep, out int primaryCount)
         {
+            return SearchWithAliases(query, aliases, sort, page, tag, maxAlt, pageStep, 0, out primaryCount);
+        }
+
+        internal static List<WsItem> SearchWithAliases(string query, string[] aliases, string sort, int page, string tag, int maxAlt, int pageStep, int days, out int primaryCount)
+        {
             System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
-            List<WsItem> got = SearchItems(query, sort, page, tag);
+            List<WsItem> got = SearchItems(query, sort, page, tag, days);
             primaryCount = got == null ? 0 : got.Count;
             if (aliases == null || aliases.Length == 0) return got;
 
@@ -2957,7 +2964,7 @@ namespace Installer
                 {
                     int ap = page;
                     if (pageStep > 0) { ap = ((page - 1 + used * pageStep) % 3) + 1; if (ap < 1) ap = 1; }
-                    batches.Add(SearchItems(a, sort, ap, tag));
+                    batches.Add(SearchItems(a, sort, ap, tag, days));
                 }
                 catch { batches.Add(null); }
             }
@@ -3176,9 +3183,9 @@ namespace Installer
         static readonly Dictionary<string, DateTime> apiCacheAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         static readonly object apiGate = new object();
 
-        static List<WsItem> SearchByApi(string query, string sort, int page, string tag)
+        static List<WsItem> SearchByApi(string query, string sort, int page, string tag, int days)
         {
-            string ck = (query ?? "") + "|" + (sort ?? "") + "|" + page + "|" + (tag ?? "");
+            string ck = (query ?? "") + "|" + (sort ?? "") + "|" + page + "|" + (tag ?? "") + "|" + days;
             lock (apiGate)
             {
                 DateTime at; List<WsItem> hit;
@@ -3211,7 +3218,7 @@ namespace Installer
             List<string> objs = SplitObjects(json, "publishedfiledetails");
             List<WsItem> outp = new List<WsItem>();
             // 缓存命中判断用的 ck 在方法开头算好了
-            string cacheKey = (query ?? "") + "|" + (sort ?? "") + "|" + page + "|" + (tag ?? "");
+            string cacheKey = (query ?? "") + "|" + (sort ?? "") + "|" + page + "|" + (tag ?? "") + "|" + days;
             foreach (string o in objs)
             {
                 string id = JStr(o, "publishedfileid");
