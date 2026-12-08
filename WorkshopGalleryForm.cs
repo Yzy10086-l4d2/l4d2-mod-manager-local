@@ -55,6 +55,20 @@ namespace Installer
         private int flowW = 0;              // 可视宽度（不含滚动条），宽度变了要重排
         private readonly Panel barFlow = new Panel();   // 图文混排正文的滚动条盖板：盖掉系统那条白条
         private int flowContentH = 0;                   // 图文混排正文的总高（像素模型的滚动范围）
+        // 2026-12-08 用户要求：正文和评论并进同一个滚动框（只留一条条），滚到底就能读评论。
+        // readScroll 是视口，内容（descBox + 评论组）从 0 往下排，滚动条由外面自绘的 barRead 管。
+        private readonly Panel readScroll = new Panel();
+        private readonly Panel barRead = new Panel();
+        private int readContentH;                       // 阅读区内容总高（像素模型的滚动范围）
+        private int descFullH;                          // 正文全文高度（不再裁，靠外层滚）
+        private string descMeasureSrc;                  // 上一次量正文用的文本 + 宽度 + 结果（避免每帧全量测量）
+        private int descMeasureW, descMeasureH;
+        private readonly Panel barDep = new Panel();     // 合集子项整宽列表的滚动条盖板（系统白条在深色上像贴纸）
+        private int depContentH;                        // 子项列表内容总高
+        private readonly Label lblStars = new Label();   // 金色五星（原来混在灰色信息行里，用户说看不见）
+        private readonly Label lblVotes = new Label();   // 「677 人评分」
+        private readonly Panel tipAuthor = new Panel();  // 「作者制作不易，建议点关注收藏」提示条
+        private readonly Label lblTipAuthor = new Label();
         private readonly System.Windows.Forms.Timer animTick = new System.Windows.Forms.Timer();
         private readonly Label lblHeroHint = new Label();      // 大图没加载出来时的说明（空白块看不出是没图还是坏了）
         private readonly FlatButton btnOpen = new FlatButton();
@@ -97,6 +111,7 @@ namespace Installer
             public readonly Label Meta = new Label();
             public readonly FlatButton Act = new FlatButton();
             public WsItem Item;
+            public bool ThumbAsked;      // 封面已发起过下载（滚到眼前才抓，71 条不至于一次把网络打爆）
             public DepRow()
             {
                 BackColor = Color.Transparent;
@@ -388,6 +403,42 @@ namespace Installer
             lblState.Click += delegate { ShowDowns(true); };
             detail.Controls.Add(lblState);
 
+            // 星级（2026-12-08 用户要求「星星数量和评分人数不够显眼」）：从灰色信息行里拆出来，
+            // 单独一行金色五星 + 评分人数；没评分时这两颗不出，下面的信息行自己上移。
+            lblStars.AutoSize = false;
+            lblStars.Font = Theme.UIBold;
+            lblStars.ForeColor = Theme.Gold;
+            lblStars.TextAlign = ContentAlignment.MiddleLeft;
+            lblStars.Visible = false;
+            detail.Controls.Add(lblStars);
+            lblVotes.AutoSize = false;
+            lblVotes.Font = Theme.UI;
+            lblVotes.ForeColor = Theme.Ink;
+            lblVotes.TextAlign = ContentAlignment.MiddleLeft;
+            lblVotes.Visible = false;
+            detail.Controls.Add(lblVotes);
+
+            // 作者提示（2026-12-08 用户要求）：详情页底部一行小胶囊，点它直接去 Steam 页面关注/收藏作者。
+            tipAuthor.BackColor = Theme.Chip;
+            tipAuthor.Visible = false;
+            tipAuthor.Cursor = Cursors.Hand;
+            tipAuthor.Paint += delegate(object s2, PaintEventArgs e2)
+            {
+                using (Pen p = new Pen(Theme.ChipHover))
+                    e2.Graphics.DrawRectangle(p, 0, 0, tipAuthor.Width - 1, tipAuthor.Height - 1);
+            };
+            lblTipAuthor.AutoSize = false;
+            lblTipAuthor.TextAlign = ContentAlignment.MiddleLeft;
+            lblTipAuthor.Font = Theme.UISmall;
+            lblTipAuthor.ForeColor = Theme.Info;
+            lblTipAuthor.BackColor = Color.Transparent;
+            lblTipAuthor.Cursor = Cursors.Hand;
+            lblTipAuthor.Text = Lang.S("♥ 作者做 MOD 不易，建议去 Steam 给作者点个关注收藏 ›");
+            tipAuthor.Controls.Add(lblTipAuthor);
+            tipAuthor.Click += delegate { OpenInBrowser(); };
+            lblTipAuthor.Click += delegate { OpenInBrowser(); };
+            detail.Controls.Add(tipAuthor);
+
             // 加载动效：抓全文 / 翻译 / 大图期间跑跑马灯，全完成自动消失
             barLoad.Style = ProgressBarStyle.Marquee;
             barLoad.MarqueeAnimationSpeed = 30;
@@ -397,7 +448,7 @@ namespace Installer
 
             txtDesc.Multiline = true;
             txtDesc.ReadOnly = true;
-            txtDesc.ScrollBars = ScrollBars.Vertical;
+            txtDesc.ScrollBars = ScrollBars.None;          // 正文全展开靠外面滚，框里不再画系统白条
             txtDesc.WordWrap = true;
             txtDesc.BorderStyle = BorderStyle.None;      // 边和留白交给外面的 descBox
             Theme.Dress(txtDesc);
@@ -428,7 +479,7 @@ namespace Installer
             animTick.Tick += delegate { StepAnims(); };
             animTick.Start();
             descFlow.BackColor = Theme.Surface;
-            descFlow.AutoScroll = true;
+            descFlow.AutoScroll = false;                  // 内容高度由外层决定，避免两层滚动抢滚轮
             // 2026-12-08 用户报「右侧白条不跟着滚」：滚动是面板自己发的 Scroll，必须当场重画那条自绘的条
             descFlow.Scroll += delegate { if (barFlow.Visible) barFlow.Invalidate(); };
             descFlow.Visible = false;
@@ -446,13 +497,30 @@ namespace Installer
             descPics.BackColor = Theme.Surface;
             descPics.Visible = false;
             descBox.Controls.Add(descPics);
-            detail.Controls.Add(descBox);
+
+            // 2026-12-08（用户要求）：正文和评论合并成同一个滚动框 —— 上面一块放阅读内容（正文 + 评论组），
+            // 滚动条只有这一条（自绘），滚到底就能读评论；小窗也不会再把评论整块收掉。
+            readScroll.BackColor = Theme.Bg;
+            readScroll.AutoScroll = true;
+            readScroll.TabStop = false;
+            readScroll.Visible = false;
+            detail.Controls.Add(readScroll);
+            barRead.BackColor = Theme.Bg;
+            barRead.Visible = false;
+            barRead.Paint += delegate(object s2, PaintEventArgs e2) { PaintBarFor(e2.Graphics, barRead, readScroll); };
+            barRead.MouseDown += delegate(object s2, MouseEventArgs e2) { BarDown(barRead, readScroll, e2); };
+            barRead.MouseMove += delegate(object s2, MouseEventArgs e2) { BarMove(barRead, readScroll, e2); };
+            barRead.MouseUp += delegate(object s2, MouseEventArgs e2) { BarUp(barRead, readScroll, e2); };
+            barRead.MouseWheel += delegate(object s2, MouseEventArgs e2) { BarWheel(barRead, readScroll, e2); };
+            detail.Controls.Add(barRead);
+            barRead.BringToFront();
+            readScroll.Controls.Add(descBox);
 
             // 玩家评论（2026-12-03 用户要的）：正文下面全宽一块，样式和正文一致（同一个面板 + 只读多行框）。
             // 不自动翻页：一页 10 条、一页 HTML 15 万字符，只在用户点「看更多评论」时才继续抓。
             txtCmt.Multiline = true;
             txtCmt.ReadOnly = true;
-            txtCmt.ScrollBars = RichTextBoxScrollBars.Vertical;
+            txtCmt.ScrollBars = RichTextBoxScrollBars.None;     // 评论全展开，滚动交给外面的 readScroll
             txtCmt.WordWrap = true;
             txtCmt.BorderStyle = BorderStyle.None;      // 边和留白交给外面的 cmtBox
             Theme.Dress(txtCmt);
@@ -477,20 +545,20 @@ namespace Installer
             cmtBox.Controls.Add(barCmt);
             barCmt.BringToFront();
             cmtBox.Visible = false;
-            detail.Controls.Add(cmtBox);
+            readScroll.Controls.Add(cmtBox);
 
             lblCmtHead.AutoSize = false;
             lblCmtHead.ForeColor = Theme.Ink2;
             lblCmtHead.Font = Theme.UISmall;
             lblCmtHead.Visible = false;
-            detail.Controls.Add(lblCmtHead);
+            readScroll.Controls.Add(lblCmtHead);
 
             btnCmtMore.Text = Lang.S("看更多评论");
             btnCmtMore.Soft = true;
             btnCmtMore.Font = Theme.UISmall;
             btnCmtMore.Visible = false;
             btnCmtMore.Click += delegate { LoadMoreComments(); };
-            detail.Controls.Add(btnCmtMore);
+            readScroll.Controls.Add(btnCmtMore);
 
             // 所属合集（2026-12-03）：Steam 没有「反查属于哪些合集」的接口，但工坊页面自己写着，
             // 一般 1~2 条，点一条进那个合集的详情页（和配套那栏一样的路子）
@@ -522,7 +590,18 @@ namespace Installer
             depList.AutoScroll = true;      // 配套超过可用高度就在栏内滚（12-03：不再砍到 4 条）
             depList.Visible = false;
             depList.BackColor = Color.Transparent;
-            detail.Controls.Add(depList);            // 图集（2026-12-03）：大图下面一条缩略图，点左右箭头或点缩略图换图。
+            detail.Controls.Add(depList);
+            depList.Scroll += delegate { if (barDep.Visible) barDep.Invalidate(); FillVisibleDepThumbs(); };
+            // 配套/合集列表也有系统白条：同一套开窗 + 自绘细条（barDep 盖在右侧）
+            barDep.BackColor = Theme.Bg;
+            barDep.Visible = false;
+            barDep.Paint += delegate(object s2, PaintEventArgs e2) { PaintBarFor(e2.Graphics, barDep, depList); };
+            barDep.MouseDown += delegate(object s2, MouseEventArgs e2) { BarDown(barDep, depList, e2); };
+            barDep.MouseMove += delegate(object s2, MouseEventArgs e2) { BarMove(barDep, depList, e2); };
+            barDep.MouseUp += delegate(object s2, MouseEventArgs e2) { BarUp(barDep, depList, e2); };
+            barDep.MouseWheel += delegate(object s2, MouseEventArgs e2) { BarWheel(barDep, depList, e2); };
+            detail.Controls.Add(barDep);
+            barDep.BringToFront();            // 图集（2026-12-03）：大图下面一条缩略图，点左右箭头或点缩略图换图。
             // 主图 + 截图 + 视频（YouTube）都走这一条；只有一张图时整条不占位。
             shotBar.FlowDirection = FlowDirection.LeftToRight;
             shotBar.WrapContents = false;
@@ -685,9 +764,10 @@ namespace Installer
             else
             {
                 // 图文混排（面板）不是一行一行的，单位换成像素：内容总高 / 可视高 / 当前偏移
+                // 面板类（图文混排 / 阅读区 / 子项列表）不是一行一行的，单位换成像素：内容总高 / 可视高 / 当前偏移
                 Panel pan = tb as Panel;
                 if (pan == null) return;
-                total = Math.Max(1, flowContentH);
+                total = Math.Max(1, PanelContentH(pan));
                 vis = Math.Max(1, tb.ClientSize.Height);
                 cur = Math.Abs(pan.AutoScrollPosition.Y);
                 maxFirst = Math.Max(0, total - vis);
@@ -695,6 +775,16 @@ namespace Installer
             if (maxFirst <= 0) return;
             thumbH = (int)Math.Min(trackH, Math.Max(Dpi.S(28), (long)trackH * vis / Math.Max(1, total)));
             thumbTop = trackTop + (int)((long)(trackH - thumbH) * Math.Min(cur, maxFirst) / Math.Max(1, maxFirst));
+        }
+
+        /// <summary>面板类内容的总高：图文混排用块高，阅读区与子项列表用预计算的值，别的一律按高度算。</summary>
+        private int PanelContentH(Panel pan)
+        {
+            if (pan == null) return 0;
+            if (pan == descFlow) return flowContentH;
+            if (pan == readScroll) return readContentH;
+            if (pan == depList) return depContentH;
+            return Math.Max(0, pan.Height);
         }
 
         private void PaintBarFor(Graphics g, Control host, Control tb)
@@ -720,7 +810,7 @@ namespace Installer
             }
             Panel pan = tb as Panel;
             if (pan == null) return;
-            int maxY = Math.Max(0, flowContentH - tb.ClientSize.Height);
+            int maxY = Math.Max(0, PanelContentH(pan) - tb.ClientSize.Height);
             if (v < 0) v = 0;
             if (v > maxY) v = maxY;
             pan.AutoScrollPosition = new Point(0, v);
@@ -812,11 +902,11 @@ namespace Installer
         /// <summary>自检用：把正文往下滚几行，验证自绘条和文本框真的联上了（两张小窗图的滑块位置应不同）。</summary>
         internal void ScrollDescForTest(int lines)
         {
-            if (txtDesc == null || !txtDesc.IsHandleCreated) return;
-            int n2 = Math.Abs(lines);
-            for (int i = 0; i < n2; i++)
-                SendMsgInt(txtDesc.Handle, WmVScroll, (IntPtr)(lines > 0 ? SbLineDown : SbLineUp), IntPtr.Zero);
-            barDesc.Invalidate();
+            // 2026-12-08：正文不再是「框内滚」，改成整块阅读区滚（正文 + 评论共用一条条）
+            if (readScroll == null || !readScroll.Visible) return;
+            int px = Math.Abs(lines) * S(30);
+            BarSeek(readScroll, Math.Abs(readScroll.AutoScrollPosition.Y) + (lines > 0 ? px : -px));
+            barRead.Invalidate();
         }
 
         /// <summary>自检用：造一段带 [img] 的长原文，把图文混排逼出来（图故意给个假地址，取不到会自动退出，只剩文字块）。
@@ -949,129 +1039,144 @@ namespace Installer
             }
             lblShotTag.SetBounds(Math.Max(0, heroW - S(58)), Math.Max(0, heroBoxH - S(26)), S(52), S(20));   // 贴在大图右下
             lblShotTag.Visible = hasShots && lblShotTag.Text.Length > 0;
-            // 右栏：标题/信息 + 配套。信息不再垂直居中 —— 下面的缩略条占了空间，居中会把标题漂到大图中间
+            // 右栏：标题 → 星级（单独一行金色）→ 信息 → 标签 → 状态。原来星星混在灰色信息行里，用户说看不见。
             int tx = heroW + S(18);
             int tw = Math.Max(S(200), dw - tx);
             int ty = S(2);
             lblTitle.SetBounds(tx, ty, tw, S(46));
-            lblMeta.SetBounds(tx, ty + S(50), tw, S(18));
-            lblTags.SetBounds(tx, ty + S(70), tw, S(18));
-            lblState.SetBounds(tx, ty + S(92), tw, S(18));
-            barLoad.SetBounds(tx, ty + S(114), tw, S(7));
+            int iy = ty + S(50);
+            if (lblStars.Visible)
+            {
+                lblStars.SetBounds(tx, iy, S(118), S(24));
+                lblVotes.SetBounds(tx + S(120), iy + S(3), Math.Max(S(80), tw - S(120)), S(20));
+                iy += S(28);
+            }
+            lblMeta.SetBounds(tx, iy, tw, S(18)); iy += S(20);
+            lblTags.SetBounds(tx, iy, tw, S(18)); iy += S(20);
+            lblState.SetBounds(tx, iy, tw, S(18)); iy += S(22);
+            barLoad.SetBounds(tx, iy, tw, S(7));
 
-            // 配套/合集：占右栏剩下的高度，条数多了栏内滚（原来砍 4 条，用户说「有些可能不止 4 个」）
+            // 2026-12-08 重排：普通 MOD 走「右栏配套 + 下面一整块阅读区（正文+评论一条条）」；
+            // 合集走「简介在上 + 整宽子项列表」，不再把 71 个子项塞进右栏一条缝。
             int leftBottom = stripY + stripH;
-            int depTop = ty + S(124);
+            int depTop = iy + S(10);
             int depN = depItems.Count;
-            depList.Visible = depN > 0;
-            lblDepHead.Visible = depN > 0;
-            lblDepHead.SetBounds(tx, depTop, tw, S(18));
-            // 合集先算：它占多高直接决定配套还能给多高。
-            // 右栏（配套+合集）比左图（大图+缩略条）高的时候，白占掉的是正文的地 —— 这时把配套压矮、栏内滚。
             int collN = colls.Count;
-            int collH = collN * S(20);
-            bool collMulti = collN > 1;                                // 只有一个合集就并成一行，不单开标题
-            int depWant = depN > 0 ? depN * S(60) + S(4) : 0;
-            int depCap = Math.Max(Math.Max(S(66), leftBottom - depTop - S(22)), Math.Min(S(160), dh * 45 / 100));
-            if (dh < S(560)) depCap = Math.Min(depCap, S(56));    // 矮窗先保正文：配套只露一行，栏内滚
-            int collBlock = collN == 0 ? 0 : (collMulti ? S(28) + collH : S(26));
-            int fitCap = leftBottom - depTop - S(22) - (depN > 0 ? collBlock : 0);
-            if (depN > 0 && fitCap >= S(120) && fitCap < depCap) depCap = fitCap;   // 至少留两整行，半行比看不见更难受
-            int depH = depN > 0 ? Math.Min(depWant, depCap) : 0;
-            depList.SetBounds(tx, depTop + S(22), tw, Math.Max(0, depH));
-            // 行宽跟着栏走：窗口拉伸时行不能还按建行那会儿的宽度摆
-            int rowW2 = Math.Max(S(240), tw - S(22));
-            for (int i = 0; i < depList.Controls.Count; i++)
-            {
-                DepRow one = depList.Controls[i] as DepRow;
-                if (one != null) LayoutDepRow(one, rowW2);
-            }
-
-            // 所属合集：右栏最下面一条，一行 20 高（一般 1~2 条）
-            int collTop = depTop + (depN > 0 ? S(22) + depH + S(8) : S(4));
-            lblCollHead.Visible = collMulti;
-            collList.Visible = collN > 0;
-            if (collN > 0)
-            {
-                if (collMulti)
-                {
-                    lblCollHead.SetBounds(tx, collTop, tw, S(18));
-                    collList.SetBounds(tx, collTop + S(20), tw, collH);
-                }
-                else
-                {
-                    collList.SetBounds(tx, collTop + S(2), tw, S(20));
-                }
-                for (int k = 0; k < collList.Controls.Count; k++)
-                    collList.Controls[k].SetBounds(0, k * S(20), Math.Max(S(160), tw - S(24)), S(20));
-            }
-            int rightBottom = collN == 0 ? depTop + (depN > 0 ? S(22) + depH : 0)
-                : (collMulti ? collTop + S(20) + collH : collTop + S(22));
-
-            int descTop = Math.Max(leftBottom, rightBottom) + S(14);
-            int btnY = dh - S(34);
-            int avail = Math.Max(S(60), btnY - S(10) - descTop);
-            // 评论块高度按「真要显示多少字」算，最多占 55%；算完再兜底：
-            // 正文至少 S(90)，评论框装不下「标题 + 一整条」就整块收起 —— 半条评论比没有更难受（12-03 看截图定的）
-            bool hasCmt = cmts.Count > 0;
-            int cmtNeed = hasCmt ? CmtNeededHeight(dw - S(28)) : 0;
-            // 正文带图片时评论让一点（55% → 45%）：不然 1180 下正文只剩 120 高，图片条被挤没（12-03）
-            int cmtCap = Math.Max(S(96), avail * (descPicUrls.Count > 0 ? 45 : 55) / 100);
-            int cmtBlock = hasCmt ? Math.Min(cmtCap, Math.Max(S(96), cmtNeed + S(28))) : 0;
-            if (cmtBlock > 0 && avail - cmtBlock - S(8) < S(90)) cmtBlock = 0;
-            int cmtBoxH = cmtBlock > 0 ? SnapLines(txtCmt, cmtBlock - S(20), S(20)) : 0;
-            if (cmtBlock > 0 && cmtBoxH < S(56)) cmtBlock = 0;
-            hasCmt = cmtBlock > 0;
-            int descH = hasCmt ? avail - cmtBlock - S(8) : avail;
-            descH = SnapLines(txtDesc, descH, S(20));      // 20 = descBox 上下内边距
-            descBox.SetBounds(0, descTop, dw, descH);
-            // 正文图片（2026-12-03）：正文框底部一条缩略带，96x54 一格；正文太矮就不挤它（宁可只读字）。
-            // 点一格用浏览器看原图（GIF 也能动）。
-            int picH = 0;
-            if (!descFlow.Visible && descPicUrls.Count > 0 && descH >= S(120)) picH = descH >= S(150) ? S(58) : S(48);
-            int dpadL = S(12), dpadT = S(10), dpadB = S(10);
-            int dinnerW = Math.Max(S(80), dw - dpadL - S(4));
-            int txtH = SnapLines(txtDesc, descH - dpadT - dpadB - (picH > 0 ? picH + S(6) : 0), 0);
+            bool coll = detailItem != null && detailItem.IsCollection;
             int sbW = SystemInformation.VerticalScrollBarWidth;
-            int tbH0 = Math.Max(S(40), txtH);
-            // 文本框加宽 sbW：它自己的滚动条正好落到 descBox 右边界外被裁掉，文本宽度不变
-            txtDesc.SetBounds(dpadL, dpadT, dw - dpadL, tbH0);
-            barDesc.SetBounds(dw - sbW, dpadT, sbW, tbH0);
-            // 面板加宽一个条宽，它自己的系统滚动条正好落到 descBox 外被裁掉（同正文文本框那套）
-            descFlow.SetBounds(dpadL, dpadT, dinnerW + sbW, tbH0);
-            barFlow.SetBounds(dw - sbW, dpadT, sbW, tbH0);
-            barFlow.Visible = descFlow.Visible && tbH0 > S(40);
-            bool flowNeed = descFlow.Visible && flowW > 0 && Math.Abs(dinnerW - flowW) > S(8);
-            flowW = dinnerW;
-            if (flowNeed) BuildDescFlow();   // 窗宽变了才重排，别每次布局都重建
-            descPics.Visible = picH > 0;
-            if (picH > 0)
-            {
-                descPics.SetBounds(dpadL, descH - dpadB - picH, dinnerW, picH);
-                int pw0 = picH >= S(58) ? S(96) : S(78), ph0 = picW0H(picH), gap0 = S(6);
-                for (int k = 0; k < descPics.Controls.Count; k++)
-                    descPics.Controls[k].SetBounds(k * (pw0 + gap0), 0, pw0, ph0);
-            }
-            lblCmtHead.Visible = hasCmt;
-            cmtBox.Visible = hasCmt;
-            btnCmtMore.Visible = hasCmt && cmts.Count < cmtTotal;
-            if (hasCmt)
-            {
-                int cy = descTop + descH + S(8);
-                lblCmtHead.SetBounds(0, cy, Math.Max(S(120), dw - S(116)), S(18));
-                btnCmtMore.SetBounds(Math.Max(0, dw - S(104)), cy - S(2), S(104), S(22));
-                cmtBox.SetBounds(0, cy + S(20), dw, cmtBoxH);
-                int cbH0 = Math.Max(S(20), SnapLines(txtCmt, cmtBox.ClientSize.Height, S(20)));   // 取整行，别在底边露半个字
-                txtCmt.SetBounds(S(12), S(10), dw - S(12), cbH0);
-                barCmt.SetBounds(dw - sbW, S(10), sbW, cbH0);
-            }
+            int btnY = dh - S(34);
+            lblDepHead.Visible = depN > 0;
+            lblDepHead.Text = coll ? Lang.F("合集里的 {0} 个 MOD", depN) : Lang.F("配套 MOD（{0}）", depN);
 
+            if (coll)
+            {
+                depList.Visible = depN > 0;
+                collList.Visible = false; lblCollHead.Visible = false;
+                barCmt.Visible = false;
+                int contentTop = Math.Max(leftBottom, iy) + S(10);
+                int contentBot = btnY - S(8);
+                int totalH = Math.Max(S(240), contentBot - contentTop);
+                int descH = Math.Min(Math.Max(S(64), totalH * 3 / 10), Math.Max(S(64), totalH - S(150)));
+                readScroll.SetBounds(0, contentTop, dw, descH);
+                barRead.SetBounds(dw - sbW, contentTop, sbW, descH);
+                int cw0 = Math.Max(S(240), dw - sbW - S(2));
+                readContentH = LayoutReading(cw0, false);
+                readScroll.AutoScrollMinSize = new Size(0, Math.Max(0, readContentH));
+                barRead.Visible = readContentH > descH + S(2);
+                readScroll.Visible = true;
+                int listTop = contentTop + descH + S(22);
+                int listH = Math.Max(S(120), contentBot - listTop);
+                lblDepHead.SetBounds(S(2), listTop - S(18), dw, S(16));
+                depList.SetBounds(0, listTop, dw, listH);
+                barDep.SetBounds(dw - sbW, listTop, sbW, listH);
+                barDep.Visible = depN > 0;
+                int rowWc = Math.Max(S(240), dw - sbW - S(6));
+                for (int i = 0; i < depList.Controls.Count; i++)
+                {
+                    DepRow one = depList.Controls[i] as DepRow;
+                    if (one != null) LayoutDepRow(one, rowWc);
+                }
+                depContentH = depN * S(68);
+            }
+            else
+            {
+                depList.Visible = depN > 0;
+                lblDepHead.SetBounds(tx, depTop, tw, S(18));
+                int collH = collN * S(28);
+                bool collMulti = collN > 1;
+                int depWant = depN > 0 ? depN * S(60) + S(4) : 0;
+                int depCap = Math.Max(Math.Max(S(66), leftBottom - depTop - S(22)), Math.Min(S(160), dh * 45 / 100));
+                if (dh < S(560)) depCap = Math.Min(depCap, S(56));
+                int collBlock = collN == 0 ? 0 : (collMulti ? S(30) + collH : S(34));
+                int fitCap = leftBottom - depTop - S(22) - (depN > 0 ? collBlock : 0);
+                if (depN > 0 && fitCap >= S(120) && fitCap < depCap) depCap = fitCap;
+                int depH = depN > 0 ? Math.Min(depWant, depCap) : 0;
+                depList.SetBounds(tx, depTop + S(22), tw, Math.Max(0, depH));
+                barDep.SetBounds(tx + tw - sbW, depTop + S(22), sbW, Math.Max(0, depH));
+                barDep.Visible = depN > 0 && depH > 0;
+                int rowW2 = Math.Max(S(240), depList.ClientSize.Width - S(6));
+                for (int i = 0; i < depList.Controls.Count; i++)
+                {
+                    DepRow one = depList.Controls[i] as DepRow;
+                    if (one != null) LayoutDepRow(one, rowW2);
+                }
+                depContentH = depN * (depIsCollection ? S(68) : S(60));
+
+                int collTop = depTop + (depN > 0 ? S(22) + depH + S(8) : S(4));
+                lblCollHead.Visible = collMulti;
+                collList.Visible = collN > 0;
+                if (collN > 0)
+                {
+                    if (collMulti)
+                    {
+                        lblCollHead.SetBounds(tx, collTop, tw, S(18));
+                        collList.SetBounds(tx, collTop + S(20), tw, collH);
+                    }
+                    else
+                    {
+                        collList.SetBounds(tx, collTop, tw, S(28));
+                    }
+                    for (int k = 0; k < collList.Controls.Count; k++)
+                    {
+                        Label cl = collList.Controls[k] as Label;
+                        int clw = Math.Max(S(160), tw - S(24));
+                        if (cl != null) clw = Math.Min(clw, Math.Max(S(120), S(Theme.FitW(cl.Text, Theme.UISmall, 0, 30))));
+                        collList.Controls[k].SetBounds(0, k * S(28), clw, S(26));
+                    }
+                }
+                int rightBottom = collN == 0 ? depTop + (depN > 0 ? S(22) + depH : 0)
+                    : (collMulti ? collTop + S(20) + collH : collTop + S(30));
+
+                int readTop = Math.Max(leftBottom, rightBottom) + S(12);
+                int readH = Math.Max(S(90), btnY - S(8) - readTop);
+                readScroll.SetBounds(0, readTop, dw, readH);
+                barRead.SetBounds(dw - sbW, readTop, sbW, readH);
+                int cw = Math.Max(S(240), dw - sbW - S(2));
+                readContentH = LayoutReading(cw, true);
+                readScroll.AutoScrollMinSize = new Size(0, Math.Max(0, readContentH));
+                barRead.Visible = readContentH > readH + S(2);
+                readScroll.Visible = true;
+            }
             // 返回收进右上角那颗键之后，底排从 0 起排（2026-12-04）
+            btnGet.Visible = !coll;
             btnGet.SetBounds(0, btnY, S(116), S(32));
-            btnDeps.SetBounds(S(124), btnY, S(132), S(32));
-            btnOpen.SetBounds(btnDeps.Visible ? S(264) : S(132), btnY, S(120), S(32));
+            btnDeps.SetBounds(coll ? 0 : S(124), btnY, S(132), S(32));
+            btnOpen.SetBounds(btnDeps.Visible ? btnDeps.Right + S(8) : (coll ? S(140) : S(132)), btnY, S(120), S(32));
             btnFav.SetBounds(btnOpen.Right + S(8), btnY, S(96), S(32));
             btnLang.SetBounds(dw - S(96), btnY, S(96), S(32));
+
+            // 作者提示（2026-12-08）：底排右侧空白里一颗小胶囊，点它去 Steam 给作者点关注/收藏。
+            int tipW = Math.Min(S(400), Math.Max(S(150), S(Theme.FitW(lblTipAuthor.Text, Theme.UISmall, 0, 26))));
+            int tipX = dw - S(96) - S(12) - tipW;
+            if (tipX < btnFav.Right + S(10)) tipX = btnFav.Right + S(10);
+            int tipW2 = Math.Max(S(90), Math.Min(tipW, dw - tipX - S(2)));
+            tipAuthor.SetBounds(Math.Max(0, tipX), btnY + S(4), tipW2, S(24));
+            lblTipAuthor.SetBounds(S(10), 0, Math.Max(S(60), tipW2 - S(16)), S(24));
+            tipAuthor.Visible = true;
+
+            // 自绘条必须压在系统白条上面（AutoScroll 的竖条是窗口自身的，只能靠同层盖）
+            barRead.BringToFront();
+            barDep.BringToFront();
             SyncCaption();          // 右上角键的形态：详情页 = ←，其余 = ×
         }
 
@@ -1669,7 +1774,12 @@ namespace Installer
         {
             if (it == null) return;
             lblTitle.Text = it.Title.Length > 0 ? it.Title : "(无标题)";
-            string meta = it.Stars > 0 ? Theme.Stars(it.Stars) + (it.Votes > 0 ? "  " + WsText.Compact(it.Votes) + " 人评分" : "") : "";
+            // 2026-12-08 用户：星级和评分人数不够显眼 —— 从灰色信息行里拆出来，单独一行金色五星 + 人数。
+            lblStars.Visible = it.Stars > 0;
+            lblStars.Text = it.Stars > 0 ? Theme.Stars(it.Stars) : "";
+            lblVotes.Visible = it.Stars > 0 && it.Votes > 0;
+            lblVotes.Text = it.Votes > 0 ? WsText.Compact(it.Votes) + " 人评分" : "";
+            string meta = "";
             if (it.Subs > 0) meta += (meta.Length > 0 ? "  ·  " : "") + "订阅 " + WsText.Compact(it.Subs);
             if (it.Updated > 0) meta += (meta.Length > 0 ? "  ·  " : "") + "更新 " + WsText.Ago(it.Updated);
             if (it.Size > 0) meta += (meta.Length > 0 ? "  ·  " : "") + Core.Human(it.Size);
@@ -1772,6 +1882,7 @@ namespace Installer
             txtCmt.Text = ""; lblCmtHead.Text = ""; cmtBox.Visible = false;
             btnCmtMore.Visible = false; btnCmtMore.Text = Lang.S("看更多评论"); btnCmtMore.Enabled = true;
             colls.Clear(); collList.Controls.Clear(); collList.Visible = false; lblCollHead.Visible = false;
+            readScroll.AutoScrollPosition = new Point(0, 0);   // 换条目：阅读区回到顶部
             ApplyLayout();
             detailZh = WsTranslate.ReadCache(it.Id, it.Updated);
             showZh = detailZh != null && detailZh.Length > 0;
@@ -2176,6 +2287,7 @@ namespace Installer
                     pb.Height = nh;
                     if (wa.IsAnim) PlayAnim(pb, wa);
                     ReflowFlow();
+                    ApplyLayout();        // 图回来把内容撑高了，整块阅读区要重算高度
                 });
             });
             th.IsBackground = true;
@@ -2216,8 +2328,8 @@ namespace Installer
             if (detail != null && detail.Visible)
             {
                 barDesc.Invalidate();
-                if (descFlow.Visible) barFlow.Invalidate();
-                if (cmtBox.Visible) barCmt.Invalidate();
+                if (barRead.Visible) barRead.Invalidate();
+                if (barDep.Visible) barDep.Invalidate();
             }
             if (anims.Count == 0) return;
             for (int i = anims.Count - 1; i >= 0; i--)
@@ -2649,14 +2761,137 @@ namespace Installer
         private void LayoutDepRow(DepRow row, int rowW)
         {
             if (row == null) return;
+            bool big = depIsCollection;             // 合集子项：整宽列表，行更高、封面更大（原来 71 条挤在一条缝里）
             row.Width = rowW;
-            row.Height = S(56);                     // 62→56：两行配套省 12px，还不显得空
+            row.Height = big ? S(64) : S(56);
             row.Margin = new Padding(0, 0, 0, S(4));
-            row.Pic.SetBounds(S(2), S(4), S(84), S(48));
+            int picW = big ? S(96) : S(84);
+            row.Pic.SetBounds(S(2), S(4), picW, row.Height - S(8));
             int actW = rowW < S(300) ? S(66) : S(88);            // 窄栏里「已下载」三个字也得站得住
-            row.Ttl.SetBounds(S(96), S(6), Math.Max(S(80), rowW - S(96) - actW - S(14)), S(18));
-            row.Meta.SetBounds(S(96), S(26), Math.Max(S(80), rowW - S(96) - actW - S(14)), S(18));
-            row.Act.SetBounds(Math.Max(S(104), rowW - actW - S(6)), S(13), actW, S(26));
+            int ttlX = picW + S(12);
+            row.Ttl.SetBounds(ttlX, S(6), Math.Max(S(80), rowW - ttlX - actW - S(14)), S(18));
+            row.Meta.SetBounds(ttlX, S(26), Math.Max(S(80), rowW - ttlX - actW - S(14)), S(18));
+            row.Act.SetBounds(Math.Max(ttlX + S(8), rowW - actW - S(6)), S(13), actW, S(26));
+        }
+
+        /// <summary>阅读区排版（2026-12-08）：正文按「全文高度」铺开（不再裁），评论接在下面。
+        /// 这一整块只走外面一条滚动条（readScroll + barRead），返回内容总高。</summary>
+        private int LayoutReading(int cw, bool withComments)
+        {
+            int padL = S(12), padT = S(10), padB = S(10), padR = S(4);
+            int inner = Math.Max(S(120), cw - padL - padR);
+            int bodyH;
+            if (descFlow.Visible)
+            {
+                if (flowW != inner) { flowW = inner; BuildDescFlow(); }
+                bodyH = Math.Max(S(60), flowContentH + padT + padB);
+                descFlow.SetBounds(padL, padT, inner, Math.Max(S(20), flowContentH));
+                txtDesc.Visible = false;
+                barFlow.Visible = false;
+                barDesc.Visible = false;
+                descPics.Visible = false;
+            }
+            else
+            {
+                txtDesc.Visible = true;
+                int txtH = DescFullHeight(inner);
+                int picH = 0;
+                if (descPicUrls.Count > 0 && txtH >= S(120)) picH = txtH >= S(150) ? S(58) : S(48);
+                bodyH = txtH + padT + padB + (picH > 0 ? picH + S(6) : 0);
+                txtDesc.SetBounds(padL, padT, cw - padL, txtH);
+                barDesc.Visible = false;
+                barFlow.Visible = false;
+                descPics.Visible = picH > 0;
+                if (picH > 0)
+                {
+                    descPics.SetBounds(padL, bodyH - padB - picH, inner, picH);
+                    int pw0 = picH >= S(58) ? S(96) : S(78), ph0 = picW0H(picH), gap0 = S(6);
+                    for (int k = 0; k < descPics.Controls.Count; k++)
+                        descPics.Controls[k].SetBounds(k * (pw0 + gap0), 0, pw0, ph0);
+                }
+            }
+            descBox.SetBounds(0, 0, cw, bodyH);
+            int y = bodyH + S(10);
+            bool hasCmt = withComments && cmts.Count > 0;
+            lblCmtHead.Visible = hasCmt;
+            cmtBox.Visible = hasCmt;
+            btnCmtMore.Visible = hasCmt && cmts.Count < cmtTotal;
+            barCmt.Visible = false;
+            if (hasCmt)
+            {
+                lblCmtHead.SetBounds(S(2), y, Math.Max(S(120), cw - S(112)), S(18));
+                btnCmtMore.SetBounds(Math.Max(0, cw - S(104)), y - S(2), S(104), S(22));
+                int cmtH = CmtNeededHeight(cw - padL);
+                cmtBox.SetBounds(0, y + S(24), cw, cmtH);
+                txtCmt.SetBounds(S(12), S(10), cw - S(12), Math.Max(S(40), cmtH - S(20)));
+                return y + S(24) + cmtH + S(10);
+            }
+            return bodyH + S(6);
+        }
+
+        /// <summary>正文全文高度：按当前宽度折行量出来（超长文按前 9000 字估），同一文本+宽度只量一次。</summary>
+        private int DescFullHeight(int width)
+        {
+            int w = Math.Max(S(160), width);
+            string src = txtDesc.Text;
+            if (src == null) src = "";
+            if (descMeasureW == w && string.Equals(descMeasureSrc, src, StringComparison.Ordinal)) return descMeasureH;
+            int h;
+            try
+            {
+                if (src.Length <= 9000)
+                    h = TextRenderer.MeasureText(src, txtDesc.Font, new Size(w, 100000), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height;
+                else
+                {
+                    string head = src.Substring(0, 9000);
+                    int hh = TextRenderer.MeasureText(head, txtDesc.Font, new Size(w, 100000), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height;
+                    h = (int)((long)hh * src.Length / 9000);
+                }
+            }
+            catch { h = S(20) * 10; }
+            descFullH = Math.Max(S(40), h + S(2));
+            descMeasureW = w; descMeasureSrc = src; descMeasureH = descFullH;
+            return descFullH;
+        }
+
+        /// <summary>只给「眼前这几行」抓封面：合集有 71 条，一次性全抓会把网络和界面一起拖住。</summary>
+        private void FillVisibleDepThumbs()
+        {
+            if (depList == null || depList.Controls.Count == 0) return;
+            Rectangle vis = depList.ClientRectangle;
+            int started = 0;
+            for (int i = 0; i < depList.Controls.Count && started < 8; i++)
+            {
+                DepRow r = depList.Controls[i] as DepRow;
+                if (r == null || r.ThumbAsked || r.IsDisposed) continue;
+                if (r.Top >= vis.Bottom || r.Bottom <= vis.Top) continue;
+                r.ThumbAsked = true;
+                LoadDepThumb(r);
+                started++;
+            }
+        }
+
+        /// <summary>配套/合集行的封面：缓存里没有就后台抓一张；行已经不存在了就不回填。</summary>
+        private void LoadDepThumb(DepRow row)
+        {
+            if (row == null || row.Item == null || row.Item.Preview.Length == 0) { if (row != null) row.ThumbAsked = true; return; }
+            DepRow cap = row;
+            string url = row.Item.Preview;
+            string id = row.Item.Id;
+            Thread th = new Thread(delegate()
+            {
+                Image img = null;
+                try { img = WsThumb.Load(url, id, S(96) * 2, S(64) * 2); } catch { }
+                if (img == null) return;
+                Ui(delegate()
+                {
+                    if (cap.IsDisposed || cap.Pic.IsDisposed) { img.Dispose(); return; }
+                    cap.Pic.Image = img;
+                });
+            });
+            th.IsBackground = true;
+            th.Priority = ThreadPriority.BelowNormal;
+            th.Start();
         }
 
         // ---------------------------------------------------------- 下载单个
@@ -2812,12 +3047,17 @@ namespace Installer
                 string t = c.Title.Length > 0 ? c.Title : c.Id;
                 if (t.Length > 40) t = t.Substring(0, 39) + "…";
                 Label one = new Label();
-                // 只有一个合集：把「所属合集：」写在同一条里，省一行标题
-                one.Text = colls.Count == 1 ? Lang.S("所属合集：") + t : "▸ " + t;
+                // 2026-12-08 用户「合集提示不够显眼」：从一行灰字改成带底色的小胶囊（26 高、内缩、前置 ▣ + 右箭头）
+                one.Text = "▣ " + (colls.Count == 1 ? Lang.S("属于合集：") : "") + t + "  ›";
                 one.AutoSize = false;
-                one.ForeColor = Theme.Ink2;
+                one.TextAlign = ContentAlignment.MiddleLeft;
+                one.BackColor = Theme.Chip;
+                one.ForeColor = Theme.Ink;
                 one.Font = Theme.UISmall;
+                one.Padding = new Padding(S(2), 0, S(6), 0);
                 one.Cursor = Cursors.Hand;
+                one.MouseEnter += delegate(object s3, EventArgs e3) { one.BackColor = Theme.ChipHover; };
+                one.MouseLeave += delegate(object s3, EventArgs e3) { one.BackColor = Theme.Chip; };
                 Workshop.WsColl cap = c;
                 one.Click += delegate
                 {
@@ -2838,6 +3078,7 @@ namespace Installer
         private void RebuildDepList()
         {
             depList.Controls.Clear();
+            depList.AutoScrollPosition = new Point(0, 0);
             depRowOf.Clear();
             int max = depItems.Count;          // 12-03：全部列出，不设 4 条上限（超出由 depList 滚动）
             int rowW = Math.Max(S(240), depList.ClientSize.Width - S(22));
@@ -2862,6 +3103,7 @@ namespace Installer
                 }
                 catch { }
                 if (thumb != null) row.Pic.Image = thumb;
+                else LoadDepThumb(row);          // 没缓存就先挂个空封面，滚到眼前再抓（见 FillVisibleDepThumbs）
                 row.Ttl.Click += delegate { if (row.Item != null) OpenDetailFrom(row.Item); };
                 row.Pic.Click += delegate { if (row.Item != null) OpenDetailFrom(row.Item); };
                 row.Act.Click += delegate
@@ -2879,6 +3121,7 @@ namespace Installer
                 : Lang.F("配套 MOD（{0}）", depItems.Count));
             depList.Visible = depItems.Count > 0;
             ApplyLayout();                    // 数据回来后才置 Visible，这里必须重排一次，否则高度还是 0（看不见）
+            Ui(delegate { FillVisibleDepThumbs(); });
         }
 
         /// <summary>
@@ -3515,6 +3758,28 @@ namespace Installer
             // 分类/排序下拉展开时滚轮归下拉列表自己：以前会被墙吃掉，列表翻不动、页面反而跟着跑
             if (cboCat != null && cboCat.DroppedDown) return false;
             if (cboSort != null && cboSort.DroppedDown) return false;
+            // 详情页（2026-12-08）：阅读区和子项列表各走自己的自绘条。文本框会把滚轮吞掉，所以这里统一接管。
+            if (detail != null && detail.Visible && !detail.IsDisposed)
+            {
+                try
+                {
+                    Point pd = detail.PointToClient(Cursor.Position);
+                    int dd = (short)(((long)m.WParam >> 16) & 0xFFFF);
+                    if (dd != 0 && readScroll.Visible && readScroll.Bounds.Contains(pd))
+                    {
+                        BarStep(readScroll, dd < 0, 3);
+                        barRead.Invalidate();
+                        return true;
+                    }
+                    if (dd != 0 && barDep.Visible && barDep.Bounds.Contains(pd))
+                    {
+                        BarStep(depList, dd < 0, 3);
+                        barDep.Invalidate();
+                        return true;
+                    }
+                }
+                catch { }
+            }
             if (host == null || !host.Visible || host.IsDisposed) return false;
             try
             {
@@ -3699,7 +3964,7 @@ namespace Installer
             {
                 return "shots=" + shots.Count + " at=" + shotAt + " tag=" + lblShotTag.Text + " deps=" + depItems.Count + " listVisible=" + depList.Visible + " listH=" + depList.Height
                     + " rows=" + depList.Controls.Count + " btnDeps=" + btnDeps.Visible + ":" + btnDeps.Text
-                    + " descTop=" + descBox.Top
+                    + " readTop=" + readScroll.Top + " readH=" + readScroll.Height + " contentH=" + readContentH + " barRead=" + barRead.Bounds + ":" + barRead.Visible + " rsv=" + readScroll.VerticalScroll.Visible + " rsb=" + readScroll.Bounds + " dw=" + detail.ClientSize.Width + " tip=" + tipAuthor.Bounds + ":" + tipAuthor.Visible
                     + " cmt=" + cmts.Count + "/" + cmtTotal + " cmtVis=" + cmtBox.Visible + " cmtH=" + cmtBox.Height + " more=" + btnCmtMore.Visible
                     + " coll=" + colls.Count + " dpics=" + descPicUrls.Count + " descH=" + descBox.Height + " picH=" + (descPics.Visible ? descPics.Height : 0)
                     + " anims=" + anims.Count + " anim0=" + (anims.Count > 0 ? anims[0].Idx.ToString() : "-") + " heroAnim=" + heroAnim + " heroIdx=" + HeroAnimIdx() + " heroSize=" + picHero.Width + "x" + picHero.Height + " flow=" + (descFlow.Visible ? flowBlocks.Count.ToString() : "0");

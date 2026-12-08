@@ -1,5 +1,24 @@
  更新日志
 
+## v0.7.11（2026-12-08）第四批：工坊详情页正文+评论合成一条滚（合集页重做）
+
+**问题**（用户原话：「能不能把 mod 详情和评论合成到一个滚动画框里」「合集提示不够显眼」「点开合集之后完全是不能用」「星星数量和评分人数不够显眼」）：详情页正文和评论各一条滚动条，900×620 小窗评论被整块收起；合集把 71 个子项塞进右栏约 150px 的一条缝，一屏只露 2 行半，封面还是空灰块；星级和评分人数混在灰色小信息行里。
+
+**改法**：
+- **一条滚**：正文按全文高度铺开（不再裁剪）、评论全展开接在下面，整块只走一条自绘 4px 细条（`readScroll` + `barRead`）；标题/大图/右栏配套固定，滚轮在正文或评论上都滚整页。「看更多评论」点了之后内容变长，滚动位置不跳回顶部。
+- **星级独立**：★★★★★ 改金色（`Theme.Gold`）+ `Theme.UIBold`，右侧「N 人评分」用正文色 13px；没评分时整行不出，信息行自动上移。
+- **合集要塞**：右栏底部一行灰字换成 26px 胶囊（`Theme.Chip` 底 + 悬停提亮），`▣ 属于合集：… ›`，宽度按文字收。
+- **合集页**：简介在上（≤30% 高、可滚）+ 整宽子项列表（行高 64、封面 96×54、标题/副标题/下载按钮）；封面按可见行懒加载（首屏 8 张），71 条不再一次打满网络。
+- **作者提示**：底排右侧小胶囊「♥ 作者做 MOD 不易，建议去 Steam 给作者点个关注收藏 ›」，点击打开当前工坊页。
+
+**落点**：只改 `WorkshopGalleryForm.cs`（新增 `readScroll`/`barRead`/`barDep`/`lblStars`/`lblVotes`/`tipAuthor`、`LayoutReading()`、`DescFullHeight()`、`FillVisibleDepThumbs()`、`LoadDepThumb()`；`ApplyLayout` 拆合集/普通两支；`BarGeom` 的 Panel 分支改认 `PanelContentH()`）与 `Ui.cs`（自检多拍一张 `gallery-detail-comments.png`）。没新增文件、没新增命令。
+
+**坑**：`AutoScroll` 的系统竖条只能靠同层盖板 + 每次布局 `BringToFront`（先试过「容器加宽一个条宽让条落到窗外被裁」，`AuditLayout` 会判子控件出界，`layoutself` 红 2 条）；正文 `TextBox` 改 `ScrollBars.None`、图文混排 `descFlow.AutoScroll=false`，条才彻底不出现。
+
+**数字**：`build.bat` 0 错 0 警告（51 个源文件，sha 6D7D8FDB…）；十组自检全 exit=0，`layoutself failures = 0`；真机图 `gallery-real-detail.png`（普通 MOD，1086 内容 / 438 视口）、`gallery-detail-comments.png`（滚到评论）、`gallery-real-detail-min.png`（900×620，评论仍在）、`gallery-detail-small-scrolled.png`（滑块下移）。
+
+**还没做**：合集列表的副标题和标题重复（工坊标题本身就是「名 | 分类」）；合集页没写「已下载 X / 71」。
+
 ## v0.7.11（2026-12-08）第三批：方案分享（一段码 + 卡片墙预览 + 串行批量下载）
 
 **问题**：方案只能在自己机器上建；要给朋友，只能一个个报工坊 ID。打包传文件这条路用户已否掉（文件传输有限制）。

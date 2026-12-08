@@ -2736,6 +2736,13 @@ namespace Installer
                     for (int i = 0; i < 60; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
                     Shot(f, fromDowns ? "downs-entry-detail" : "gallery-real-detail");
                     Core.Log("INFO", "GALSHOT 探针 " + f.DetailProbe());
+                    // 2026-12-08：正文和评论合并成一条滚动 —— 滚一段再拍一张，证明评论真能滚出来
+                    f.ScrollDescForTest(24);
+                    Application.DoEvents();
+                    Application.DoEvents();
+                    Shot(f, "gallery-detail-comments");
+                    Core.Log("INFO", "GALSHOT 滚到评论 " + f.DetailProbe());
+                    f.ScrollDescForTest(-24);
                     // 评论翻页自检：真点一次「看更多评论」，看条数有没有涨（2026-12-03）
                     int cmtBefore = f.CommentCount;
                     f.MoreCommentsForTest();
