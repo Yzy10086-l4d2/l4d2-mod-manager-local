@@ -2721,7 +2721,11 @@ namespace Installer
                 List<WsItem> one = null;
                 if (!fromDowns)
                 {
-                    one = Workshop.Fetch(new List<string>(new string[] { realId }));
+                    // 2026-12-08：允许 --galdetail=ID1,ID2 一次传两条 —— 切第二条验「换脸」（回归探针）
+                    string[] idList = realId.Split(new char[] { ',' });
+                    List<string> idVec = new List<string>();
+                    for (int k = 0; k < idList.Length; k++) if (idList[k].Trim().Length > 0) idVec.Add(idList[k].Trim());
+                    one = Workshop.Fetch(idVec);
                     if (one == null || one.Count == 0) { Core.Log("FAIL", "GALSHOT 接口无返回 " + realId); return 1; }
                 }
                 using (GalleryForm f = new GalleryForm(this))
@@ -2743,6 +2747,18 @@ namespace Installer
                     Shot(f, "gallery-detail-comments");
                     Core.Log("INFO", "GALSHOT 滚到评论 " + f.DetailProbe());
                     f.ScrollDescForTest(-24);
+                    // 2026-12-08 用户报「点开第二个还是第一个的详情」：连开第二条必须换脸。
+                    // 这里切到第二条，比标题 + 拍图（期望=新条目名，实得=屏幕上那行字）
+                    if (!fromDowns && one.Count > 1)
+                    {
+                        f.ShowItem(one[1]);
+                        for (int k2 = 0; k2 < 80; k2++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+                        Core.Log("INFO", "GALSHOT 连开第二条 期望=" + one[1].Title + " 实得=" + f.DetailTitleForTest());
+                        Shot(f, "gallery-detail-second");
+                        // 回到第一条，后面的小窗/返回自检还按原来那条跑
+                        f.ShowItem(one[0]);
+                        for (int k3 = 0; k3 < 20; k3++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }
+                    }
                     // 评论翻页自检：真点一次「看更多评论」，看条数有没有涨（2026-12-03）
                     int cmtBefore = f.CommentCount;
                     f.MoreCommentsForTest();

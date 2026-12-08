@@ -1821,7 +1821,8 @@ namespace Installer
                     if (full == null) return;
                     if (full.Title.Length == 0) full.Title = it.Title;
                     if (full.Preview.Length == 0) full.Preview = it.Preview;
-                    Ui(delegate() { ShowDetail(full); });
+                    // 期间用户可能已经点开别的条目：别把这条迟到的结果切回来（2026-12-08）
+                    Ui(delegate() { if (detailItem != it) return; ShowDetail(full); });
                 });
                 th.IsBackground = true;
                 th.Start();
@@ -1831,6 +1832,15 @@ namespace Installer
             if (it == null) return;
             detailItem = it;
             int token = ++detailToken;
+            // 2026-12-08 用户报「点开第二个还是第一个的详情页」；日志对上的是
+            // WmShowWindow → PictureBox.Animate → ImageAnimator.CanAnimate 抛「参数无效」：
+            // 露出详情页那一刻，大图和缩略条还挂着上一条的图（动图帧袋还在往 picHero 贴帧，
+            // 帧被 Dispose 之后就成了失效 Image）。异常把下面整段刷新打断，界面就停在上一条，
+            // 所以先摘动画、清图，最后才让 detail 露出来。
+            StopAnim(picHero);
+            heroAnim = false;
+            if (picHero.Image != null) { Image oldHero = picHero.Image; picHero.Image = null; try { oldHero.Dispose(); } catch { } }
+            ResetShots();
             host.Visible = false;
             detail.Visible = true;
             detail.BringToFront();
@@ -1861,8 +1871,6 @@ namespace Installer
             // GameBanana 的文件是 zip/7z 打包：按钮照常给，点下去走「下载 → 解包 → 导入 addons」
             btnGet.Enabled = !it.IsCollection && it.Url.Length > 0;
 
-            if (picHero.Image != null) { Image old = picHero.Image; picHero.Image = null; if (!heroAnim) old.Dispose(); }
-            heroAnim = false;
             lblHeroHint.Visible = true;
             lblHeroHint.Text = it.Preview.Length == 0 ? "（这个物品没有预览图）" : "（正在加载预览图…）";
             picHero.Invalidate();   // 首字母大字跟着新标题重画
@@ -1876,7 +1884,7 @@ namespace Installer
             descRaw = it.Desc;
             SetDescPics(it.Desc);
             depItems.Clear(); depList.Controls.Clear(); depList.Visible = false; btnDeps.Visible = false;
-            lblDepHead.Text = ""; ResetShots();
+            lblDepHead.Text = "";
             // 评论与合集：换条目必须清掉上一条的，否则会看到别人的评论（12-03）
             cmts.Clear(); cmtPage = 0; cmtTotal = 0; cmtBusy = false;
             txtCmt.Text = ""; lblCmtHead.Text = ""; cmtBox.Visible = false;
@@ -2569,6 +2577,13 @@ namespace Installer
         /// <summary>换条目时清空图集（不重排，调用方会调 ApplyLayout）。</summary>
         private void ResetShots()
         {
+            // 缩略条的小图也可能在播动图：控件要脱离父容器了，先把帧袋收掉，
+            // 否则心跳会给一个已经看不见的 PictureBox 继续贴帧（2026-12-08）
+            for (int i = 0; i < shotBar.Controls.Count; i++)
+            {
+                PictureBox sp = shotBar.Controls[i] as PictureBox;
+                if (sp != null) StopAnim(sp);
+            }
             shots.Clear();
             shotAt = 0;
             shotBar.Controls.Clear();
@@ -3999,6 +4014,8 @@ namespace Installer
 
         /// <summary>自检用：评论现在有几条、以及点一次「看更多评论」（--galdetail 里验翻页）。</summary>
         internal int CommentCount { get { return cmts.Count; } }
+        /// <summary>自检：当前详情页头顶那行大字（验「连开第二条会不会还是上一条」）。</summary>
+        internal string DetailTitleForTest() { return lblTitle.Text; }
         internal void MoreCommentsForTest() { LoadMoreComments(); }
         internal void ShowDetailForTest(int index)
         {

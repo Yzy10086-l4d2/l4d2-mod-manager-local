@@ -1,5 +1,19 @@
  更新日志
 
+## v0.7.11（2026-12-08）第五批：点开第二个 MOD 仍显示第一个（详情页切换被异常打断）
+
+**问题**（用户原话：「点开第二个 mod 详情页时还是第一个 mod 的详情页？旧的页面显示逻辑是不是还没有删除干净，我打开的一瞬间感觉还是看到了旧页面」）。日志 `log-20261208-083027.txt` 里 08:31:20、08:31:21 两条 `FAIL 界面异常: System.ArgumentException: 参数无效。`，堆栈是 `WmShowWindow → PictureBox.Animate → ImageAnimator.CanAnimate → Image.get_FrameDimensionsList`。
+
+**根因**：不是还有第二套详情页逻辑。切条目时先 `detail.Visible = true`、后清大图，露出那一刻 `picHero` 还挂着上一条的图，动图的帧袋（`anims`）也还在往它贴帧；帧被 Dispose 之后就是失效 Image，WinForms 的动图检查直接抛异常。异常从 `detail.Visible = true` 抛出，把后面「填头部 / 清评论 / 重排」整段打断，界面就停在上一条 —— 看着像「打开第二个还是第一个」。
+
+**改法**（全部在 `WorkshopGalleryForm.cs`）：
+- 切条目顺序改成「先 `StopAnim(picHero)` 摘动画 → 清大图 → `ResetShots()` → 再 `host/detail` 换可见」；原来清图那一段挪到这里，旧帧 Dispose 加 try/catch。文字（标题/正文/评论）本来就在同一个消息里刷新，图这一格不再抢在可见之前挂着失效对象即可。
+- `ResetShots()` 清缩略条之前，对每个缩略 `PictureBox` 调一次 `StopAnim`：控件要脱离父容器，帧袋先收，免得心跳继续给看不见的格子贴帧。
+- GameBanana 分支里迟到的详情回调补 `if (detailItem != it) return;`：用户已经点开别的条目时，不再把旧条目拽回来。
+- 自检：`--galdetail=ID1,ID2` 支持一次传两条，切到第二条后比对屏幕标题并拍 `gallery-detail-second.png`；新增 `DetailTitleForTest()` 给探针读标题。
+
+**验证**：build.bat 51 文件 0 错 0 警，exe sha `43A1E64CED896B500A844710D2DB72D36D4D82D490DCC1818FC36B78CD7E47F3`；十组自检全 exit=0（layoutself failures=0）；真机 `--galdetail=3272172037,3849201743` 日志「连开第二条 期望=More TP Recoil on Deagle Shot 实得=More TP Recoil on Deagle Shot」，全程没有 FAIL 行。
+
 ## v0.7.11（2026-12-08）第四批：工坊详情页正文+评论合成一条滚（合集页重做）
 
 **问题**（用户原话：「能不能把 mod 详情和评论合成到一个滚动画框里」「合集提示不够显眼」「点开合集之后完全是不能用」「星星数量和评分人数不够显眼」）：详情页正文和评论各一条滚动条，900×620 小窗评论被整块收起；合集把 71 个子项塞进右栏约 150px 的一条缝，一屏只露 2 行半，封面还是空灰块；星级和评分人数混在灰色小信息行里。
