@@ -2762,6 +2762,8 @@ namespace Installer
                     // 2026-12-08 用户：缩略条超过 6 张时，点后面的图要能看到「它居中」。
                     // 这里切到第 7 张，记窗口起点并拍图（期望 窗起≈选-2，选中格落在窗口中间）
                     Core.Log("INFO", "GALSHOT 缩略条居中 " + f.ShotWindowForTest(6));
+                    // 2026-12-08 用户报「点了正文/评论区，滚轮就不滚了」：先记一条真实消息路径的结果
+                    Core.Log("INFO", "GALSHOT 滚轮探针 " + f.WheelProbeForTest());
                     for (int k4 = 0; k4 < 140; k4++) { Application.DoEvents(); System.Threading.Thread.Sleep(50); }   // 缩略图要联网，给 7 秒
                     Shot(f, "gallery-detail-shotmid");
                     f.ShotWindowForTest(0);

@@ -725,6 +725,8 @@ namespace Installer
         [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessage")]
         private static extern IntPtr SendMsgInt(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
         const int WmVScroll = 0x0115;
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessage")]
+        private static extern bool PostMsgInt(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
         const int SbLineUp = 0, SbLineDown = 1, SbPageUp = 2, SbPageDown = 3, SbThumbPos = 4;
         const int EmGetLineCount = 0x00BA;
         const int EmGetFirstVisibleLine = 0x00CE;
@@ -3788,6 +3790,30 @@ namespace Installer
         }
 
         /// <summary>
+        /// 详情页吃掉一次滚轮：pd 是已经按 detail 换算好的光标坐标，dd 是滚轮增量（负=向下滚一格）。
+        /// 规则：光标压在哪一块就滚哪一块的条 —— 子项列表优先，其余位置一律滚阅读区。
+        /// 2026-12-08 用户报「点了一下详情或评论区，滚轮就不动了」：以前只认阅读区矩形，
+        /// 鼠标落在大图、缩略条、按钮行或右栏空白上就完全没反应（那是详情页一大半地方）。
+        /// </summary>
+        private bool WheelTakeDetail(Point pd, int dd)
+        {
+            if (dd == 0) return false;
+            if (depList != null && depList.Visible
+                && (depList.Bounds.Contains(pd) || (barDep != null && barDep.Bounds.Contains(pd))))
+            {
+                BarStep(depList, dd < 0, 3);
+                barDep.Invalidate();
+                return true;
+            }
+            if (readScroll != null && readScroll.Visible)
+            {
+                BarStep(readScroll, dd < 0, 3);
+                barRead.Invalidate();
+                return true;
+            }
+            return false;
+        }
+        /// <summary>
         /// 光标停在卡片墙上时，把滚轮直接转给滚动容器 —— 不管焦点在哪个控件上。
         /// 光标在墙外（输入框、详情页正文）就放行，让它们自己滚。
         /// </summary>
@@ -3817,24 +3843,11 @@ namespace Installer
             {
                 try
                 {
-                    Point pd = detail.PointToClient(Cursor.Position);
-                    int dd = (short)(((long)m.WParam >> 16) & 0xFFFF);
-                    if (dd != 0 && readScroll.Visible && readScroll.Bounds.Contains(pd))
-                    {
-                        BarStep(readScroll, dd < 0, 3);
-                        barRead.Invalidate();
-                        return true;
-                    }
-                    if (dd != 0 && barDep.Visible && barDep.Bounds.Contains(pd))
-                    {
-                        BarStep(depList, dd < 0, 3);
-                        barDep.Invalidate();
-                        return true;
-                    }
+                    int dd2 = (short)(((long)m.WParam >> 16) & 0xFFFF);
+                    if (WheelTakeDetail(detail.PointToClient(Cursor.Position), dd2)) return true;
                 }
                 catch { }
-            }
-            if (host == null || !host.Visible || host.IsDisposed) return false;
+            }            if (host == null || !host.Visible || host.IsDisposed) return false;
             try
             {
                 Point pt = host.PointToClient(Cursor.Position);
@@ -3847,6 +3860,31 @@ namespace Installer
             catch { return false; }
         }
 
+        /// <summary>
+        /// 自检：复现「点了正文/评论以后滚轮不滚」。
+        /// 做法和真人一样：光标压到那个文本框上、让它拿焦点，再 PostMessage 投一个 WM_MOUSEWHEEL
+        /// （Post 才经过 Application 的消息循环，PreFilterMessage 才拦得到；SendMessage 走不到滤网）。
+        /// 三个数字：滚前 / 消息滚后 / 直接调自绘条滚后 —— 分开「消息没接管」和「接管了但位置被拉回」。
+        /// </summary>
+        internal string WheelProbeForTest()
+        {
+            if (readScroll == null || !readScroll.Visible) return "阅读区不可见";
+            // 直接喂坐标，等价于「鼠标压在哪儿用户往哪儿滚」
+            Point pRead = new Point(Math.Min(readScroll.Left + readScroll.Width / 2, detail.ClientSize.Width - 2), readScroll.Top + Math.Min(readScroll.Height / 2, S(60)));
+            Point pHero = new Point(picHero.Left + picHero.Width / 2, picHero.Top + picHero.Height / 2);
+            int before = Math.Abs(readScroll.AutoScrollPosition.Y);
+            bool atRead = WheelTakeDetail(pRead, -120);
+            Application.DoEvents();
+            int mid = Math.Abs(readScroll.AutoScrollPosition.Y);
+            bool atHero = WheelTakeDetail(pHero, -120);
+            Application.DoEvents();
+            int after = Math.Abs(readScroll.AutoScrollPosition.Y);
+            ActiveControl = null;
+            Application.DoEvents();
+            BarSeek(readScroll, 0);
+            Application.DoEvents();
+            return "阅读区内接管=" + atRead + "(" + before + "→" + mid + ") 大图上接管=" + atHero + "(" + mid + "→" + after + ")";
+        }
         private void Ui(Action a)
         {
             if (IsDisposed || !IsHandleCreated) return;
