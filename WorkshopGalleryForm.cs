@@ -4222,7 +4222,7 @@ namespace Installer
             if (cc != null) catLabel = cc.Label;
             string s = "GALPROBE [" + catLabel + "|" + EffectiveSort() + "|" + EffectiveDays() + "天] 卡片=" + grid.Items.Count;
             int n = grid.Items.Count < 6 ? grid.Items.Count : 6;
-            for (int i = 0; i < n; i++) s += "\r\n    " + grid.Items[i].Id + "  " + grid.Items[i].Title;
+            for (int i = 0; i < n; i++) s += "\r\n    " + grid.Items[i].Id + "  订" + grid.Items[i].Subs + "  " + grid.Items[i].Title;
             return s;
         }
 

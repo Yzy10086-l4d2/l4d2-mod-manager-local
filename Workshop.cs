@@ -2992,18 +2992,39 @@ namespace Installer
 
             List<WsItem> merged = new List<WsItem>();
             HashSet<string> have = new HashSet<string>(StringComparer.Ordinal);
-            int maxLen = 0;
-            foreach (List<WsItem> b in batches) if (b != null && b.Count > maxLen) maxLen = b.Count;
-            for (int k = 0; k < maxLen; k++)
+            // 2026-12-08 用户反馈「选了分类之后排序是乱的」：交错合并会把主词那一页（本来按所选排序排好）
+            // 和备选词的另一页一条一条夹在一起，任何一档看上去都不成序。
+            // 分类浏览（pageStep = 0）改成保序：主词整页按原顺序在前，备选整页按原顺序追加在后。
+            // 只有推荐区那种刻意要打散的（pageStep > 0）才继续交错。
+            if (pageStep > 0)
+            {
+                int maxLen = 0;
+                foreach (List<WsItem> b in batches) if (b != null && b.Count > maxLen) maxLen = b.Count;
+                for (int k = 0; k < maxLen; k++)
+                {
+                    foreach (List<WsItem> b in batches)
+                    {
+                        if (b == null || k >= b.Count) continue;
+                        WsItem x = b[k];
+                        if (x == null) continue;
+                        string id = x.Id ?? "";
+                        if (!have.Add(id)) continue;
+                        merged.Add(x);
+                    }
+                }
+            }
+            else
             {
                 foreach (List<WsItem> b in batches)
                 {
-                    if (b == null || k >= b.Count) continue;
-                    WsItem x = b[k];
-                    if (x == null) continue;
-                    string id = x.Id ?? "";
-                    if (!have.Add(id)) continue;
-                    merged.Add(x);
+                    if (b == null) continue;
+                    foreach (WsItem x in b)
+                    {
+                        if (x == null) continue;
+                        string id2 = x.Id ?? "";
+                        if (!have.Add(id2)) continue;
+                        merged.Add(x);
+                    }
                 }
             }
 
