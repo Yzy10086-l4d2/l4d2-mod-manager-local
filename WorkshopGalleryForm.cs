@@ -4182,6 +4182,40 @@ namespace Installer
         }
 
         /// <summary>自检用：直接把墙滚到指定位置（验证滚动是否真的移动内容），并把关键几何打进日志。</summary>
+        /// <summary>
+        /// 验收用（--galprobe=分类|排序）：按分类 + 排序真搜一次，回传前 6 条 id 与标题。
+        /// 目的：证明「界面上改排序」真的换了一批，而不是只在数据层换（数据层已用 --wsprobe 验过）。
+        /// </summary>
+        internal string GalProbeRun(string catKey, string sortName)
+        {
+            if (catKey.Length > 0)
+            {
+                for (int i = 0; i < cboCat.Items.Count; i++)
+                {
+                    GalChoice gc2 = cboCat.Items[i] as GalChoice;
+                    if (gc2 == null) continue;
+                    if (gc2.Label.IndexOf(catKey, StringComparison.Ordinal) >= 0) { cboCat.SelectedIndex = i; break; }
+                }
+            }
+            for (int i = 0; i < cboSort.Items.Count; i++)
+            {
+                GalChoice gs = cboSort.Items[i] as GalChoice;
+                if (gs != null && string.Equals(gs.Sort, sortName, StringComparison.OrdinalIgnoreCase)) { cboSort.SelectedIndex = i; break; }
+            }
+            DateTime t0 = DateTime.Now;
+            while (busy && (DateTime.Now - t0).TotalSeconds < 15) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+            DoSearch(1);
+            t0 = DateTime.Now;
+            while (busy && (DateTime.Now - t0).TotalSeconds < 15) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+            string catLabel = "全部物品";
+            GalChoice cc = cboCat.SelectedItem as GalChoice;
+            if (cc != null) catLabel = cc.Label;
+            string s = "GALPROBE [" + catLabel + "|" + EffectiveSort() + "|" + EffectiveDays() + "天] 卡片=" + grid.Items.Count;
+            int n = grid.Items.Count < 6 ? grid.Items.Count : 6;
+            for (int i = 0; i < n; i++) s += "\r\n    " + grid.Items[i].Id + "  " + grid.Items[i].Title;
+            return s;
+        }
+
         internal void ScrollForTest(int y)
         {
             host.ScrollTo(y);

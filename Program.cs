@@ -96,6 +96,7 @@ namespace Installer
     bool netMatrix = false;   // --netmatrix：线路矩阵自检（三类地址 × 直连/各前置域名）
             bool uiGallery = false;
             string uiFix = null;
+            string galProbeSpec = null;   // --galprobe=分类|排序：验界面上改排序是否真换批
             string uiParts = null;
             bool uiLaunch = false;
             bool uiBases = false;      // --basesshot：打开「前置底座」窗口并截图（只给验收用）
@@ -178,6 +179,7 @@ namespace Installer
                 else if (string.Equals(a, "--galleryui", StringComparison.OrdinalIgnoreCase)) { uiGallery = true; uiTest = true; }
                 else if (string.Equals(a, "--gallerself", StringComparison.OrdinalIgnoreCase)) { gallerySelf = true; uiTest = true; }
                 else if (a.StartsWith("--galdetail=", StringComparison.OrdinalIgnoreCase)) { galDetailId = a.Substring(12).Trim('"'); uiTest = true; }
+                else if (a.StartsWith("--galprobe=", StringComparison.OrdinalIgnoreCase)) { galProbeSpec = a.Substring(11).Trim('"'); uiTest = true; }
                 else if (string.Equals(a, "--langself", StringComparison.OrdinalIgnoreCase)) { langSelf = true; uiTest = true; }
                 else if (a.StartsWith("--uifix=", StringComparison.OrdinalIgnoreCase)) uiFix = a.Substring(8).Trim('"');
                 else if (a.StartsWith("--parts=", StringComparison.OrdinalIgnoreCase)) uiParts = a.Substring(8);
@@ -315,7 +317,7 @@ namespace Installer
                             || dumpIdTo != null || idCheckTo != null
                             || mapShot || mapSelf || scanRace || layoutSelf || imgSelf || wsSelf || netMatrix || wsNet != null || wsSearch != null
                             || stateShot || guideSelf || migrateSelf
-                            || langSelf || gallerySelf || uiGallery || galDetailId != null || uiFilter != null || uiDeep != null;
+                            || langSelf || gallerySelf || uiGallery || galProbeSpec != null || galDetailId != null || uiFilter != null || uiDeep != null;
 
             // 单实例只约束界面模式：已经开着就把那个窗口叫到前面来。
             // 用 Core.SelfTesting 判，不再手写参数清单 —— 以前漏了 --workshopself / --layoutself /
@@ -991,6 +993,7 @@ namespace Installer
                         return badmg == 0 ? 0 : 1;
                     }
                     if (uiGallery) { f.GalleryShot(); System.Windows.Forms.Application.DoEvents(); return 0; }
+                    if (galProbeSpec != null) { f.GalProbe(galProbeSpec); System.Windows.Forms.Application.DoEvents(); return 0; }
                     if (uiFilter != null) { f.UiTestFilter(uiFilter); System.Windows.Forms.Application.DoEvents(); }
                     if (uiDeep != null) { f.UiTestFilter(uiDeep); System.Windows.Forms.Application.DoEvents(); f.UiTestDeep(); System.Windows.Forms.Application.DoEvents(); }
                     System.IO.File.WriteAllText(System.IO.Path.Combine(Core.LogDir, "uitest.txt"), f.LayoutDump(), new System.Text.UTF8Encoding(true));

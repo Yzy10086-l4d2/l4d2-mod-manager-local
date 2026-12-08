@@ -2304,7 +2304,17 @@ namespace Installer
         internal static List<WsItem> SearchItems(string query, string sort, int page, string tag = null, int days = 0)
         {
             if (!Core.Cfg.SteamEnabled) throw new InvalidOperationException("Steam 来源已在「来源」里关闭");
-            // 「最近更新」在 QueryFiles 里没有对应档（枚举里只有发布时间），只能走网页的 browsesort=lastupdated
+            // 「最近更新」在 QueryFiles 里没有对应档（枚举里只有发布时间），只能走网页的 browsesort=lastupdated。
+            // 2026-12-08 补实：以前这里只写了注释没真做，lastupdated 掉进 ApiQueryType 的 return 3（= 趋势），
+            // 用户选「最近更新」看到的跟「最热门」一批（全分类下两档首条完全相同，--galprobe 实测）。
+            if (string.Equals((sort ?? "").Trim(), "lastupdated", StringComparison.OrdinalIgnoreCase))
+            {
+                List<WsItem> lu = null;
+                try { lu = SearchByWeb(query, sort, page, tag, days); } catch { lu = null; }
+                if (lu != null && lu.Count > 0) return lu;
+                try { Core.Log("WARN", "「最近更新」只能走网页，这次没拿到，退回趋势"); } catch { }
+                sort = "trend";   // 兜底：宁可退回趋势，也别给一堵空墙
+            }
 
             bool webAlive = !WsNet.IsOffline && (!WsNet.SteamProbed || WsNet.SteamRouteAlive);
             bool apiAlive = !WsNet.ApiOffline;

@@ -2799,6 +2799,23 @@ namespace Installer
             catch (Exception ex) { Core.Log("FAIL", "GALSHOT 塌了: " + ex.Message); return 1; }
         }
 
+        /// <summary>验收用（--galprobe=分类|排序）：打开工坊页，按分类 + 排序真搜一次，把前几条打出来。</summary>
+        internal void GalProbe(string spec)
+        {
+            string cat = "";
+            string sort = "trend";
+            string[] parts = (spec ?? "").Split('|');
+            if (parts.Length > 0) cat = parts[0].Trim();
+            if (parts.Length > 1 && parts[1].Trim().Length > 0) sort = parts[1].Trim();
+            using (GalleryForm g = new GalleryForm(this))
+            {
+                g.Show();
+                Application.DoEvents();
+                Console.WriteLine(g.GalProbeRun(cat, sort));
+                Application.DoEvents();
+            }
+        }
+
         internal void GalleryShot()
         {
             using (GalleryForm f = new GalleryForm(this))
