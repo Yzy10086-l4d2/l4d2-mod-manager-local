@@ -45,6 +45,12 @@ namespace Installer
         private int vWorkerOn;
         private int vToken;
         private readonly System.Windows.Forms.Timer aTick = new System.Windows.Forms.Timer();
+        // 2026-12-08（用户选 B）：卡片墙上没星级的条目，后台一条一条补抓，限速跑，别和滚动抢网络
+        private readonly List<WsItem> ratingQueue = new List<WsItem>();
+        private readonly System.Windows.Forms.Timer ratingTick = new System.Windows.Forms.Timer();
+        private bool ratingBusy;
+        private int ratingFails;
+        private int ratingToken;
         // 卡片位图缓存：每张卡渲染一次成位图，滚动/重绘时只贴图。
         // 没有它，每次滚一格要把可见的十几张卡全部现场重画（圆角路径 + 图片裁切 + 两段
         // WordBreak 文字排版），这就是滚动发卡/卡顿的主因。
@@ -142,6 +148,8 @@ namespace Installer
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             BackColor = Theme.Bg;
+            ratingTick.Interval = 2600;                     // 没星的卡一条一条补，2.6 秒一条
+            ratingTick.Tick += delegate { RatingStep(); };
             enterTimer.Interval = 16;                       // 60fps，动画更顺
             aTick.Interval = 40;
             aTick.Tick += delegate { StepViewAnims(); };
@@ -194,6 +202,7 @@ namespace Installer
                 cacheTried.Clear();      // 换搜索结果：缓存标记一起清，新的一批重新查
             }
             Relayout();
+            KickRatingFill();                // 换了一批结果：没星的条目排队后台补
         }
 
         /// <summary>
@@ -214,6 +223,7 @@ namespace Installer
             ScrollHost h = Parent as ScrollHost;
             if (h != null) h.Relayout();
             Invalidate();
+            KickRatingFill();                // 新翻一页同样补
         }
 
         /// <summary>
@@ -364,6 +374,78 @@ namespace Installer
                  + "\u0001" + (ThumbOf(it.Id) != null ? "1" : "0");
         }
 
+        /// <summary>
+        /// 后台限速补星（2026-12-08 用户选 B）：墙上没星级的条目隔一会儿抓一条。
+        /// 抓法是「按标题搜一页」—— 一页 30 条会顺手把一批 ID 记进本机账本，所以一次请求常常补好几张卡。
+        /// 主站不通时连续失败 3 次就收手，别一直打空、把滚动也拖慢。
+        /// </summary>
+        private void KickRatingFill()
+        {
+            ratingToken++;
+            ratingFails = 0;
+            ratingQueue.Clear();
+            int lack = 0;
+            for (int i = 0; i < items.Count; i++)
+            {
+                WsItem it = items[i];
+                if (it == null || it.Stars > 0 || it.Id == null || it.Id.Length == 0) continue;
+                if (it.Id.StartsWith("gb", StringComparison.Ordinal)) continue;    // GameBanana 没有 Steam 评分
+                ratingQueue.Add(it);
+                lack++;
+            }
+            ratingTick.Stop();
+            if (ratingQueue.Count > 0) ratingTick.Start();
+            if (lack > 0) Core.Log("INFO", "RATING 本页缺星 " + lack + " 条，开始后台补（每 2.6 秒一条）");
+        }
+
+        private void RatingStep()
+        {
+            if (ratingBusy) return;
+            if (IsDisposed || !Visible) { ratingTick.Stop(); return; }      // 窗口没露脸就别抓
+            while (ratingQueue.Count > 0 && (ratingQueue[0] == null || ratingQueue[0].Stars > 0)) ratingQueue.RemoveAt(0);
+            if (ratingQueue.Count == 0) { ratingTick.Stop(); return; }
+            WsItem it = ratingQueue[0];
+            string id = it.Id;
+            string title = it.Title;
+            int token = ratingToken;
+            ratingBusy = true;
+            Thread th = new Thread(delegate()
+            {
+                int v0 = 0;
+                int s0 = 0;
+                try { s0 = Workshop.BackfillRating(id, title, out v0); } catch { s0 = 0; }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate()
+                    {
+                        if (token != ratingToken) { ratingBusy = false; return; }
+                        ratingBusy = false;
+                        if (s0 <= 0)
+                        {
+                            ratingFails++;
+                            if (ratingQueue.Count > 0) ratingQueue.RemoveAt(0);      // 这条抓不到就丢队，别反复试
+                            if (ratingFails >= 3 || ratingQueue.Count == 0)
+                            {
+                                ratingTick.Stop();
+                                Core.Log("INFO", "RATING 补星暂停（连续失败 " + ratingFails + " 次，剩 " + ratingQueue.Count + " 条）");
+                            }
+                            return;
+                        }
+                        ratingFails = 0;
+                        Workshop.FillStarsFromCache(items);                          // 一次搜索补回的多条，全都套上
+                        for (int i = ratingQueue.Count - 1; i >= 0; i--)
+                            if (ratingQueue[i] == null || ratingQueue[i].Stars > 0) ratingQueue.RemoveAt(i);
+                        RefreshCards();
+                        Core.Log("INFO", "RATING 补到 " + id + " = " + s0 + " 星，队列剩 " + ratingQueue.Count + " 条");
+                        if (ratingQueue.Count == 0) ratingTick.Stop();
+                    });
+                }
+                catch { }
+            });
+            th.IsBackground = true;
+            th.Priority = ThreadPriority.BelowNormal;
+            th.Start();
+        }
         /// <summary>换一批结果时只扔掉不在新列表里的位图：同一批再搜一次不必整墙重铺（12-05 第一刀）。</summary>
         private void PruneCardCache()
         {
