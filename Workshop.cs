@@ -2315,6 +2315,17 @@ namespace Installer
                 try { Core.Log("WARN", "「最近更新」只能走网页，这次没拿到，退回趋势"); } catch { }
                 sort = "trend";   // 兜底：宁可退回趋势，也别给一堵空墙
             }
+            // 2026-12-08 补实：QueryFiles 接口没有时间窗参数（days 只存在于网页的 browsesort 里），
+            // 带时间范围时如果让 API 路或赛马赢了，days 会被静默丢掉 —— 用户看到的就是「改时间范围没反应」。
+            // 所以 days > 0 一律强制走网页；网页没拿到才退回不带时间窗的结果，并留一条 WARN。
+            if (days > 0)
+            {
+                List<WsItem> byDays = null;
+                try { byDays = SearchByWeb(query, sort, page, tag, days); } catch { byDays = null; }
+                if (byDays != null && byDays.Count > 0) return byDays;
+                try { Core.Log("WARN", "带时间范围的搜索只能走网页，这次没拿到，退回不带时间窗的结果"); } catch { }
+                days = 0;
+            }
 
             bool webAlive = !WsNet.IsOffline && (!WsNet.SteamProbed || WsNet.SteamRouteAlive);
             bool apiAlive = !WsNet.ApiOffline;

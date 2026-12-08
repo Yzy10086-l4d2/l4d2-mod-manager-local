@@ -2804,14 +2804,16 @@ namespace Installer
         {
             string cat = "";
             string sort = "trend";
+            int dys = 0;
             string[] parts = (spec ?? "").Split('|');
             if (parts.Length > 0) cat = parts[0].Trim();
             if (parts.Length > 1 && parts[1].Trim().Length > 0) sort = parts[1].Trim();
+            if (parts.Length > 2) int.TryParse(parts[2].Trim(), out dys);
             using (GalleryForm g = new GalleryForm(this))
             {
                 g.Show();
                 Application.DoEvents();
-                Console.WriteLine(g.GalProbeRun(cat, sort));
+                Console.WriteLine(g.GalProbeRun(cat, sort, dys));
                 Application.DoEvents();
             }
         }

@@ -4186,7 +4186,7 @@ namespace Installer
         /// 验收用（--galprobe=分类|排序）：按分类 + 排序真搜一次，回传前 6 条 id 与标题。
         /// 目的：证明「界面上改排序」真的换了一批，而不是只在数据层换（数据层已用 --wsprobe 验过）。
         /// </summary>
-        internal string GalProbeRun(string catKey, string sortName)
+        internal string GalProbeRun(string catKey, string sortName, int days)
         {
             if (catKey.Length > 0)
             {
@@ -4201,6 +4201,16 @@ namespace Installer
             {
                 GalChoice gs = cboSort.Items[i] as GalChoice;
                 if (gs != null && string.Equals(gs.Sort, sortName, StringComparison.OrdinalIgnoreCase)) { cboSort.SelectedIndex = i; break; }
+            }
+            if (days > 0)
+            {
+                int idx = 0;
+                if (days == 7) idx = 1;
+                else if (days == 30) idx = 2;
+                else if (days == 90) idx = 3;
+                else if (days == 180) idx = 4;
+                else if (days == 365) idx = 5;
+                cboDays.SelectedIndex = idx;
             }
             DateTime t0 = DateTime.Now;
             while (busy && (DateTime.Now - t0).TotalSeconds < 15) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
