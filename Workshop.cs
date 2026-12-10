@@ -161,10 +161,11 @@ namespace Installer
             {
                 foreach (string h in PinHosts) { try { Dns.GetHostAddresses(h); } catch { } }
                 foreach (string h in PinHosts) { try { Pick(h); } catch { } }
+                // 12-10：先建「按用途」的前置健康表，再体检。顺序反过来时体检没有表可查，撞到池子第一位就下「主站不通」的结论。
+                ProbeFronts();
                 // 启动体检：三条线路各测一次，选最快的那条，之后所有 Steam 请求先走它。
                 // 以前每条请求都按「直连→代理→DNS」硬走，线路死了每次白等 7.5 秒，推荐区自然「点几下才出来」。
                 ProbeRoutes();
-                ProbeFronts();
             });
         }
 
@@ -197,14 +198,16 @@ namespace Installer
         // 不写死一个：各省运营商封的域名不一样，第一次用到时挨个探一遍，谁能通就用谁并记住，之后不再重复探。
         static readonly string[] FrontDomains = new string[]
         {
-            // 12-07 扩充并重排：本机实测 steamusercontent-a 2.1 秒、cdn 4.7 秒、steamuserimages 与 images 各 10 秒超时。
+            // 12-10 20:47 按网吧机连测 4 遍（07:39 / 07:44 / 07:47 + 详情页）重排：
+            // cdn.steamusercontent 与 cloud-3 四遍全通（1.0~1.6 秒），steamusercontent-a 三通一败（0.98~1.2 秒）；
+            // images / steamuserimages / steamcdn 这半小时里连续 8 秒超时（不是慢，是被掐了），退到后面当备胎。
             // 顺序只作「没有任何健康数据时的兜底」，真正选谁由 FrontFor() 按实测分数决定。
-            "steamusercontent-a.akamaihd.net",
             "cdn.steamusercontent.com",
-            "steamcdn-a.akamaihd.net",
-            "steamuserimages-a.akamaihd.net",
             "cloud-3.steamusercontent.com",
-            "images.steamusercontent.com"
+            "steamusercontent-a.akamaihd.net",
+            "images.steamusercontent.com",
+            "steamuserimages-a.akamaihd.net",
+            "steamcdn-a.akamaihd.net"
         };
 
         // ---- 12-07：前置域名健康表。以前 frontChosen 是全局单例，选中一个就锁死到进程结束；
@@ -257,6 +260,87 @@ namespace Installer
         /// <summary>前置域名候选的快照（给自检和设置页枚举用，外部不能改内部数组）。</summary>
         internal static string[] FrontList { get { return (string[])FrontDomains.Clone(); } }
 
+        /// <summary>
+        /// 12-10：按健康分排出一串候选（第一只是首选，后面是备胎），最多 max 个；冷却中的排到最后但不剔除 ——
+        /// 全都不通时还得有人试。以前一次只挑一个，撞上一个当时抽风的域名就整页失败，而这台机器上
+        /// 同一个域名这一刻 355ms、下一刻 8 秒超时，单点选择注定不靠谱。
+        /// </summary>
+        static string[] FrontPick(string kind, int max)
+        {
+            string k = kind == null ? "" : kind;
+            List<string> live = new List<string>();
+            lock (gate)
+            {
+                string hit;
+                if (k.Length > 0 && frontByKind.TryGetValue(k, out hit) && !string.IsNullOrEmpty(hit)) live.Add(hit);
+                List<string> all = new List<string>(FrontDomains);
+                all.Sort(delegate(string a, string b) { return FrontScore(b).CompareTo(FrontScore(a)); });
+                List<string> cooled = new List<string>();
+                for (int i = 0; i < all.Count; i++)
+                {
+                    string f = all[i];
+                    if (live.Contains(f)) continue;
+                    FrontStat s;
+                    frontStats.TryGetValue(f, out s);
+                    bool cold = s != null && DateTime.Now < s.CoolUntil;
+                    if (cold) cooled.Add(f);
+                    else if (live.Count < max) live.Add(f);
+                }
+                for (int i = 0; i < cooled.Count && live.Count < max; i++) live.Add(cooled[i]);
+            }
+            return live.ToArray();
+        }
+
+        static int FrontScore(string f)
+        {
+            lock (gate)
+            {
+                FrontStat s;
+                return frontStats.TryGetValue(f, out s) ? s.Score : 0;
+            }
+        }
+
+        /// <summary>
+        /// 12-10：候选链改成「并行赛马」——同时朝前几只域名各发一份，谁先完整拿回来就用谁，其余几路自己跑完（不打断）。
+        /// 为什么不是串行挨个试：串行 3 只 × 6 秒 = 18 秒，用户看到的就是「点了没反应」；并行封顶 7 秒，
+        /// 而且这只抽风那只通，命中率比单点高得多。预热与矩阵自检仍然一只一只量，不能换成这个 —— 那样拿不到每只的真实耗时。
+        /// </summary>
+        static byte[] TryFrontChain(string url, string ua, int timeoutMs, string kind, int max)
+        {
+            string[] picks = FrontPick(kind, max);
+            if (picks == null || picks.Length == 0) return null;
+            // 冷启动（这个用途还没有任何成功记录）：整池一起上。那时挑谁都是瞎猜，猜错就是 20 秒空白。
+            bool cold = true;
+            for (int i = 0; i < picks.Length; i++) if (FrontScore(picks[i]) > 0) { cold = false; break; }
+            if (cold) picks = FrontPick(kind, FrontDomains.Length);
+            // 单只上限 9.5 秒：工坊页面 HTML 是 75~130KB，实测 7~10 秒才传完，卡 7 秒会把「慢但能通」的那只误杀。
+            int per = Math.Min(timeoutMs, 9500);
+            if (picks.Length == 1)
+            {
+                try { return TryGetFronted(url, ua, per, picks[0], kind, null); } catch { return null; }
+            }
+            object winGate = new object();
+            byte[] win = null;
+            System.Threading.ManualResetEventSlim done = new System.Threading.ManualResetEventSlim(false);
+            for (int i = 0; i < picks.Length; i++)
+            {
+                string f = picks[i];
+                System.Threading.Tasks.Task.Run(delegate
+                {
+                    byte[] r = null;
+                    try { r = TryGetFronted(url, ua, per, f, kind, null); }
+                    catch { }
+                    if (r != null)
+                    {
+                        lock (winGate) { if (win == null) win = r; }
+                        done.Set();
+                    }
+                });
+            }
+            try { done.Wait(per + 500); } catch { }
+            lock (winGate) { return win; }
+        }
+
         /// <summary>记一次前置域名的结果：成功清零，连续两次失败冷却 5 分钟。</summary>
         internal static void FrontResult(string front, string kind, bool ok, int ms, string err)
         {
@@ -273,7 +357,19 @@ namespace Installer
                     s.MsN++;
                     s.CoolUntil = DateTime.MinValue;
                     s.LastErr = null;
-                    if (!string.IsNullOrEmpty(kind)) frontByKind[kind] = front;
+                    // 12-10：只有「更快」才抢这个用途的首选。原来后成功的直接覆盖，
+                    // 预热是并行跑的，谁最后返回谁当首选 —— 经常让 1.4 秒的域名压掉 0.36 秒的。
+                    if (!string.IsNullOrEmpty(kind))
+                    {
+                        string cur;
+                        FrontStat cs;
+                        int avg = s.MsN > 0 ? (int)(s.MsSum / s.MsN) : 0;
+                        if (!frontByKind.TryGetValue(kind, out cur) || string.Equals(cur, front, StringComparison.OrdinalIgnoreCase))
+                            frontByKind[kind] = front;
+                        else if (frontStats.TryGetValue(cur, out cs) && cs.Ok > 0 && avg > 0
+                                 && (cs.MsN <= 0 || (int)(cs.MsSum / cs.MsN) > avg))
+                            frontByKind[kind] = front;
+                    }
                 }
                 else
                 {
@@ -357,31 +453,31 @@ namespace Installer
             return sc;
         }
 
-        /// <summary>后台预热：每个前置域名根路径各摸一次（404 也算链路通），建健康表；不阻塞任何请求。</summary>
+        /// <summary>
+        /// 后台预热（12-10 改）：按用途分三张表，每张都用该类真实地址摸一遍，不再是「所有域名只摸根路径」。
+        /// 为什么改：根路径通只证明 TLS 能握手，证明不了这台边缘节点给不给工坊网页；启动体检正是拿前端域名去测主站，
+        /// 表里没数据就退回池子第一位，撞上不通的那只 → 主站被判「不通」→ 工坊页 90 秒全空（用户看到的就是「链接不上」）。
+        /// </summary>
         static void ProbeFronts()
         {
-            System.Threading.Tasks.Parallel.For(0, FrontDomains.Length, delegate(int i)
+            const string PreUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36";
+            string[] kinds = new string[] { "community", "api", "cdn" };
+            string[] urls = new string[]
             {
-                string f = FrontDomains[i];
-                Stopwatch sw = Stopwatch.StartNew();
-                try
-                {
-                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create("https://" + f + "/");
-                    req.Method = "GET";
-                    req.Timeout = 3500;
-                    req.ReadWriteTimeout = 3500;
-                    try { req.Proxy = null; } catch { }
-                    using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) { }
-                    sw.Stop();
-                    FrontResult(f, null, true, (int)sw.ElapsedMilliseconds, null);
-                }
-                catch (WebException wex)
-                {
-                    sw.Stop();
-                    if (wex.Response is HttpWebResponse) FrontResult(f, null, true, (int)sw.ElapsedMilliseconds, null);
-                    else FrontResult(f, null, false, (int)sw.ElapsedMilliseconds, wex.Status.ToString());
-                }
-                catch (Exception ex) { FrontResult(f, null, false, 0, ex.Message); }
+                "https://steamcommunity.com/workshop/browse/?appid=550",
+                "https://api.steampowered.com/ISteamWebAPIUtil/GetServerInfo/v1/",
+                "https://cdn.steamusercontent.com/"
+            };
+            // 18 格（6 域名 × 3 用途）并行摸：最多 6 条同时跑，别跟首屏抢连接
+            System.Threading.Tasks.Parallel.For(0, FrontDomains.Length * kinds.Length,
+                new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 6 },
+                delegate(int n)
+            {
+                int k = n % kinds.Length;                 // 同一轮先把三类都覆盖到
+                int i = n / kinds.Length;
+                if (i >= FrontDomains.Length) return;
+                try { TryGetFronted(urls[k], PreUa, 8000, FrontDomains[i], kinds[k], null); }
+                catch { }
             });
         }
 
@@ -570,7 +666,8 @@ namespace Installer
             // 直连一旦确认走不通就记住十分钟，后续请求直接走前置，不再每次都先陪直连白等一轮超时。
             if (CanFrontHost(host) && DirectBlocked(host) && SystemProxy() == null)
             {
-                byte[] fb = TryGetFronted(url, ua, Math.Min(timeoutMs, 9000), FrontDomain, null);   // DNS 慢，前置也放宽到 9 秒
+                // 12-10：从「一个域名」改成「候选链」，超时就换下一个 —— 这台机器上同一域名时通时断
+                byte[] fb = TryFrontChain(url, ua, Math.Min(timeoutMs, 9000), KindOf(host), 2);
                 if (fb != null) { MarkOnline(host); return fb; }
             }
 
@@ -623,7 +720,7 @@ namespace Installer
                 if (b != null) { MarkOnline(host); LearnRoute(host, NetRoute.Dns, (int)sw.ElapsedMilliseconds); RememberGood(host, NetRoute.Dns); try { Core.Log("INFO", "工坊：走 Akamai 前置/公共 DNS 连上了 (" + host + ")"); } catch { } return b; }
             }
 
-            // 只有工坊主站挂了才标主站离线（90 秒），不影响 API 和 CDN
+            // 只有工坊主站挂了才标主站离线（20 秒），不影响 API 和 CDN
             if (IsCommunityHost(host)) GoOffline();
             return null;
         }
@@ -691,7 +788,10 @@ namespace Installer
                             ? Math.Max(cap, 20000)
                             : Math.Max(cap, 8000);
                         string kind = KindOf(host);
-                        return TryGetFronted(url, ua, fc, FrontFor(kind), kind, null);
+                        // 12-10：候选链（并行赛马，抽风就换）。工坊网页这只最要紧，一路给到 4 只；
+                        // 这台机器上「哪只通」每隔几分钟换一批，只留 3 只经常正好全撞在死的那半。
+                        return TryFrontChain(url, ua, fc, kind,
+                            kind == "community" ? 4 : 2);
                     }
                     if (!ResolveByPublicDns(host)) return null;
                     return TryGet(url, ua, cap, IsPinHost(host), null);
@@ -1930,11 +2030,16 @@ namespace Installer
         {
             lock (gate)
             {
+                // 12-10：体检还没跑完就别下「主站离线」的结论 —— 冷启动时前置表刚在预热，第一个请求大概率是撞空的，
+                // 一撞就锁 20 秒，用户开程序第一眼就是空的。体检跑完再由 ProbeRoutes 决定要不要离线。
+                if (!steamProbed) return;
                 if (DateTime.Now < offlineUntil) return;
-                offlineUntil = DateTime.Now.AddSeconds(90);
+                // 12-10：90 秒 → 20 秒。这台机器上前置域名是活的，主站偶尔只失败一次就被锁 90 秒，
+                // 用户看到的就是工坊页 90 秒全空、点重试也没用。20 秒够躲开一次抽风，又不至于让人以为坏了。
+                offlineUntil = DateTime.Now.AddSeconds(20);
             }
             lock (gate) { steamFailAt = DateTime.Now; }
-            LogOnce("工坊网页主站暂不可达（90 秒后自动重探，有 API key 时不影响 API 搜索）");
+            LogOnce("工坊网页主站暂不可达（20 秒后自动重探，有 API key 时不影响 API 搜索）");
         }
 
         static string HostOf(string url)
@@ -2974,6 +3079,20 @@ namespace Installer
         internal static List<WsItem> SearchWithAliases(string query, string[] aliases, string sort, int page, string tag, int maxAlt, int pageStep, int days, out int primaryCount)
         {
             System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+
+            // 12-10：手打中文词时调用方给的 alts 是空的，中文泛词在英文库里没字面命中就会拿回全站热门。
+            // 统一在这里补等价词（位置表的 En/别名、通用中文→英文），调用方不用各自算。
+            if (aliases == null || aliases.Length == 0)
+            {
+                string[] qw = QueryWords(query, 3);
+                if (qw.Length > 1)
+                {
+                    List<string> add = new List<string>();
+                    for (int i = 1; i < qw.Length && add.Count < maxAlt; i++) add.Add(qw[i]);
+                    if (add.Count > 0) aliases = add.ToArray();
+                }
+            }
+
             List<WsItem> got = SearchItems(query, sort, page, tag, days);
             primaryCount = got == null ? 0 : got.Count;
             if (aliases == null || aliases.Length == 0) return got;
@@ -3043,6 +3162,10 @@ namespace Installer
             // 「最相关」不重排：那个次序本来就是词命中程度，重排反而错。
             if (pageStep == 0 && merged.Count > 1) SortLocally(merged, sort);
 
+            // 12-10：排序之后再按「标题命中搜索词」分层。排序只管热不热、星级高不高，不管是不是这个词的东西，
+            // 不相关的热门会一直顶在第一屏 —— 用户口径就是「总是搜到不相关的东西」。
+            RankByMatch(merged, QueryWords(query, 3));
+
             // 把这次查询的规模写进日志：以后「刷不出来 / 全英文」能直接看数字，不用猜
             StringBuilder sb = new StringBuilder();
             sb.Append("REC[").Append(query).Append("] 主=").Append(primaryCount);
@@ -3086,6 +3209,77 @@ namespace Installer
                 return 0;
             });
             Core.Log("INFO", "LOCALSORT[" + so + "] n=" + list.Count + " 首条=" + list[0].Id + " 订" + list[0].Subs + " ★" + list[0].Stars + " 票" + list[0].Votes);
+        }
+
+        // ---- 12-10：搜索相关度。用户报「画廊搜索总是搜到不相关的东西」，实测两个原因叠在一起：
+        // ① Steam 的库是英文的，中文泛词（人物 / 皮肤 / 地图）在标题里几乎没有字面命中，接口就给回全站热门
+        //    （「人物」trend 首屏 = [Zoey]、[Rochelle]、[Nick] 那批，一个「人物」都没有）；
+        // ② 本地重排按订阅/星级，正好把这批热门顶到最前面，看着就是「越搜越不相关」。
+        // 对策：先把中文泛词换成英文再搜（位置表里有的直接用 En），再按「标题是否命中」分层，命中的在前。
+        static readonly Dictionary<string, string> GenericCn2En = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "人物", "survivor" }, { "角色", "character" }, { "模型", "model" }, { "皮肤", "skin" },
+            { "地图", "campaign" }, { "武器", "weapon" }, { "近战", "melee" }, { "枪", "gun" },
+            { "声音", "sound" }, { "音乐", "music" }, { "动画", "animation" }, { "特效", "effect" },
+            { "图标", "icon" }, { "界面", "ui" }, { "丧尸", "zombie" }, { "特感", "special infected" },
+            { "衣服", "clothes" }, { "载具", "vehicle" }, { "替换", "replace" }, { "脚本", "script" }
+        };
+
+        /// <summary>搜索词 + 它的英文/别名等价词（最多 max 个，第一个永远是用户原词）。位置表里有的（砍刀/消防斧…）用 En + 别名。</summary>
+        internal static string[] QueryWords(string query, int max)
+        {
+            string q = (query == null ? "" : query.Trim());
+            if (q.Length == 0 || max <= 0) return new string[0];
+            List<string> w = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            AddWord(w, seen, q, max);
+            Positions.Row row = Positions.Find(q);
+            if (row != null)
+            {
+                AddWord(w, seen, row.En, max);
+                if (row.Aliases != null) for (int i = 0; i < row.Aliases.Length; i++) AddWord(w, seen, row.Aliases[i], max);
+            }
+            string en;
+            if (GenericCn2En.TryGetValue(q, out en)) AddWord(w, seen, en, max);
+            return w.ToArray();
+        }
+
+        static void AddWord(List<string> w, HashSet<string> seen, string s, int max)
+        {
+            if (w.Count >= max || string.IsNullOrEmpty(s)) return;
+            string t = s.Trim();
+            if (t.Length == 0 || !seen.Add(t)) return;
+            w.Add(t);
+        }
+
+        static bool TitleHit(WsItem x, string[] words)
+        {
+            string t = (x.Title == null ? "" : x.Title.ToLowerInvariant());
+            for (int i = 0; i < words.Length; i++)
+            {
+                string w = words[i];
+                if (string.IsNullOrEmpty(w)) continue;
+                if (t.IndexOf(w.ToLowerInvariant(), StringComparison.Ordinal) >= 0) return true;
+            }
+            return false;
+        }
+
+        /// <summary>按「标题命中搜索词」分层：命中的在前（组内保持进来时的顺序），其余垫后；全命中或全不命中就不动。</summary>
+        internal static void RankByMatch(List<WsItem> list, string[] words)
+        {
+            if (list == null || list.Count < 2 || words == null || words.Length == 0) return;
+            List<WsItem> hit = new List<WsItem>();
+            List<WsItem> miss = new List<WsItem>();
+            for (int i = 0; i < list.Count; i++)
+            {
+                WsItem x = list[i];
+                if (x != null && TitleHit(x, words)) hit.Add(x); else miss.Add(x);
+            }
+            if (hit.Count == 0 || miss.Count == 0) return;
+            list.Clear();
+            list.AddRange(hit);
+            list.AddRange(miss);
+            Core.Log("INFO", "RANK 命中=" + hit.Count + "/" + (hit.Count + miss.Count) + " 词=" + string.Join(",", words));
         }
 
         /// <summary>

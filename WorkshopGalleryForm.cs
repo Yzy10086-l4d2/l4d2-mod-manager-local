@@ -1496,6 +1496,7 @@ namespace Installer
             string tag = "";
             if (q.Length == 0 && c != null) { q = c.Query; tag = c.Tag; }   // 自己打字的搜索不带分类标签
             string[] alts = (q.Length > 0 && c != null && txtQuery.Text.Trim().Length == 0) ? (c.Aliases ?? new string[0]) : new string[0];
+            // 12-10：自己打字的搜索也会有英文等价词，统一在 Workshop.SearchWithAliases 里补（这里不用重复算）
             string sort = EffectiveSort();
             int days = EffectiveDays();
             grid.SortMode = sort;   // 卡片底部那行数字跟着排序换（最高评价写星级+评分人数，最新发布写几天前）

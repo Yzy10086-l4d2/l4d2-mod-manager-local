@@ -652,9 +652,12 @@ namespace Installer
                     string srt = parts.Length > 2 ? parts[2].Trim() : "trend";   // 第三段可选：排序名，验「排序到底有没有生效」用
                     if (q.Length == 0 && tg.Length == 0) continue;
                     System.Collections.Generic.List<WsItem> got = null;
-                    try { got = Workshop.SearchItems(q, srt, 1, tg, dys); } catch (Exception ex) { Console.WriteLine("PROBE [" + q + "|" + tg + "] → ERR " + ex.Message); continue; }
-                    Console.WriteLine("PROBE [" + q + "|" + tg + "|" + srt + "|" + dys + "天] → " + (got == null ? "null" : got.Count + " 条"));
-                    if (got != null) for (int i = 0; i < got.Count && i < 3; i++) Console.WriteLine("    " + got[i].Id + "  " + got[i].Title);
+                    int pcv = 0;
+                    // 12-10：改走 SearchWithAliases，跟画廊里手打搜索走同一条路（含中文→英文等价词、命中分层），
+                    // 否则「探针看着准、界面上一堆不相关」这种错位还是查不出来。
+                    try { got = Workshop.SearchWithAliases(q, new string[0], srt, 1, tg, 2, 0, dys, out pcv); } catch (Exception ex) { Console.WriteLine("PROBE [" + q + "|" + tg + "] → ERR " + ex.Message); continue; }
+                    Console.WriteLine("PROBE [" + q + "|" + tg + "|" + srt + "|" + dys + "天] → " + (got == null ? "null" : got.Count + " 条（主词 " + pcv + "）"));
+                    if (got != null) for (int i = 0; i < got.Count && i < 10; i++) Console.WriteLine("    " + got[i].Id + "  " + got[i].Title);
                 }
                 return 0;
             }
